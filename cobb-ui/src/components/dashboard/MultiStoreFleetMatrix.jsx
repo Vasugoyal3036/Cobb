@@ -30,6 +30,7 @@ import { db } from '../../utils/firebase';
 import { doc, getDoc, setDoc, collection, query, onSnapshot, orderBy, limit } from 'firebase/firestore';
 import { useAuth, AVAILABLE_STORES } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { isStoreSiteLocked, getPhoneLinkUrl } from '../../utils/storeTarget';
 
 /**
  * MultiStoreFleetMatrix
@@ -45,7 +46,8 @@ export default function MultiStoreFleetMatrix({
   activeStore = 'DEMO_STORE_001',
   setActiveTab
 }) {
-  const { switchStore } = useAuth();
+  const { switchStore, isStoreLocked: authStoreLocked } = useAuth();
+  const isStoreLocked = authStoreLocked ?? isStoreSiteLocked();
   const { addToast } = useToast();
 
   const [loadingBranch2, setLoadingBranch2] = useState(false);
@@ -233,8 +235,14 @@ export default function MultiStoreFleetMatrix({
     }
   };
 
-  // Switch Active Branch via AuthContext
+  // Switch Active Branch or open dedicated store Phone Link when store-locked
   const handleSwitchStore = (storeId) => {
+    if (isStoreLocked) {
+      if (storeId !== activeStore && typeof window !== 'undefined') {
+        window.open(getPhoneLinkUrl(storeId), '_blank', 'noopener,noreferrer');
+      }
+      return;
+    }
     if (typeof switchStore === 'function') {
       switchStore(storeId);
       if (addToast) {
@@ -501,7 +509,7 @@ export default function MultiStoreFleetMatrix({
                     : 'bg-blue-600 hover:bg-blue-500 text-white shadow-md shadow-blue-500/20'
                 }`}
               >
-                <span>{activeStore === 'DEMO_STORE_001' ? 'Currently Focused' : 'Focus Pundri'}</span>
+                <span>{activeStore === 'DEMO_STORE_001' ? 'Currently Focused' : (isStoreLocked ? 'Open Pundri Link' : 'Focus Pundri')}</span>
                 <ArrowRightLeft className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -633,7 +641,7 @@ export default function MultiStoreFleetMatrix({
                     : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
                 }`}
               >
-                <span>{activeStore === 'STORE_NIGDHU_002' ? 'Currently Focused' : 'Focus Nigdhu'}</span>
+                <span>{activeStore === 'STORE_NIGDHU_002' ? 'Currently Focused' : (isStoreLocked ? 'Open Nigdhu Link' : 'Focus Nigdhu')}</span>
                 <ArrowRightLeft className="w-3.5 h-3.5" />
               </button>
             </div>

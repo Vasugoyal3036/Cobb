@@ -1824,7 +1824,7 @@ async function startGatewayHelper(forceRestart = false) {
     } catch (e) { }
 
     pushGatewayLog(`[${new Date().toLocaleTimeString()}] Auto-spawning WhatsApp Gateway process...`);
-    gatewayProcess = spawn('node', ['server.js'], {
+    gatewayProcess = spawn(process.execPath, ['server.js'], {
         cwd: gatewayDir,
         shell: false, 
         windowsHide: true,
@@ -1921,7 +1921,7 @@ async function restartPosListenerHelper() {
         pythonProcess = null;
     }
     try {
-        execSync('powershell -WindowStyle Hidden -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match \'cobb_pos_listener\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', { windowsHide: true, timeout: 5000 });
+        execSync('powershell -WindowStyle Hidden -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match \'cobb_pos_listener|pos_listener\\.js\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', { windowsHide: true, timeout: 5000 });
     } catch (e) {}
     await new Promise(r => setTimeout(r, 600));
     await startAutomationHelper();
@@ -1949,15 +1949,58 @@ async function restartCloudSyncHelper() {
     return true;
 }
 
+function startNodePosListenerFallback() {
+    const nodeListenerPath = path.join(__dirname, 'pos_listener.js');
+    if (!fs.existsSync(nodeListenerPath)) return false;
+    pushPythonLog(`[${new Date().toLocaleTimeString()}] Starting built-in Node.js POS Receipt Auto-Listener...`);
+    pythonProcess = spawn(process.execPath, [nodeListenerPath], {
+        shell: false,
+        windowsHide: true,
+        cwd: __dirname,
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe']
+    });
+    pythonProcess.stdout.on('data', (d) => {
+        d.toString().split('\n').map(l => l.trim()).filter(Boolean).forEach(l => pushPythonLog(l));
+    });
+    pythonProcess.stderr.on('data', (d) => {
+        d.toString().split('\n').map(l => l.trim()).filter(Boolean).forEach(l => pushPythonLog(`[ERROR] ${l}`));
+    });
+    pythonProcess.on('error', (err) => {
+        pushPythonLog(`[${new Date().toLocaleTimeString()}] Node POS Listener error: ${err.message}`);
+        pythonProcess = null;
+    });
+    pythonProcess.on('close', (code) => {
+        pushPythonLog(`[${new Date().toLocaleTimeString()}] Node POS Listener closed with code ${code}`);
+        pythonProcess = null;
+    });
+    return true;
+}
+
 async function startAutomationHelper() {
     if (pythonProcess && pythonProcess.exitCode === null) return true;
     const isRunning = await isPosListenerRunning();
     if (isRunning) return true;
 
+    const pyExe = getPythonwExecutable();
+    let pythonAvailable = path.isAbsolute(pyExe) ? fs.existsSync(pyExe) : false;
+    if (!pythonAvailable) {
+        try {
+            execSync(`where ${pyExe}`, { stdio: 'ignore', windowsHide: true, timeout: 2000 });
+            pythonAvailable = true;
+        } catch (_) {
+            pythonAvailable = false;
+        }
+    }
+
+    if (!pythonAvailable) {
+        return startNodePosListenerFallback();
+    }
+
     const { scriptPath, cwd } = getListenerScriptPath();
     pushPythonLog(`[${new Date().toLocaleTimeString()}] Auto-spawning Automation Engine Listener silently...`);
     // Use pythonw with stdio: 'ignore' so Windows never creates any console window or pipe EOF
-    pythonProcess = spawn(getPythonwExecutable(), ['-u', scriptPath], {
+    pythonProcess = spawn(pyExe, ['-u', scriptPath], {
         shell: false, 
         windowsHide: true, 
         cwd: cwd,
@@ -1966,6 +2009,7 @@ async function startAutomationHelper() {
     pythonProcess.on('error', (err) => {
         pushPythonLog(`[${new Date().toLocaleTimeString()}] Listener failed to start: ${err.message}`);
         pythonProcess = null;
+        startNodePosListenerFallback();
     });
     pythonProcess.on('close', (code) => {
         pushPythonLog(`[${new Date().toLocaleTimeString()}] Listener closed with code ${code}`);
@@ -2258,7 +2302,9 @@ app.post('/api/automation/send-test', async (req, res) => {
     if (!formattedPhone || formattedPhone.length < 10) {
         return res.status(400).json({ error: 'Invalid phone number format.' });
     }
-    const messageText = `Hello *${customerName || 'Test Customer'}*! 👋\n\nThank you for shopping at *Cobb Pundri* today. We hope you loved our latest collection and had a wonderful experience with us! ✨\n\n-----------------------------------\n📍 *Store Location:*\nhttps://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac\n\n⭐ *Leave us a review:*\nhttps://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew\n-----------------------------------\n\nStay connected with our latest drops:\n📸 *Instagram:* https://www.instagram.com/cobbpundri\n👍 *Facebook:* https://www.facebook.com/share/14ra4KrNJa3/\n\nWarm Regards,\n*Parbhat Goyal*\nCobb Pundri`;
+    const activeStoreName = process.env.STORE_NAME || 'Cobb Nigdhu';
+    const activeStoreLocation = process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu';
+    const messageText = `✨ *COBB APPARELS — NIGDHU SHOWROOM* ✨\n━━━━━━━━━━━━━━━━━━━━━━━━\nHello *${customerName || 'Test Customer'}* Ji 🙏\nThank you for visiting *${activeStoreName}*!\n\n📍 *Showroom:* ${activeStoreLocation}\n📞 *Store Helpline:* +91 91381 22820\n\nLooking forward to styling you again soon! 👔\nWarm Regards,\n*Pardeep Goyal*`;
 
     try {
         const response = await fetch('http://localhost:3000/send', {
@@ -3040,7 +3086,7 @@ app.get('/api/customers/wardrobe-passport', async (req, res) => {
             `👔 *Closet Collection:* ${purchaseItems.length} curated pieces registered\n` +
             `🎨 *Core Colors:* ${colorSpectrum.slice(0, 3).map(c => c.color).join(', ')}\n\n` +
             `✨ *Stylist Note:* Based on your current wardrobe, pair your Navy Blazer with our new pastel linen collection in Size ${inferredShirtSize}. Visit us to try them on!\n` +
-            `— Cobb Italy Store (Pundri)`;
+            `— ${process.env.STORE_NAME || 'Cobb Nigdhu'}`;
 
         res.json({
             customer: {
@@ -3309,7 +3355,7 @@ app.get('/api/financials/pnl', async (req, res) => {
             // POS Verified Match Summary
             posReconciliation: {
                 user: 'BILLING_COBB',
-                location: 'ST-COBB APPARELS PVT LTD-PUNDRI',
+                location: `ST-COBB APPARELS PVT LTD-${(process.env.STORE_CODE || 'NIGDHU').toUpperCase()}`,
                 totalSale: ltSales,
                 totalSaleWithoutRoundOff: ltSales,
                 totalBills: ltBills,
@@ -3582,6 +3628,80 @@ app.get('/api/inventory/reorder-suggestions', async (req, res) => {
     }
 });
 
+// Live Smart Product Bundles built from real in-stock top-selling & slow-moving SQL articles
+app.get('/api/smart-bundles', async (req, res) => {
+    try {
+        const result = await sql.query(`
+            WITH StockSummary AS (
+                SELECT
+                    RTRIM(d.ARTICLE_NO) AS ArticleNo,
+                    MAX(RTRIM(d.ARTICLE_NAME)) AS ArticleName,
+                    MAX(RTRIM(ISNULL(f.SECTION_NAME, 'Apparel'))) AS Category,
+                    SUM(p.quantity_in_stock) AS StockQty,
+                    MAX(ISNULL(sn.mrp, 0)) AS MRP
+                FROM PMT01106 p WITH (NOLOCK)
+                JOIN SKU c WITH (NOLOCK) ON p.product_code = c.PRODUCT_CODE
+                JOIN ARTICLE d WITH (NOLOCK) ON c.ARTICLE_CODE = d.ARTICLE_CODE
+                LEFT JOIN SKU_NAMES sn WITH (NOLOCK) ON p.product_code = sn.product_code
+                LEFT JOIN SECTIOND e WITH (NOLOCK) ON d.SUB_SECTION_CODE = e.SUB_SECTION_CODE
+                LEFT JOIN SECTIONM f WITH (NOLOCK) ON e.SECTION_CODE = f.SECTION_CODE
+                WHERE p.quantity_in_stock > 0 AND ISNULL(sn.mrp, 0) > 0
+                GROUP BY RTRIM(d.ARTICLE_NO)
+            ),
+            RecentVelocity AS (
+                SELECT
+                    RTRIM(d.ARTICLE_NO) AS ArticleNo,
+                    SUM(a.QUANTITY) AS SoldQty
+                FROM CMD01106 a WITH (NOLOCK)
+                JOIN CMM01106 b WITH (NOLOCK) ON b.CM_ID = a.CM_ID
+                JOIN SKU c WITH (NOLOCK) ON a.PRODUCT_CODE = c.PRODUCT_CODE
+                JOIN ARTICLE d WITH (NOLOCK) ON c.ARTICLE_CODE = d.ARTICLE_CODE
+                WHERE b.CANCELLED = 0 AND b.CM_TIME >= DATEADD(day, -30, GETDATE()) AND a.QUANTITY > 0
+                GROUP BY RTRIM(d.ARTICLE_NO)
+            )
+            SELECT TOP 20
+                s.ArticleNo, s.ArticleName, s.Category, s.StockQty, s.MRP,
+                ISNULL(v.SoldQty, 0) AS SoldQty
+            FROM StockSummary s
+            LEFT JOIN RecentVelocity v ON s.ArticleNo = v.ArticleNo
+            ORDER BY ISNULL(v.SoldQty, 0) DESC, s.StockQty DESC
+        `);
+
+        const rows = result.recordset || [];
+        const fast = rows.filter(r => r.SoldQty > 0);
+        const slow = rows.filter(r => r.SoldQty === 0);
+        const heroes = fast.length > 0 ? fast : rows.slice(0, 6);
+        const companions = slow.length > 0 ? slow : rows.slice().reverse();
+
+        const bundles = [];
+        const pairCount = Math.min(6, heroes.length, companions.length);
+        for (let i = 0; i < pairCount; i++) {
+            const hero = heroes[i];
+            const comp = companions.find(c => c.ArticleNo !== hero.ArticleNo && c.Category !== hero.Category) || companions[i];
+            if (!comp || comp.ArticleNo === hero.ArticleNo) continue;
+            const origTotal = Math.round(Number(hero.MRP || 0) + Number(comp.MRP || 0));
+            const bundlePrice = Math.round(origTotal * 0.85);
+            bundles.push({
+                id: `bundle_${i + 1}_${hero.ArticleNo}`,
+                name: `${hero.ArticleName} + ${comp.ArticleName}`,
+                items: [
+                    { articleNo: hero.ArticleNo, name: hero.ArticleName, category: hero.Category, originalPrice: Math.round(hero.MRP), stock: hero.StockQty, isSlow: false },
+                    { articleNo: comp.ArticleNo, name: comp.ArticleName, category: comp.Category, originalPrice: Math.round(comp.MRP), stock: comp.StockQty, isSlow: comp.SoldQty === 0 }
+                ],
+                originalTotal: origTotal,
+                bundlePrice,
+                discountPct: 15,
+                marginImpact: '-4.8%'
+            });
+        }
+
+        res.json(bundles);
+    } catch (err) {
+        console.error('Smart bundles SQL error:', err.message);
+        res.status(500).json({ error: err.message });
+    }
+});
+
 app.post('/api/inventory/generate-indent', (req, res) => {
     try {
         const { items } = req.body;
@@ -3593,7 +3713,7 @@ app.post('/api/inventory/generate-indent', (req, res) => {
         const time = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
         let totalUnits = 0;
 
-        let text = `📋 *RESTOCK INDENT — COBB PUNDRI*\n`;
+        let text = `📋 *RESTOCK INDENT — ${(process.env.STORE_NAME || 'COBB NIGDHU').toUpperCase()}*\n`;
         text += `Date: ${date} | Time: ${time}\n`;
         text += `──────────────────────────\n`;
         text += `Article          | Size | Qty\n`;
@@ -3739,11 +3859,13 @@ async function buildEodReport(targetDateStr) {
     const dateFormatted = dateObj.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
     const timeFormatted = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
 
+    const activeStoreName = process.env.STORE_NAME || 'Cobb Nigdhu';
+    const activeStoreAddress = process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu';
     // Format Executive WhatsApp Message
-    const text = `📊 *COBB PUNDRI — STORE CLOSING EOD DIGEST*
+    const text = `📊 *${activeStoreName.toUpperCase()} — STORE CLOSING EOD DIGEST*
 ━━━━━━━━━━━━━━━━━━━━━━━━
 📅 *Date:* ${dateFormatted} • ⏰ *Time:* ${timeFormatted}
-🏪 *Store:* Cobb Apparels, Fatehpur Road, Pundri
+🏪 *Store:* ${activeStoreName}, ${activeStoreAddress}
 
 💰 *REVENUE & BILLING:*
 • Total Net Sales: *₹${grossSales.toLocaleString('en-IN')}* (${billCount} Bills)
@@ -3990,7 +4112,7 @@ app.post('/api/reconciliation/denomination-save', (req, res) => {
         fs.writeFileSync(DENOMINATION_FILE, JSON.stringify(records, null, 2));
 
         // Generate WhatsApp report text
-        const reportText = `💵 *NIGHT CLOSING REPORT — COBB PUNDRI*
+        const reportText = `💵 *NIGHT CLOSING REPORT — ${(process.env.STORE_NAME || 'COBB NIGDHU').toUpperCase()}*
 Date: ${record.dateFormatted}
 
 🧾 *Cash Denomination:*
@@ -4455,7 +4577,7 @@ app.get('/api/loyalty/card/:phone', async (req, res) => {
                 </div>
             </div>
             ${loyalty.nextTier ? `<div class="next-tier">Spend <strong>₹${loyalty.spendToNextTier.toLocaleString('en-IN')}</strong> more to unlock <strong>${loyalty.nextTier}</strong></div>` : ''}
-            <div class="footer">Show this card at checkout to earn & redeem points • Cobb Pundri</div>
+            <div class="footer">Show this card at checkout to earn & redeem points • ${process.env.STORE_NAME || 'Cobb Nigdhu'}</div>
         </div>
     </div>
 </body>
@@ -4534,15 +4656,9 @@ function loadCustomerRatings() {
 
 let ratingsFirestoreDb = null;
 try {
-    const serviceAccountPath = path.join(__dirname, 'firebase-admin.json');
-    if (fs.existsSync(serviceAccountPath)) {
-        const { initializeApp, getApps, cert } = require('firebase-admin/app');
-        const { getFirestore } = require('firebase-admin/firestore');
-        const serviceAccount = require(serviceAccountPath);
-        const fbApp = getApps().length ? getApps()[0] : initializeApp({ credential: cert(serviceAccount) });
-        ratingsFirestoreDb = getFirestore(fbApp);
-        console.log('[RATINGS] Firestore initialized for real-time rating sync.');
-    }
+    const fb = require('./firebase_compat').getFirebaseClient();
+    ratingsFirestoreDb = fb.db;
+    console.log(`[RATINGS] Firestore initialized (${fb.mode.toUpperCase()}) for real-time rating & sync triggers.`);
 } catch (e) {
     console.warn('[RATINGS] Firestore init warning:', e.message);
 }
@@ -4574,14 +4690,17 @@ async function syncRatingsToCloudFirestore(ratings) {
             lastUpdated: new Date().toISOString()
         };
 
-        // 1. Sync doc stores/DEMO_STORE_001/data/ratings (Phone Link onSnapshot)
-        await ratingsFirestoreDb.collection("stores").doc("DEMO_STORE_001").collection("data").doc("ratings").set(payload, { merge: true });
+        const activeStoreId = process.env.STORE_ID || 'STORE_NIGDHU_002';
+        // 1. Sync doc stores/<storeId>/data/ratings (Phone Link onSnapshot)
+        await ratingsFirestoreDb.collection("stores").doc(activeStoreId).collection("data").doc("ratings").set(payload, { merge: true });
 
-        // 2. Mirror top 50 into collection stores/DEMO_STORE_001/ratings
-        const recent = list.slice(0, 50);
-        for (const item of recent) {
-            const docId = String(item.id || item.phone || Date.now());
-            await ratingsFirestoreDb.collection("stores").doc("DEMO_STORE_001").collection("ratings").doc(docId).set(item, { merge: true });
+        // 2. Mirror top 50 into collection stores/<storeId>/ratings (Admin SDK only)
+        if (require('./firebase_compat').getFirebaseClient().mode === 'admin') {
+            const recent = list.slice(0, 50);
+            for (const item of recent) {
+                const docId = String(item.id || item.phone || Date.now());
+                await ratingsFirestoreDb.collection("stores").doc(activeStoreId).collection("ratings").doc(docId).set(item, { merge: true });
+            }
         }
         console.log(`[RATINGS] ✅ Real-time synced ${list.length} ratings to Cloud Firestore.`);
     } catch (e) {
@@ -4903,10 +5022,12 @@ app.post('/api/system/backup-now', async (req, res) => {
 app.post('/api/sync/trigger', async (req, res) => {
     try {
         if (ratingsFirestoreDb) {
-            const storeId = process.env.STORE_ID || "DEMO_STORE_001";
+            const storeId = process.env.STORE_ID || "STORE_NIGDHU_002";
             await ratingsFirestoreDb.collection("stores").doc(storeId).collection("data").doc("sync_trigger").set({
                 triggeredAt: new Date().toISOString(),
-                source: req.body?.source || 'dashboard_force_sync'
+                source: req.body?.source || 'dashboard_force_sync',
+                forceAll: true,
+                deepSync: true
             }, { merge: true });
             console.log('[SYNC API] Manual Force Sync trigger written to Firestore.');
         }
@@ -4927,7 +5048,7 @@ app.listen(PORT, () => {
     } else {
         console.log("[SUPERVISOR] Store closed (22:00-09:00): skipping WhatsApp Chrome launch overnight to save CPU/RAM.");
     }
-    setTimeout(() => startCloudSyncHelper(), 4000);
+    setTimeout(() => startCloudSyncHelper(), 1000);
 
     // Inject WhatsApp sender into Hold Desk router for courtesy pings
     holdsRouter.setSendWhatsApp(async (phone, message) => {

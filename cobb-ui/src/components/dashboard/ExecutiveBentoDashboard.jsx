@@ -61,6 +61,7 @@ import ExecutiveKpiStrip from './ExecutiveKpiStrip';
 import GoodsInTransitDesk from '../GoodsInTransitDesk';
 import QuickToolsWidget from './QuickToolsWidget';
 import MultiStoreFleetMatrix from './MultiStoreFleetMatrix';
+import { isStoreSiteLocked } from '../../utils/storeTarget';
 
 const AlterationSlipModal = lazy(() => import('../AlterationSlipModal'));
 const MissionControlModal = lazy(() => import('./MissionControlModal'));
@@ -260,74 +261,83 @@ const ExecutiveBentoDashboard = (props) => {
     }
 
     try {
-      // 1. Proactively notify sync agent on Counter PC / Cloud
-      axios.post(`${API_BASE}/api/sync/trigger`, { source: 'dashboard_force_sync' }).catch(() => {});
+      let localLoaded = false;
+      if (API_BASE) {
+        // 1. Proactively notify sync agent on Counter PC / Cloud (sync all tiers)
+        axios.post(`${API_BASE}/api/sync/trigger`, { source: 'dashboard_force_sync', forceAll: true, deepSync: true }, { timeout: 4000 }).catch(() => {});
 
-      // 2. Fetch fresh core dashboard metrics in parallel
-      const [ovRes, dailyRes, hourlyRes] = await Promise.allSettled([
-        axios.get(`${API_BASE}/api/sales/overview?t=${Date.now()}`),
-        axios.get(`${API_BASE}/api/sales/daily-month?t=${Date.now()}`),
-        axios.get(`${API_BASE}/api/analytics/hourly?t=${Date.now()}`)
-      ]);
+        // 2. Fetch fresh core dashboard metrics in parallel with strict 6s timeout
+        const [ovRes, dailyRes, hourlyRes] = await Promise.allSettled([
+          axios.get(`${API_BASE}/api/sales/overview?t=${Date.now()}`, { timeout: 6000 }),
+          axios.get(`${API_BASE}/api/sales/daily-month?t=${Date.now()}`, { timeout: 6000 }),
+          axios.get(`${API_BASE}/api/analytics/hourly?t=${Date.now()}`, { timeout: 6000 })
+        ]);
 
-      if (ovRes.status === 'fulfilled' && ovRes.value?.data && !ovRes.value.data.error) {
-        if (typeof setOverviewStats === 'function') {
-          setOverviewStats(ovRes.value.data);
+        if (ovRes.status === 'fulfilled' && ovRes.value?.data && !ovRes.value.data.error) {
+          localLoaded = true;
+          if (typeof setOverviewStats === 'function') {
+            setOverviewStats(ovRes.value.data);
+          }
+        }
+
+        if (dailyRes.status === 'fulfilled' && dailyRes.value?.data && !dailyRes.value.data.error) {
+          const raw = dailyRes.value.data;
+          const items = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : null);
+          if (items && items.length > 0 && typeof setDailySales === 'function') {
+            setDailySales(items);
+          }
+        }
+
+        if (hourlyRes.status === 'fulfilled' && hourlyRes.value?.data && !hourlyRes.value.data.error) {
+          const hData = Array.isArray(hourlyRes.value.data) ? hourlyRes.value.data : (hourlyRes.value.data?.hours || []);
+          if (typeof setHourlySales === 'function') {
+            setHourlySales(hData);
+          }
         }
       }
 
-      if (dailyRes.status === 'fulfilled' && dailyRes.value?.data && !dailyRes.value.data.error) {
-        const raw = dailyRes.value.data;
-        const items = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : null);
-        if (items && items.length > 0 && typeof setDailySales === 'function') {
-          setDailySales(items);
-        }
-      }
+      // 3. Fallback directly to Firestore doc on Phone Link / when local API is unavailable
+      if (!localLoaded) {
+        try {
+          const { db } = await import('../../utils/firebase.js');
+          if (db) {
+            const { doc, getDoc, setDoc } = await import('firebase/firestore');
+            const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('cobb_active_store') : null;
+            const targetStore = (stored && stored !== 'ALL') ? stored : (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002');
+            
+            // Trigger remote cloud sync if on Phone Link (sync all tiers)
+            setDoc(doc(db, 'stores', targetStore, 'data', 'sync_trigger'), {
+              triggeredAt: new Date().toISOString(),
+              source: 'phone_link_dashboard_force_sync',
+              forceAll: true,
+              deepSync: true
+            }, { merge: true }).catch(() => {});
 
-      if (hourlyRes.status === 'fulfilled' && hourlyRes.value?.data && !hourlyRes.value.data.error) {
-        const hData = Array.isArray(hourlyRes.value.data) ? hourlyRes.value.data : (hourlyRes.value.data?.hours || []);
-        if (typeof setHourlySales === 'function') {
-          setHourlySales(hData);
-        }
-      }
+            // Fetch overview fallback
+            const ovSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_overview'));
+            if (ovSnap.exists()) {
+              const ovData = ovSnap.data();
+              if (ovData && ovData.today && typeof setOverviewStats === 'function') {
+                setOverviewStats(ovData);
+              }
+            }
 
-      // 3. Fallback directly to Firestore doc on Phone Link / remote
-      try {
-        const { db } = await import('../../utils/firebase.js');
-        if (db) {
-          const { doc, getDoc, setDoc } = await import('firebase/firestore');
-          const targetStore = (typeof localStorage !== 'undefined' && localStorage.getItem('cobb_active_store') === 'STORE_02') ? 'STORE_002' : 'DEMO_STORE_001';
-          
-          // Trigger remote cloud sync if on Phone Link
-          setDoc(doc(db, 'stores', targetStore, 'data', 'sync_trigger'), {
-            triggeredAt: new Date().toISOString(),
-            source: 'phone_link_dashboard_force_sync'
-          }, { merge: true }).catch(() => {});
-
-          // Fetch overview fallback
-          const ovSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_overview'));
-          if (ovSnap.exists()) {
-            const ovData = ovSnap.data();
-            if (ovData && ovData.today && typeof setOverviewStats === 'function') {
-              setOverviewStats(ovData);
+            // Fetch daily calendar fallback
+            let snap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_daily-month'));
+            if (!snap.exists()) {
+              snap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_daily_month'));
+            }
+            if (snap.exists()) {
+              const data = snap.data();
+              const cloudItems = Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : null);
+              if (cloudItems && cloudItems.length > 0 && typeof setDailySales === 'function') {
+                setDailySales(cloudItems);
+              }
             }
           }
-
-          // Fetch daily calendar fallback
-          let snap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_daily-month'));
-          if (!snap.exists()) {
-            snap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_daily_month'));
-          }
-          if (snap.exists()) {
-            const data = snap.data();
-            const cloudItems = Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : null);
-            if (cloudItems && cloudItems.length > 0 && typeof setDailySales === 'function') {
-              setDailySales(cloudItems);
-            }
-          }
+        } catch (cErr) {
+          console.warn('[DASHBOARD SYNC] Firestore fallback notice:', cErr.message);
         }
-      } catch (cErr) {
-        console.warn('[DASHBOARD SYNC] Firestore fallback notice:', cErr.message);
       }
 
       // 4. Refresh desk operations widgets
@@ -358,12 +368,15 @@ const ExecutiveBentoDashboard = (props) => {
     return () => window.removeEventListener('cobb_focus_scanner', handleFocusScanner);
   }, [quickScanInputRef]);
 
-  // Event listener to jump to Fleet Benchmark perspective
+  // Event listener to jump to Fleet Benchmark perspective (only when multi-store unlocked)
+  const isStoreLocked = isStoreSiteLocked();
   useEffect(() => {
-    const handleOpenFleet = () => setActivePerspective('fleet');
+    const handleOpenFleet = () => {
+      if (!isStoreLocked) setActivePerspective('fleet');
+    };
     window.addEventListener('cobb_open_fleet_benchmark', handleOpenFleet);
     return () => window.removeEventListener('cobb_open_fleet_benchmark', handleOpenFleet);
-  }, []);
+  }, [isStoreLocked]);
 
   // Filter today's bills for Live Store Pulse
   const today = useMemo(() => new Date(), []);
@@ -462,7 +475,7 @@ const ExecutiveBentoDashboard = (props) => {
                 <span className="ml-1.5 text-xs text-zinc-300 font-extrabold">Showroom Command Desk</span>
               </h1>
               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full cobb-red-badge">
-                {activeStore ? `SHOWROOM #${activeStore}` : 'PUNDRI SHOWROOM #001'}
+                {activeStore === 'DEMO_STORE_001' ? 'PUNDRI SHOWROOM #001' : 'NIGDHU SHOWROOM #002'}
               </span>
             </div>
             <div className="flex items-center gap-2 mt-0.5 text-xs text-zinc-400 font-medium">
@@ -523,7 +536,7 @@ const ExecutiveBentoDashboard = (props) => {
             {[
               { id: 'bento', label: '📊 Command Center' },
               { id: 'counter', label: '🏷️ Counter Desk' },
-              { id: 'fleet', label: '🏢 Multi-Store Fleet' }
+              ...(!isStoreLocked ? [{ id: 'fleet', label: '🏢 Multi-Store Fleet' }] : [])
             ].map((view) => (
               <button
                 key={view.id}
@@ -1103,6 +1116,7 @@ const ExecutiveBentoDashboard = (props) => {
               formatCurrency={formatCurrency}
               darkMode={darkMode}
               API_BASE={API_BASE}
+              activeStore={activeStore}
               setActiveTab={setActiveTab}
             />
 
@@ -1193,7 +1207,7 @@ const ExecutiveBentoDashboard = (props) => {
       {/* =========================================================================
           FOCUSED PERSPECTIVE: MULTI-STORE FLEET BENCHMARK MATRIX (STORE 01 VS STORE 02)
           ========================================================================= */}
-      {activePerspective === 'fleet' && (
+      {!isStoreLocked && activePerspective === 'fleet' && (
         <MultiStoreFleetMatrix
           darkMode={darkMode}
           formatCurrency={formatCurrency}

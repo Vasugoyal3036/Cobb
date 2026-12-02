@@ -2,34 +2,35 @@ import React, { createContext, useContext, useState, useCallback, useEffect } fr
 import { logAuthEvent } from '../utils/auditLogger';
 import { db } from '../utils/firebase';
 import { doc, getDoc, setDoc, updateDoc, collection, onSnapshot } from 'firebase/firestore';
+import { resolveStoreTarget } from '../utils/storeTarget';
 
-export const FIRM_NAME = 'Goyal - House Of Fashion';
+export const FIRM_NAME = 'Cobb Apparels';
 
 export const DEFAULT_STORES = [
   { 
+    id: 'STORE_NIGDHU_002', 
+    name: 'Cobb Nigdhu', 
+    shortName: 'Cobb Nigdhu', 
+    code: 'NIGDHU', 
+    brand: 'Cobb',
+    location: 'Opp Gurudwara, Nigdhu', 
+    coordinates: { lat: 29.8500, lng: 76.9200 } 
+  },
+  { 
     id: 'DEMO_STORE_001', 
-    name: 'Goyal - House Of Fashion (Pundri Flagship)', 
-    shortName: 'Goyal Pundri', 
-    code: 'GHOF-01', 
-    brand: 'Goyal - House Of Fashion',
+    name: 'Cobb Pundri (Flagship)', 
+    shortName: 'Cobb Pundri', 
+    code: 'PUNDRI', 
+    brand: 'Cobb',
     location: 'Fatehpur Road, Pundri', 
     coordinates: { lat: 29.7562, lng: 76.5619 } 
   },
   { 
-    id: 'STORE_NIGDHU_002', 
-    name: 'Goyal - House Of Fashion (Nigdhu Branch)', 
-    shortName: 'Goyal Nigdhu', 
-    code: 'GHOF-02', 
-    brand: 'Goyal - House Of Fashion',
-    location: 'Main Market, Nigdhu', 
-    coordinates: { lat: 29.8500, lng: 76.9200 } 
-  },
-  { 
     id: 'ALL', 
-    name: 'All Stores (Goyal Chain HQ)', 
-    shortName: 'All Goyal Outlets', 
-    code: 'GHOF-ALL', 
-    brand: 'Goyal - House Of Fashion',
+    name: 'All Stores (Cobb Chain HQ)', 
+    shortName: 'All Cobb Outlets', 
+    code: 'COBB-ALL', 
+    brand: 'Cobb',
     location: 'Consolidated Chain Telemetry', 
     coordinates: null 
   }
@@ -90,10 +91,17 @@ export const AuthProvider = ({ children }) => {
     } catch (e) {}
   }, []);
 
+  const storeTarget = resolveStoreTarget();
+  const isStoreLocked = storeTarget.isLocked;
   const [storesList, setStoresList] = useState(DEFAULT_STORES);
   const [activeStore, setActiveStore] = useState(() => {
+    if (isStoreLocked) {
+      return storeTarget.storeId;
+    }
     const s = localStorage.getItem('cobb_active_store');
-    if (!s || s === 'STORE_01') return 'DEMO_STORE_001';
+    if (!s || s === 'STORE_01') {
+      return storeTarget.storeId;
+    }
     return s;
   });
 
@@ -130,9 +138,9 @@ export const AuthProvider = ({ children }) => {
           if (!fetched.find(s => s.id === 'ALL')) {
             fetched.push({
               id: 'ALL',
-              name: 'All Stores (Goyal Chain HQ)',
-              shortName: 'All Goyal Outlets',
-              code: 'GHOF-ALL',
+              name: 'All Stores (Cobb Chain HQ)',
+              shortName: 'All Cobb Outlets',
+              code: 'COBB-ALL',
               brand: FIRM_NAME,
               location: 'Consolidated Chain Telemetry',
               coordinates: null
@@ -164,7 +172,7 @@ export const AuthProvider = ({ children }) => {
     // Security: Automatically lock non-owners out of 'ALL' (Consolidated Multi-Store HQ) view
     if (newRole !== 'owner') {
       setActiveStore(prev => {
-        const locked = (!prev || prev === 'ALL') ? 'DEMO_STORE_001' : prev;
+        const locked = (!prev || prev === 'ALL') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : prev;
         try { localStorage.setItem('cobb_active_store', locked); } catch {}
         return locked;
       });
@@ -181,12 +189,19 @@ export const AuthProvider = ({ children }) => {
   };
 
   const switchStore = (storeId) => {
+    if (isStoreLocked) {
+      console.warn(`[AuthContext] Branch switch disabled: Store is locked to '${storeTarget.storeId}'.`);
+      return false;
+    }
     if (user?.role !== 'owner') {
       console.warn(`[AuthContext] Branch switch blocked: User role '${user?.role}' is restricted to their assigned branch.`);
       return false;
     }
     setActiveStore(storeId);
-    try { localStorage.setItem('cobb_active_store', storeId); } catch {}
+    try {
+      localStorage.setItem('cobb_active_store', storeId);
+      localStorage.setItem('cobb_user_explicit_store', 'true');
+    } catch {}
     return true;
   };
 
@@ -252,7 +267,7 @@ export const AuthProvider = ({ children }) => {
     // Security: Automatically lock non-owners out of 'ALL' view
     if (targetRole !== 'owner') {
       setActiveStore(prev => {
-        const locked = (!prev || prev === 'ALL') ? 'DEMO_STORE_001' : prev;
+        const locked = (!prev || prev === 'ALL') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : prev;
         try { localStorage.setItem('cobb_active_store', locked); } catch {}
         return locked;
       });
@@ -308,7 +323,7 @@ export const AuthProvider = ({ children }) => {
 
     if (loggedUser.role !== 'owner') {
       setActiveStore(prev => {
-        const locked = (!prev || prev === 'ALL') ? 'DEMO_STORE_001' : prev;
+        const locked = (!prev || prev === 'ALL') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : prev;
         try { localStorage.setItem('cobb_active_store', locked); } catch {}
         return locked;
       });
@@ -378,6 +393,7 @@ export const AuthProvider = ({ children }) => {
       role: user?.role || 'owner',
       switchRole,
       activeStore,
+      isStoreLocked,
       switchStore,
       AVAILABLE_STORES: storesList,
       storesList,

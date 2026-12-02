@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
 import { db } from '../../utils/firebase';
+import { resolveStoreDocId } from '../../utils/storeTarget';
 import { collection, doc, onSnapshot, query, orderBy, limit } from 'firebase/firestore';
 import {
   Star,
@@ -140,7 +141,7 @@ export default function RatingsTab({
   useEffect(() => {
     let unsubDoc = null;
     let unsubCol = null;
-    const targetStore = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const targetStore = resolveStoreDocId(activeStore);
     if (db) {
       try {
         // 1. Instant sync from aggregate document stores/{targetStore}/data/ratings

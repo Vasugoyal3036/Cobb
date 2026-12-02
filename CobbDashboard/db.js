@@ -24,7 +24,7 @@ function buildSqlConfig(dbCfg = null) {
 
     const cfg = {
         server: configData.server || 'localhost',
-        database: configData.database || 'RPD_AVATAR01_NEW_ST_POS',
+        database: configData.database || 'RPD_AVATAR01_NEW_TS_POS',
         requestTimeout: 45000,
         connectionTimeout: 15000,
         pool: {

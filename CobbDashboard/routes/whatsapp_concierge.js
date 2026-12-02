@@ -3,19 +3,12 @@ const router = express.Router();
 const fs = require('fs');
 const path = require('path');
 const { sql } = require('../db');
-const { initializeApp, getApps, cert } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
 
-// Initialize Firebase Admin for Firestore queries (Alterations Desk)
+// Initialize Firebase for Firestore queries (Alterations Desk)
 let firestoreDb = null;
 try {
-    const serviceAccountPath = path.join(__dirname, '..', 'firebase-admin.json');
-    if (fs.existsSync(serviceAccountPath)) {
-        const serviceAccount = require(serviceAccountPath);
-        const app = getApps().length ? getApps()[0] : initializeApp({ credential: cert(serviceAccount) }, 'concierge-app');
-        firestoreDb = getFirestore(app);
-        console.log('[CONCIERGE] Firestore initialized for WhatsApp Alterations.');
-    }
+    firestoreDb = require('../firebase_compat').getFirebaseClient().db;
+    console.log('[CONCIERGE] Firestore initialized for WhatsApp Alterations.');
 } catch (e) {
     console.warn('[CONCIERGE] Firestore init warning:', e.message);
 }
@@ -52,8 +45,9 @@ async function handleCustomerAlterations(req, res) {
             return res.status(503).json({ success: false, error: 'Alteration database temporarily offline.' });
         }
 
-        // Query Firestore stores/DEMO_STORE_001/alterations
-        const snapshot = await firestoreDb.collection('stores/DEMO_STORE_001/alterations').get();
+        // Query Firestore stores/<storeId>/alterations
+        const activeStoreId = process.env.STORE_ID || 'STORE_NIGDHU_002';
+        const snapshot = await firestoreDb.collection(`stores/${activeStoreId}/alterations`).get();
         const customerAlterations = [];
 
         snapshot.forEach(doc => {
@@ -127,7 +121,7 @@ router.get('/catalog', async (req, res) => {
 
         res.json({
             success: true,
-            store: 'Cobb Garments, Pundri',
+            store: process.env.STORE_NAME || 'Cobb Nigdhu',
             timestamp: new Date().toISOString(),
             items
         });
@@ -203,7 +197,7 @@ router.post('/reserve', async (req, res) => {
             size: newHold.size,
             windowHours,
             expiresAt: expiresAt.toISOString(),
-            storeAddress: 'Cobb Garments, Main Market, Pundri'
+            storeAddress: process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu'
         });
     } catch (err) {
         console.error('[CONCIERGE] Reservation error:', err.message);
@@ -254,10 +248,11 @@ router.get('/reviews/status', async (req, res) => {
         if (fs.existsSync(sessionsFile)) {
             const sessions = JSON.parse(fs.readFileSync(sessionsFile, 'utf8'));
             const list = Object.values(sessions);
+            const fallbackReviewUrl = process.env.GOOGLE_REVIEW_LINK || (process.env.STORE_ID === 'DEMO_STORE_001' ? 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew' : '');
             return res.json({
                 success: true,
                 botActive: false,
-                googleReviewUrl: 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew',
+                googleReviewUrl: fallbackReviewUrl,
                 totalSessions: list.length,
                 waitingRatingCount: list.filter(s => s.step === 'waiting_rating').length,
                 waitingGrievanceCount: list.filter(s => s.step === 'waiting_grievance_detail').length,
@@ -267,10 +262,11 @@ router.get('/reviews/status', async (req, res) => {
         }
     } catch (e) { }
 
+    const fallbackReviewUrl = process.env.GOOGLE_REVIEW_LINK || (process.env.STORE_ID === 'DEMO_STORE_001' ? 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew' : '');
     res.json({
         success: true,
         botActive: false,
-        googleReviewUrl: 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew',
+        googleReviewUrl: fallbackReviewUrl,
         totalSessions: 0,
         waitingRatingCount: 0,
         waitingGrievanceCount: 0,

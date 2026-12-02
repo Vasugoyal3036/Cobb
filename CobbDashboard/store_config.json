@@ -1,109 +1,109 @@
 {
   "configured": true,
-  "presetId": "goyal",
-  "firmBrand": "Goyal - House Of Fashion",
+  "presetId": "cobb",
+  "firmBrand": "Cobb",
   "storeProfile": {
-    "storeName": "Urban Threads",
-    "branch": "Pundri",
-    "currency": "₹",
-    "helplinePhone": "9138122820",
+    "storeName": "Cobb Nigdhu",
+    "branch": "Nigdhu Branch",
     "ownerPhones": [
       "9138122820",
       "8708788707",
       "9034522000",
       "9466422821"
-    ]
+    ],
+    "helplinePhone": "9138122820",
+    "currency": "₹"
   },
   "operatingExpenses": {
-    "rent": 40000,
-    "staffSalaries": 46000,
-    "electricity": 8000,
-    "miscExpenses": 5000,
+    "rent": 25000,
+    "staffSalaries": 44000,
+    "electricity": 6000,
+    "miscExpenses": 4000,
     "franchiseRoyalty": 0,
-    "totalExpenses": 99000,
-    "dailyExpense": 3300,
-    "dailyOpEx": 3300,
-    "dailyAmortizedExpense": 3300,
+    "totalExpenses": 79000,
+    "dailyExpense": 2633,
+    "dailyOpEx": 2633,
+    "dailyAmortizedExpense": 2633,
     "targetMarginPct": 25,
     "dailyTargetSales": 50000,
-    "monthlyTargetSales": 1200000,
-    "dailyBreakEvenSales": 13200,
-    "monthlyBreakEvenSales": 396000,
+    "monthlyTargetSales": 1000000,
+    "dailyBreakEvenSales": 10532,
+    "monthlyBreakEvenSales": 316000,
     "salesmanSalaries": [
       {
-        "name": "Vikas",
-        "isActive": true,
-        "salary": 15000,
         "empCode": "2800003",
+        "id": "2800003",
+        "salary": 15000,
+        "isActive": true,
         "mtdSales": 0,
-        "id": "2800003"
+        "name": "Vikas"
       },
       {
-        "salary": 9000,
-        "mtdSales": 0,
-        "name": "Pawan",
         "empCode": "3200014",
+        "isActive": true,
+        "name": "Pawan",
         "id": "3200014",
+        "salary": 9000,
+        "mtdSales": 0
+      },
+      {
+        "empCode": "0001001",
+        "mtdSales": 0,
+        "salary": 10000,
+        "name": "Simran",
+        "id": "0001001",
         "isActive": true
       },
       {
         "mtdSales": 0,
-        "id": "0001001",
-        "name": "Simran",
-        "empCode": "0001001",
-        "isActive": true,
-        "salary": 10000
-      },
-      {
-        "mtdSales": 0,
-        "salary": 0,
-        "id": "0000180",
         "name": "Akhil",
-        "isActive": false,
-        "empCode": "0000180"
+        "id": "0000180",
+        "empCode": "0000180",
+        "salary": 0,
+        "isActive": false
       }
     ],
     "staffSalariesBreakdown": {
-      "activeSalesmenCount": 3,
       "totalBaseSalaries": 34000,
+      "activeSalesmenCount": 3,
+      "totalIncentives": 10000,
       "incentiveMode": "target",
-      "targetPerSalesman": 400000,
-      "totalIncentives": 12000,
-      "dynamicStaffSalaries": 46000
+      "targetPerSalesman": 333333,
+      "dynamicStaffSalaries": 44000
     }
   },
   "database": {
     "engine": "mssql",
     "server": "localhost",
     "instanceName": "SQLEXPRESS",
-    "database": "RPD_AVATAR01_NEW_ST_POS",
+    "database": "RPD_AVATAR01_NEW_TS_POS",
     "trustedConnection": true,
     "user": "",
     "password": "",
     "port": 1433
   },
-  "lastUpdated": "2026-11-17T04:28:41.562Z",
+  "lastUpdated": "2026-12-02T11:13:25.613Z",
   "promotions": {
-    "flat50": {
-      "label": "Flat 50% Off",
-      "rate": 50,
-      "enabled": true
+    "b3_70": {
+      "enabled": true,
+      "rate": 70,
+      "label": "Buy 3 Get 70% Off"
     },
-    "b1g2": {
-      "label": "Buy 1 Get 2 Free",
-      "note": "MRP based calculation",
+    "flat50": {
+      "rate": 50,
+      "label": "Flat 50% Off",
       "enabled": true
     },
     "flat60": {
-      "rate": 60,
       "label": "Flat 60% Off",
+      "rate": 60,
       "enabled": true
     },
-    "storeAnnouncement": "Diwali Festive Collection Active | Instant Alterations within 2 hours",
-    "b3_70": {
-      "rate": 70,
+    "storeAnnouncement": "Cobb Nigdhu Active | Instant Alterations within 2 hours",
+    "b1g2": {
       "enabled": true,
-      "label": "Buy 3 Get 70% Off"
+      "label": "Buy 1 Get 2 Free",
+      "note": "MRP based calculation"
     }
   }
 }

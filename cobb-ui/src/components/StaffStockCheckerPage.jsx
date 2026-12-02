@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import axios from 'axios';
+import { getPhoneLinkUrl } from '../utils/storeTarget';
 import {
   AlertTriangle,
   Plus,
@@ -296,7 +297,7 @@ export default function StaffStockCheckerPage({
   };
 
   const copyDirectStockLink = () => {
-    const link = 'https://cobb-store.web.app/#stock';
+    const link = `${getPhoneLinkUrl()}/#stock`;
     if (navigator?.clipboard) {
       navigator.clipboard.writeText(link).catch(() => { });
     }
@@ -367,7 +368,7 @@ export default function StaffStockCheckerPage({
         const { db } = await import('../utils/firebase');
         if (db && isMounted) {
           const { doc, onSnapshot } = await import('firebase/firestore');
-          const dRef = doc(db, 'stores', activeStore || 'DEMO_STORE_001', 'data', 'damage_records');
+          const dRef = doc(db, 'stores', activeStore || 'STORE_NIGDHU_002', 'data', 'damage_records');
           unsub = onSnapshot(dRef, snap => {
             if (snap.exists() && isMounted) {
               const dl = snap.data()?.damages || [];
@@ -404,7 +405,7 @@ export default function StaffStockCheckerPage({
         const { db } = await import('../utils/firebase');
         if (db) {
           const { doc, getDoc } = await import('firebase/firestore');
-          const dRef = doc(db, 'stores', activeStore || 'DEMO_STORE_001', 'data', 'damage_records');
+          const dRef = doc(db, 'stores', activeStore || 'STORE_NIGDHU_002', 'data', 'damage_records');
           const dSnap = await getDoc(dRef);
           if (dSnap.exists()) {
             const dl = dSnap.data()?.damages || [];
@@ -583,7 +584,7 @@ export default function StaffStockCheckerPage({
         const { db } = await import('../utils/firebase');
         if (db) {
           const { doc, getDoc, setDoc } = await import('firebase/firestore');
-          const ptagRef = doc(db, 'stores', activeStore || 'DEMO_STORE_001', 'data', 'pending_tags');
+          const ptagRef = doc(db, 'stores', activeStore || 'STORE_NIGDHU_002', 'data', 'pending_tags');
           const ptagSnap = await getDoc(ptagRef);
           let currentTags = [];
           if (ptagSnap.exists()) {
@@ -2831,7 +2832,7 @@ export default function StaffStockCheckerPage({
                   </div>
                   <p className={`font-mono text-xs font-bold break-all select-all ${isObsidian ? 'text-amber-400' : 'text-slate-900'
                     }`}>
-                    https://cobb-store.web.app/#stock
+                    {`${getPhoneLinkUrl()}/#stock`}
                   </p>
                 </div>
 

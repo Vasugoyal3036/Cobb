@@ -1,0 +1,81 @@
+export const PUNDRI_STORE_ID = 'DEMO_STORE_001';
+export const NIGDHU_STORE_ID = 'STORE_NIGDHU_002';
+
+export const PUNDRI_PHONE_LINK = 'https://cobb-store.web.app';
+export const NIGDHU_PHONE_LINK = 'https://cobb-nigdhu.web.app';
+
+/**
+ * Resolves the locked store target from runtime hostname or Vite environment config.
+ * - `cobb-store.web.app` / `cobb-store.firebaseapp.com` -> strictly locked to Pundri (`DEMO_STORE_001`)
+ * - `cobb-nigdhu.web.app` / `cobb-nigdhu.firebaseapp.com` (or any `*nigdhu*` host) -> strictly locked to Nigdhu (`STORE_NIGDHU_002`)
+ * - Local POS counter / Electron -> uses `VITE_LOCKED_STORE_ID` / `VITE_DEFAULT_STORE_ID` (`STORE_NIGDHU_002`), locked by default
+ */
+export function resolveStoreTarget(options = {}) {
+  const env = options.env || (typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {});
+  const rawHost =
+    options.hostname !== undefined
+      ? options.hostname
+      : typeof window !== 'undefined' && window.location
+        ? window.location.hostname
+        : '';
+  const host = String(rawHost || '').trim().toLowerCase();
+
+  // Explicit env lock takes top precedence (e.g. store-specific builds or overrides)
+  const envLocked = String(env.VITE_LOCKED_STORE_ID || '').trim();
+  if (envLocked) {
+    return { storeId: envLocked, isLocked: true, source: 'env-locked' };
+  }
+
+  // Dedicated Cobb Nigdhu Phone Link domain
+  if (host.includes('nigdhu')) {
+    return { storeId: NIGDHU_STORE_ID, isLocked: true, source: 'host-nigdhu' };
+  }
+
+  // Dedicated Cobb Pundri Phone Link domain
+  if (host === 'cobb-store.web.app' || host === 'cobb-store.firebaseapp.com' || host.startsWith('cobb-store.')) {
+    return { storeId: PUNDRI_STORE_ID, isLocked: true, source: 'host-pundri' };
+  }
+
+  const defaultStore = String(env.VITE_DEFAULT_STORE_ID || '').trim() || NIGDHU_STORE_ID;
+  const allowSwitch = String(env.VITE_ALLOW_STORE_SWITCH || '').toLowerCase() === 'true';
+  return {
+    storeId: defaultStore,
+    isLocked: !allowSwitch,
+    source: 'default',
+  };
+}
+
+/** Returns the locked store ID for the current origin/config. */
+export function getLockedStoreId(options = {}) {
+  return resolveStoreTarget(options).storeId;
+}
+
+/** Returns whether cross-store toggling is disabled for this origin/config. */
+export function isStoreSiteLocked(options = {}) {
+  return resolveStoreTarget(options).isLocked;
+}
+
+/**
+ * Resolves the target Firestore store doc ID from `activeStore` without leaking legacy Pundri fallbacks.
+ * Dedicated `.web.app` domains (`cobb-store` vs `cobb-nigdhu`) always enforce their own store.
+ */
+export function resolveStoreDocId(activeStore, options = {}) {
+  const target = resolveStoreTarget(options);
+  if (target.source === 'host-pundri' || target.source === 'host-nigdhu') {
+    return target.storeId;
+  }
+  if (!activeStore || activeStore === 'ALL') return target.storeId;
+  if (activeStore === 'STORE_01') return PUNDRI_STORE_ID;
+  return activeStore;
+}
+
+/** Returns the canonical Phone Link base URL (e.g. `https://cobb-nigdhu.web.app`) for a store. */
+export function getPhoneLinkUrl(storeId, options = {}) {
+  const resolved = storeId || getLockedStoreId(options);
+  return resolved === PUNDRI_STORE_ID ? PUNDRI_PHONE_LINK : NIGDHU_PHONE_LINK;
+}
+
+/** Returns the hostname portion (`cobb-nigdhu.web.app` or `cobb-store.web.app`) for display labels. */
+export function getPhoneLinkHost(storeId, options = {}) {
+  return getPhoneLinkUrl(storeId, options).replace(/^https?:\/\//i, '');
+}

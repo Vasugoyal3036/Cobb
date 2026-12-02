@@ -87,19 +87,23 @@ export default function GoodsInTransitDesk({
   darkMode = false,
   API_BASE = '',
   targetHeight = null,
+  activeStore = (typeof localStorage !== 'undefined' ? localStorage.getItem('cobb_active_store') : null) || 'STORE_NIGDHU_002',
   setActiveTab
 }) {
+  const targetStoreId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01')
+    ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002')
+    : activeStore;
   const [data, setData] = useState({
-    activeInTransit: [FALLBACK_PARCELS[0]],
-    allParcels: FALLBACK_PARCELS,
+    activeInTransit: [],
+    allParcels: [],
     summary: {
-      incomingCount: 1,
-      incomingPieces: 56,
-      incomingValue: 29360,
-      monthPieces: 1021,
-      monthValue: 561808,
-      monthParcelsCount: 7,
-      latestParcel: FALLBACK_PARCELS[0]
+      incomingCount: 0,
+      incomingPieces: 0,
+      incomingValue: 0,
+      monthPieces: 0,
+      monthValue: 0,
+      monthParcelsCount: 0,
+      latestParcel: null
     }
   });
   const [loading, setLoading] = useState(false);
@@ -124,22 +128,22 @@ export default function GoodsInTransitDesk({
       // Cloud / Phone Link Firestore Sync:
       if (db) {
         try {
-          const docRef = doc(db, 'stores', 'DEMO_STORE_001', 'data', 'parcels_transit');
+          const docRef = doc(db, 'stores', targetStoreId, 'data', 'parcels_transit');
           const snap = await getDoc(docRef);
           if (snap.exists() && snap.data()) {
             const cloudData = snap.data();
             if (cloudData.allParcels || cloudData.summary) {
               setData({
                 activeInTransit: cloudData.activeInTransit || [],
-                allParcels: cloudData.allParcels || FALLBACK_PARCELS,
+                allParcels: cloudData.allParcels || [],
                 summary: {
                   incomingCount: cloudData.summary?.incomingCount ?? 0,
-                  incomingPieces: cloudData.summary?.incomingPieces ?? 56,
-                  incomingValue: cloudData.summary?.incomingValue ?? 29360,
-                  monthPieces: cloudData.summary?.monthPieces || 1021,
-                  monthValue: cloudData.summary?.monthValue || 561808,
-                  monthParcelsCount: cloudData.summary?.monthParcelsCount || 7,
-                  latestParcel: cloudData.summary?.latestParcel || cloudData.allParcels?.[0] || FALLBACK_PARCELS[0]
+                  incomingPieces: cloudData.summary?.incomingPieces ?? 0,
+                  incomingValue: cloudData.summary?.incomingValue ?? 0,
+                  monthPieces: cloudData.summary?.monthPieces ?? 0,
+                  monthValue: cloudData.summary?.monthValue ?? 0,
+                  monthParcelsCount: cloudData.summary?.monthParcelsCount ?? 0,
+                  latestParcel: cloudData.summary?.latestParcel || cloudData.allParcels?.[0] || null
                 }
               });
               return;
@@ -163,22 +167,22 @@ export default function GoodsInTransitDesk({
     let unsubscribe = null;
     if (db) {
       try {
-        const docRef = doc(db, 'stores', 'DEMO_STORE_001', 'data', 'parcels_transit');
+        const docRef = doc(db, 'stores', targetStoreId, 'data', 'parcels_transit');
         unsubscribe = onSnapshot(docRef, (snap) => {
           if (snap.exists()) {
             const cloudData = snap.data();
             if (cloudData.allParcels || cloudData.summary) {
               setData({
                 activeInTransit: cloudData.activeInTransit || [],
-                allParcels: cloudData.allParcels || FALLBACK_PARCELS,
+                allParcels: cloudData.allParcels || [],
                 summary: {
                   incomingCount: cloudData.summary?.incomingCount ?? 0,
-                  incomingPieces: cloudData.summary?.incomingPieces ?? 56,
-                  incomingValue: cloudData.summary?.incomingValue ?? 29360,
-                  monthPieces: cloudData.summary?.monthPieces || 1021,
-                  monthValue: cloudData.summary?.monthValue || 561808,
-                  monthParcelsCount: cloudData.summary?.monthParcelsCount || 7,
-                  latestParcel: cloudData.summary?.latestParcel || cloudData.allParcels?.[0] || FALLBACK_PARCELS[0]
+                  incomingPieces: cloudData.summary?.incomingPieces ?? 0,
+                  incomingValue: cloudData.summary?.incomingValue ?? 0,
+                  monthPieces: cloudData.summary?.monthPieces ?? 0,
+                  monthValue: cloudData.summary?.monthValue ?? 0,
+                  monthParcelsCount: cloudData.summary?.monthParcelsCount ?? 0,
+                  latestParcel: cloudData.summary?.latestParcel || cloudData.allParcels?.[0] || null
                 }
               });
             }
@@ -192,7 +196,7 @@ export default function GoodsInTransitDesk({
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [API_BASE]);
+  }, [API_BASE, targetStoreId]);
 
   const latest = data.summary?.latestParcel || data.activeInTransit?.[0] || FALLBACK_PARCELS[0];
   const summary = data.summary || {};

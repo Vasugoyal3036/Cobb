@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getPhoneLinkHost } from '../utils/storeTarget';
 import { 
   Database, 
   Server, 
@@ -40,12 +41,12 @@ export default function SetupWizardModal({ isOpen, onClose, onConfigSaved }) {
   const [discoveredDatabases, setDiscoveredDatabases] = useState([]);
 
   // Configuration State
-  const [selectedPreset, setSelectedPreset] = useState('goyal');
+  const [selectedPreset, setSelectedPreset] = useState('cobb');
   const [storeProfile, setStoreProfile] = useState({
-    firmBrand: 'Goyal - House Of Fashion',
-    storeName: 'Goyal - House Of Fashion (Pundri Flagship)',
-    branch: 'Pundri Flagship',
-    city: 'Pundri',
+    firmBrand: 'Cobb',
+    storeName: 'Cobb Nigdhu',
+    branch: 'Nigdhu Branch',
+    city: 'Nigdhu',
     ownerPhones: ['9138122820', '8708788707', '9034522000', '9466422821'],
     currency: '₹'
   });
@@ -55,7 +56,7 @@ export default function SetupWizardModal({ isOpen, onClose, onConfigSaved }) {
     engine: 'mssql',
     server: 'localhost',
     instanceName: 'SQLEXPRESS',
-    database: 'RPD_AVATAR01_NEW_ST_POS',
+    database: 'RPD_AVATAR01_NEW_TS_POS',
     trustedConnection: true,
     user: 'sa',
     password: '',
@@ -278,7 +279,7 @@ export default function SetupWizardModal({ isOpen, onClose, onConfigSaved }) {
             <div className="p-3.5 rounded-xl bg-blue-950/40 border border-blue-500/40 text-blue-200 text-xs flex items-start gap-3">
               <Globe className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="font-bold text-white">Cloud Web Mode Active (cobb-store.web.app)</p>
+                <p className="font-bold text-white">Cloud Web Mode Active ({getPhoneLinkHost()})</p>
                 <p className="text-[11px] text-blue-300 leading-relaxed">
                   Your store's SQL database runs on your in-store Windows PC. Web browsers block HTTPS websites from calling <code>localhost:5000</code> directly.
                 </p>
@@ -509,7 +510,7 @@ export default function SetupWizardModal({ isOpen, onClose, onConfigSaved }) {
                     type="text"
                     value={databaseConfig.database}
                     onChange={(e) => setDatabaseConfig({ ...databaseConfig, database: e.target.value })}
-                    placeholder="RPD_AVATAR01_NEW_ST_POS"
+                    placeholder="RPD_AVATAR01_NEW_TS_POS"
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500 font-mono"
                   />
                 )}
@@ -570,7 +571,7 @@ export default function SetupWizardModal({ isOpen, onClose, onConfigSaved }) {
                     type="text"
                     value={storeProfile.storeName}
                     onChange={(e) => setStoreProfile({ ...storeProfile, storeName: e.target.value })}
-                    placeholder="e.g. Goyal - House Of Fashion (Flagship)"
+                    placeholder="e.g. Cobb Apparels (Nigdhu)"
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
                   />
                 </div>
@@ -583,7 +584,7 @@ export default function SetupWizardModal({ isOpen, onClose, onConfigSaved }) {
                     type="text"
                     value={storeProfile.city}
                     onChange={(e) => setStoreProfile({ ...storeProfile, city: e.target.value, branch: e.target.value })}
-                    placeholder="e.g. Pundri or Karnal"
+                    placeholder="e.g. Nigdhu or Pundri"
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white focus:outline-none focus:border-blue-500"
                   />
                 </div>

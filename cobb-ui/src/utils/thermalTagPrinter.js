@@ -248,7 +248,7 @@ function renderSingleTagCard(tag, widthMm, barcodeSvg, nowStr, mfgDateStr) {
       <!-- Tag fastener hole punch marker -->
       <div class="hole-punch"></div>
       <h1 class="brand-title">COBB APPARELS</h1>
-      <div class="brand-sub">GOYAL - HOUSE OF FASHION • PUNDRI</div>
+      <div class="brand-sub">COBB APPARELS • NIGDHU</div>
 
       <div class="divider"></div>
 
@@ -293,7 +293,7 @@ function renderSingleTagCard(tag, widthMm, barcodeSvg, nowStr, mfgDateStr) {
 
         <div class="statutory-row">
           <span>Pkd: ${mfgDateStr}</span>
-          <span>Consumer Care: Pundri</span>
+          <span>Consumer Care: Nigdhu</span>
         </div>
       </div>
 
@@ -698,7 +698,7 @@ export function renderDamageSlipHtml(damage, options = {}) {
         <div class="tag-card">
           <div class="hole-punch"></div>
           <div class="warning-banner">⚠️ DEFECT QUARANTINE</div>
-          <div class="brand-title">COBB APPARELS • PUNDRI</div>
+          <div class="brand-title">COBB APPARELS • NIGDHU</div>
 
           <div class="divider"></div>
 
@@ -731,7 +731,7 @@ export function renderDamageSlipHtml(damage, options = {}) {
           <div class="footer-note">
             DO NOT PUT ON SALES FLOOR • QUARANTINED<br/>
             Reported: ${nowStr} by ${damage.reportedBy || 'Staff'}<br/>
-            * GOYAL - HOUSE OF FASHION *
+            * COBB APPARELS *
           </div>
         </div>
       </body>
@@ -942,7 +942,7 @@ export function renderCustomerHoldBagSlipHtml(bag, options = {}) {
       <body>
         <div class="tag-card">
           <div class="brand-title">COBB STORE</div>
-          <div class="sub-brand">GOYAL - HOUSE OF FASHION</div>
+          <div class="sub-brand">COBB APPARELS</div>
           <div class="desk-badge">💼 CUSTOMER HOLD BAG SLIP</div>
 
           <div class="bag-pill">${bag.bagNo ? `BAG #${bag.bagNo}` : 'CUSTOMER HOLD'}</div>

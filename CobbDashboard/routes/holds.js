@@ -56,7 +56,8 @@ setInterval(() => {
                 hold.reminderSent = true;
                 changed = true;
                 if (sendWhatsApp) {
-                    const msg = `Hello ${hold.customerName}! 👋\n\nYour reserved *${hold.articleName}* (Size ${hold.size}) at Cobb Store is being held until *${expiresAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}* today.\n\nLet us know if you need more time — we'd be happy to assist! 😊\n\n– *Cobb Italy, Pundri*`;
+                    const sName = process.env.STORE_NAME || 'Cobb Nigdhu';
+                    const msg = `Hello ${hold.customerName}! 👋\n\nYour reserved *${hold.articleName}* (Size ${hold.size}) at Cobb Store is being held until *${expiresAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}* today.\n\nLet us know if you need more time — we'd be happy to assist! 😊\n\n– *${sName}*`;
                     sendWhatsApp(hold.customerPhone, msg);
                     console.log(`[HoldDesk] Sent courtesy ping to ${hold.customerPhone}`);
                 }

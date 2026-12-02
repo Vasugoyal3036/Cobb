@@ -156,7 +156,7 @@ function getCustomerById(customerId) {
     };
 }
 
-function saveCustomer({ id, name, phone, city, address, creditLimit, notes, trustRating, storeId = 'DEMO_STORE_001' }) {
+function saveCustomer({ id, name, phone, city, address, creditLimit, notes, trustRating, storeId = (process.env.STORE_ID || 'STORE_NIGDHU_002') }) {
     if (!name || !name.trim()) throw new Error('Customer name is required');
     const cleanPhone = (phone || '').replace(/\D/g, '').slice(-10);
     if (!cleanPhone || cleanPhone.length < 10) throw new Error('A valid 10-digit mobile number is required');
@@ -173,7 +173,7 @@ function saveCustomer({ id, name, phone, city, address, creditLimit, notes, trus
             ...data.customers[existingIndex],
             name: name.trim(),
             phone: cleanPhone,
-            city: (city || data.customers[existingIndex].city || 'Pundri').trim(),
+            city: (city || data.customers[existingIndex].city || process.env.STORE_CITY || 'Nigdhu').trim(),
             address: (address || data.customers[existingIndex].address || '').trim(),
             creditLimit: Number(creditLimit || data.customers[existingIndex].creditLimit || 20000),
             trustRating: trustRating || data.customers[existingIndex].trustRating || 'TRUSTED',
@@ -186,7 +186,7 @@ function saveCustomer({ id, name, phone, city, address, creditLimit, notes, trus
             id: customerId,
             name: name.trim(),
             phone: cleanPhone,
-            city: (city || 'Pundri').trim(),
+            city: (city || process.env.STORE_CITY || 'Nigdhu').trim(),
             address: (address || '').trim(),
             creditLimit: Number(creditLimit || 20000),
             balance: 0,
@@ -217,7 +217,7 @@ function addTransaction({
     dueDate = null,
     notes = '',
     loggedBy = 'Cashier',
-    storeId = 'DEMO_STORE_001'
+    storeId = (process.env.STORE_ID || 'STORE_NIGDHU_002')
 }) {
     const numAmount = parseFloat(amount);
     if (isNaN(numAmount) || numAmount <= 0) {

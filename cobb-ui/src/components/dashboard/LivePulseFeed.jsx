@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Scissors, Plus, CheckCircle, ArrowRight, Clock, AlertCircle } from 'lucide-react';
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
 import { db } from '../../utils/firebase';
+import { resolveStoreDocId } from '../../utils/storeTarget';
 
 /**
  * Alterations & Tailoring Operations Desk
@@ -26,7 +27,7 @@ const LivePulseFeed = ({
   });
 
   const loadAlterations = useCallback(async () => {
-    const targetStore = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const targetStore = resolveStoreDocId(activeStore);
     const today = new Date().toISOString().split('T')[0];
     let fetched = false;
 

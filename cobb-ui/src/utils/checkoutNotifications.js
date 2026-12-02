@@ -304,7 +304,7 @@ export const triggerTestCheckoutNotification = async (storeId = 'DEMO_STORE_001'
   const grossAmt = testAmount + discountAmt;
   const discountPct = Math.round((discountAmt / grossAmt) * 100);
 
-  const custDisplay = 'Parbhat Goyal (98123-45678)';
+  const custDisplay = 'Valued Customer (98123-45678)';
   // Status bar priority: Amount front-and-center, Customer Name & Number next
   const title = `🧾 ₹${testAmount.toLocaleString('en-IN')} — ${custDisplay}`;
   const body = `👤 Customer: ${custDisplay} • Bill #${testBillNo}\n💳 Pay: ${pay} • Staff: ${staff} • 🛍️ 2 Items: ${itemNames}`;
@@ -319,7 +319,7 @@ export const triggerTestCheckoutNotification = async (storeId = 'DEMO_STORE_001'
     qty: 2,
     paymentMode: pay,
     salesperson: staff,
-    customer: 'Parbhat Goyal (98123-45678)',
+    customer: 'Valued Customer (98123-45678)',
     title,
     body,
     url: '/?tab=livebills',
@@ -372,9 +372,10 @@ export const triggerTestSystemStatusAlert = async (status = 'online', storeId = 
   const title = isOnline 
     ? `🟢 Test: Store System Online | ${timeStr}`
     : `🔴 Test: Store System Turned OFF | ${timeStr}`;
+  const storeLabel = storeId === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu';
   const body = isOnline
-    ? `Cobb Pundri POS booted up on ${dateStr} at ${timeStr}. Store system is now active.`
-    : `Cobb Pundri POS shut down on ${dateStr} at ${timeStr} (Clean Shutdown). Store system is now closed.`;
+    ? `${storeLabel} POS booted up on ${dateStr} at ${timeStr}. Store system is now active.`
+    : `${storeLabel} POS shut down on ${dateStr} at ${timeStr} (Clean Shutdown). Store system is now closed.`;
 
   const payload = {
     billId: `test_sys_${status}_${Date.now()}`,

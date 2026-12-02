@@ -636,7 +636,7 @@ export default function ThermalTagModal({
                 <div className="text-center">
                   <h4 className="font-black text-xs tracking-wider uppercase">COBB APPARELS</h4>
                   <div className="text-[8px] font-bold tracking-tight text-slate-700 uppercase">
-                    GOYAL - HOUSE OF FASHION • PUNDRI
+                    COBB APPARELS • NIGDHU
                   </div>
                 </div>
 

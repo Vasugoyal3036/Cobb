@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const { Client, LocalAuth, MessageMedia, Poll } = require('whatsapp-web.js');
+const QRCode = require('qrcode');
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
@@ -66,7 +67,8 @@ function isOwnerPhone(phone) {
 let enableInboundBot = false;
 
 // --- WHATSAPP REVIEW BOT & 2-STEP FUNNEL CONFIGURATION ---
-const GOOGLE_REVIEW_LINK = process.env.GOOGLE_REVIEW_LINK || 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew';
+const PUNDRI_GOOGLE_REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew';
+let GOOGLE_REVIEW_LINK = process.env.GOOGLE_REVIEW_LINK || '';
 const REVIEW_SESSIONS_FILE = path.join(__dirname, 'review_sessions.json');
 
 function loadReviewSessions() {
@@ -290,14 +292,37 @@ async function resolvePhoneNumber(rawId) {
     return '';
 }
 
+let gatewayStoreId = process.env.STORE_ID || 'STORE_NIGDHU_002';
+let gatewayStoreName = process.env.STORE_NAME || 'Cobb Nigdhu';
+let gatewayStoreLocation = process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu';
+try {
+    const configPath = path.join(__dirname, '..', 'CobbDashboard', 'store_config.json');
+    if (fs.existsSync(configPath)) {
+        const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        if (cfg?.storeProfile?.storeId) gatewayStoreId = cfg.storeProfile.storeId;
+        if (cfg?.storeProfile?.storeName) gatewayStoreName = cfg.storeProfile.storeName;
+        if (cfg?.storeProfile?.location || cfg?.storeProfile?.address) {
+            gatewayStoreLocation = cfg.storeProfile.location || cfg.storeProfile.address;
+        }
+    }
+} catch (e) {}
+
+if (!GOOGLE_REVIEW_LINK && gatewayStoreId === 'DEMO_STORE_001') {
+    GOOGLE_REVIEW_LINK = PUNDRI_GOOGLE_REVIEW_LINK;
+}
+const SHARED_WHATSAPP_NUMBER = process.env.SHARED_WHATSAPP_NUMBER === 'true' || gatewayStoreId !== 'DEMO_STORE_001';
+const gatewayManagerName = gatewayStoreId === 'DEMO_STORE_001' ? 'Parbhat Goyal' : 'Cobb Nigdhu Management';
+
 function getReviewPromptMessage(customerName = 'Valued Customer', cleanPhone = '', billNo = '') {
     const safeName = (customerName || 'Valued Customer').trim();
-    const phoneParam = cleanPhone ? `?phone=${cleanPhone}&name=${encodeURIComponent(safeName)}${billNo ? `&bill=${encodeURIComponent(billNo.trim())}` : ''}` : '';
-    const feedbackUrl = `https://cobb-store.web.app/feedback${phoneParam}`;
+    const feedbackBaseUrl = (process.env.PHONE_LINK_URL || (gatewayStoreId === 'STORE_NIGDHU_002' ? 'https://cobb-nigdhu.web.app' : 'https://cobb-store.web.app')).replace(/\/+$/, '');
+    const storeQuery = `&store=${encodeURIComponent(gatewayStoreId)}`;
+    const phoneParam = cleanPhone ? `?phone=${cleanPhone}&name=${encodeURIComponent(safeName)}${billNo ? `&bill=${encodeURIComponent(billNo.trim())}` : ''}${storeQuery}` : `?store=${encodeURIComponent(gatewayStoreId)}`;
+    const feedbackUrl = `${feedbackBaseUrl}/feedback${phoneParam}`;
 
-    return `⭐ *How was your shopping experience at Cobb Apparels?* ⭐\n\n` +
+    return `⭐ *How was your shopping experience at ${gatewayStoreName}?* ⭐\n\n` +
         `Hello *${safeName}*! 👋\n` +
-        `Thank you for shopping at *Cobb Apparels (Pundri)* earlier today.\n\n` +
+        `Thank you for shopping at *${gatewayStoreName}* earlier today.\n\n` +
         `Could you please rate your visit by replying with a number? 🙏\n` +
         `5️⃣ - Excellent (⭐⭐⭐⭐⭐)\n` +
         `4️⃣ - Good (⭐⭐⭐⭐)\n` +
@@ -310,7 +335,7 @@ function getReviewPromptMessage(customerName = 'Valued Customer', cleanPhone = '
 
 function createRatingPoll() {
     return new Poll(
-        'Rate your visit at Cobb Apparels (Pundri):',
+        `Rate your visit at ${gatewayStoreName}:`,
         [
             '⭐⭐⭐⭐⭐ 5 - Excellent',
             '⭐⭐⭐⭐ 4 - Good',
@@ -635,16 +660,18 @@ async function initWhatsApp(isFresh = false) {
 
         startWatchdog();
 
-        client.on('qr', (qr) => {
+        client.on('qr', async (qr) => {
             clearWatchdog();
             reconnectAttempts = 0;
             isReconnecting = false;
             try {
+                currentQrCodeUrl = await QRCode.toDataURL(qr, { width: 280, margin: 2 });
+                isClientReady = false;
+                console.log('[WHATSAPP] Fresh QR Code generated (local DataURL). Ready for scan.');
+            } catch (err) {
                 currentQrCodeUrl = "https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=" + encodeURIComponent(qr);
                 isClientReady = false;
-                console.log('[WHATSAPP] Fresh QR Code generated. Ready for scan.');
-            } catch (err) {
-                console.error('[WHATSAPP] QR Generation Error:', err);
+                console.error('[WHATSAPP] QR Generation Error (using fallback):', err);
             }
         });
 
@@ -698,6 +725,13 @@ async function initWhatsApp(isFresh = false) {
                     return;
                 }
 
+                // When sharing a WhatsApp number across outlets, ignore incoming messages unless the phone
+                // has an active review session opened by THIS outlet (prevents replying to Pundri customers).
+                if (SHARED_WHATSAPP_NUMBER && !activeSession) {
+                    console.log(`[WHATSAPP INBOUND] Shared-number mode: ignoring ${cleanPhone} without active ${gatewayStoreName} session.`);
+                    return;
+                }
+
                 console.log(`[WHATSAPP INBOUND] From ${cleanPhone}: "${rawBody}"`);
 
                 // Anti-spam cooldown: max 1 automated reply per 4 seconds to the same phone
@@ -725,7 +759,7 @@ async function initWhatsApp(isFresh = false) {
                     const reply = `🙏 *Thank you for your valuable feedback.*\n\n` +
                         `We have recorded your concern:\n` +
                         `📌 *Issue:* ${category}${detail && !['1', '2', '3', '4'].includes(detail) ? ` ("${detail}")` : ''}\n\n` +
-                        `Our Store Manager (*Parbhat Goyal*) has been alerted directly and will look into this personally to ensure it is resolved. We truly value your trust in Cobb! 👔`;
+                        `Our Store Manager (*${gatewayManagerName}*) has been alerted directly and will look into this personally to ensure it is resolved. We truly value your trust in ${gatewayStoreName}! 👔`;
                     await client.sendMessage(msg.from, reply);
 
                     try {
@@ -764,7 +798,7 @@ async function initWhatsApp(isFresh = false) {
                             `💬 *Customer Note:* "${detail}"\n` +
                             `${activeSession.billNo ? `🧾 *Bill No:* #${activeSession.billNo}\n` : ''}\n` +
                             `👉 *Please follow up personally with the customer to resolve their concern.*`;
-                        for (const ownerPhone of OWNER_PHONES) {
+                        for (const ownerPhone of getOwnerPhones()) {
                             try {
                                 await client.sendMessage(`91${ownerPhone}@c.us`, escalationMsg);
                             } catch (e) {
@@ -785,8 +819,6 @@ async function initWhatsApp(isFresh = false) {
                 const isNegativeRating = (isWaitingRating && (lower === '1' || lower === 'one' || lower === '2' || lower === 'two' || lower === '3' || lower === 'three')) ||
                     ['1', 'one', '2', 'two', '3', 'three', '1 star', '1 stars', '1/5', '1⭐', '2 star', '2 stars', '2/5', '2⭐', '3 star', '3 stars', '3/5', '3⭐', 'bad', 'poor', 'worst', 'issue', 'complaint', 'terrible', 'pathetic', 'dissatisfied'].some(k => lower === k || lower.startsWith(k + ' ') || lower.endsWith(' ' + k) || lower.includes(k)) ||
                     lower.includes('⭐⭐⭐') || lower.includes('⭐⭐') || lower.includes('⭐');
-                    ['1 star', '1 stars', '1/5', '1⭐', '2 star', '2 stars', '2/5', '2⭐', '3 star', '3 stars', '3/5', '3⭐', 'bad', 'poor', 'worst', 'issue', 'complaint', 'terrible', 'pathetic', 'dissatisfied'].some(k => lower === k || lower.startsWith(k + ' ') || lower.endsWith(' ' + k) || lower.includes(k)) ||
-                    lower.includes('⭐⭐⭐') || lower.includes('⭐⭐') || lower.includes('⭐');
 
                 if (isPositiveRating) {
                     const ratingScore = (lower.includes('4') && !lower.includes('5')) ? 4 : 5;
@@ -797,10 +829,13 @@ async function initWhatsApp(isFresh = false) {
                         comment: rawBody,
                         billNo: activeSession?.billNo
                     });
-                    const reply = `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
-                        `Your feedback means everything to our local team. Would you mind taking 15 seconds to share your review on our Google Maps page?\n\n` +
-                        `⭐ *Tap here to review:*\n${GOOGLE_REVIEW_LINK}\n\n` +
-                        `Thank you for being part of the Cobb family! 👔`;
+                    const reply = GOOGLE_REVIEW_LINK
+                        ? `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
+                          `Your feedback means everything to our ${gatewayStoreName} team. Would you mind taking 15 seconds to share your review on our Google Maps page?\n\n` +
+                          `⭐ *Tap here to review:*\n${GOOGLE_REVIEW_LINK}\n\n` +
+                          `Thank you for being part of the Cobb family! 👔`
+                        : `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
+                          `Your feedback means everything to our *${gatewayStoreName}* team! Thank you for shopping with us and being part of the Cobb family. 👔`;
                     await client.sendMessage(msg.from, reply);
 
                     setReviewSession(cleanPhone, {
@@ -878,7 +913,7 @@ async function initWhatsApp(isFresh = false) {
                             `📱 *From:* +91${cleanPhone}\n` +
                             `💬 *Initial reply:* "${rawBody}"\n\n` +
                             `_Awaiting their detailed feedback reason..._`;
-                        for (const ownerPhone of OWNER_PHONES) {
+                        for (const ownerPhone of getOwnerPhones()) {
                             try {
                                 await client.sendMessage(`91${ownerPhone}@c.us`, escalationMsg);
                             } catch (e) {
@@ -990,7 +1025,7 @@ async function initWhatsApp(isFresh = false) {
 
                 // 5. Store Timings & Location
                 if (lower === '5' || lower.includes('timing') || lower.includes('location') || lower.includes('address') || lower.includes('map') || lower.includes('open') || lower.includes('time')) {
-                    const reply = `📍 *Cobb Apparels Flagship Store*\n\n🕒 *Hours:* 10:30 AM – 9:30 PM (Open all 7 days)\n📍 *Address:* Cobb Apparels Store, Main Market, Pundri\n🗺️ *Google Maps:* https://maps.google.com/?q=Cobb+Apparels+Pundri\n👔 *Collections:* Men's Suits, Blazers, Formal Shirts, Chinos, Denim & Winterwear\n\nWe look forward to welcoming you! 🛍️`;
+                    const reply = `📍 *${gatewayStoreName}*\n\n🕒 *Hours:* 10:30 AM – 9:30 PM (Open all 7 days)\n📍 *Address:* ${gatewayStoreName}, ${gatewayStoreLocation}\n🗺️ *Google Maps:* https://maps.google.com/?q=${encodeURIComponent(gatewayStoreName)}\n👔 *Collections:* Men's Suits, Blazers, Formal Shirts, Chinos, Denim & Winterwear\n\nWe look forward to welcoming you! 🛍️`;
                     await client.sendMessage(msg.from, reply);
                     return;
                 }
@@ -1058,6 +1093,11 @@ async function initWhatsApp(isFresh = false) {
                 console.log(`[VOTE UPDATE] Processing poll vote from ${cleanPhone} (${chatId}):`, vote.selectedOptions);
                 const activeSession = getActiveReviewSession(cleanPhone);
 
+                if (SHARED_WHATSAPP_NUMBER && !activeSession) {
+                    console.log(`[VOTE UPDATE] Shared-number mode: ignoring poll vote from ${cleanPhone} without active ${gatewayStoreName} session.`);
+                    return;
+                }
+
                 const grievanceMap = {
                     0: 'Fitting / Alteration Issue',
                     1: 'Staff Behavior / Service Delay',
@@ -1093,7 +1133,7 @@ async function initWhatsApp(isFresh = false) {
                     const reply = `🙏 *Thank you for your valuable feedback.*\n\n` +
                         `We have recorded your concern:\n` +
                         `📌 *Issue:* ${category} ("${detail}")\n\n` +
-                        `Our Store Manager (*Parbhat Goyal*) has been alerted directly and will look into this personally to ensure it is resolved. We truly value your trust in Cobb! 👔`;
+                        `Our Store Manager (*${gatewayManagerName}*) has been alerted directly and will look into this personally to ensure it is resolved. We truly value your trust in ${gatewayStoreName}! 👔`;
                     await client.sendMessage(chatId, reply);
 
                     setReviewSession(cleanPhone, {
@@ -1127,7 +1167,7 @@ async function initWhatsApp(isFresh = false) {
                             `💬 *Selected Items:* "${detail}"\n` +
                             `${activeSession?.billNo ? `🧾 *Bill No:* #${activeSession.billNo}\n` : ''}\n` +
                             `👉 *Please follow up personally with the customer to resolve their concern.*`;
-                        for (const ownerPhone of OWNER_PHONES) {
+                        for (const ownerPhone of getOwnerPhones()) {
                             try {
                                 await client.sendMessage(`91${ownerPhone}@c.us`, escalationMsg);
                             } catch (e) {
@@ -1156,10 +1196,13 @@ async function initWhatsApp(isFresh = false) {
                         comment: selected.name || `${ratingScore} Stars`,
                         billNo: activeSession?.billNo
                     });
-                    const reply = `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
-                        `Your feedback means everything to our local team. Would you mind taking 15 seconds to share your review on our Google Maps page?\n\n` +
-                        `⭐ *Tap here to review:*\n${GOOGLE_REVIEW_LINK}\n\n` +
-                        `Thank you for being part of the Cobb family! 👔`;
+                    const reply = GOOGLE_REVIEW_LINK
+                        ? `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
+                          `Your feedback means everything to our ${gatewayStoreName} team. Would you mind taking 15 seconds to share your review on our Google Maps page?\n\n` +
+                          `⭐ *Tap here to review:*\n${GOOGLE_REVIEW_LINK}\n\n` +
+                          `Thank you for being part of the Cobb family! 👔`
+                        : `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
+                          `Your feedback means everything to our *${gatewayStoreName}* team! Thank you for shopping with us and being part of the Cobb family. 👔`;
                     await client.sendMessage(chatId, reply);
 
                     setReviewSession(cleanPhone, {
@@ -1238,7 +1281,7 @@ async function initWhatsApp(isFresh = false) {
                         `📱 *From:* +91${cleanPhone}\n` +
                         `💬 *Selected:* "${selected.name || `${grievanceScore} Stars`}"\n\n` +
                         `_Awaiting their detailed feedback reason..._`;
-                    for (const ownerPhone of OWNER_PHONES) {
+                    for (const ownerPhone of getOwnerPhones()) {
                         try {
                             await client.sendMessage(`91${ownerPhone}@c.us`, alertMsg);
                         } catch (e) { }
@@ -1737,10 +1780,10 @@ app.post('/api/test-interactive', async (req, res) => {
                 ]
             }];
             const list = new List(
-                'How was your shopping experience at Cobb Apparels (Pundri)?',
+                `How was your shopping experience at ${gatewayStoreName}?`,
                 'Choose Rating',
                 sections,
-                'Cobb Apparels (Pundri)',
+                gatewayStoreName,
                 'Tap to open choices'
             );
             const sent = await client.sendMessage(chatId, list);
@@ -1748,13 +1791,13 @@ app.post('/api/test-interactive', async (req, res) => {
         } else {
             const { Buttons } = require('whatsapp-web.js');
             const buttons = new Buttons(
-                'How was your shopping experience at Cobb Apparels (Pundri)?',
+                `How was your shopping experience at ${gatewayStoreName}?`,
                 [
                     { body: '⭐⭐⭐⭐⭐ 5 Stars' },
                     { body: '⭐⭐⭐⭐ 4 Stars' },
                     { body: '💬 1-3 Stars / Feedback' }
                 ],
-                'Cobb Apparels (Pundri)',
+                gatewayStoreName,
                 'Tap a button below'
             );
             const sent = await client.sendMessage(chatId, buttons);

@@ -4,14 +4,42 @@
  */
 
 export const DEFAULT_STORE_INFO = {
-  firmName: 'GOYAL - HOUSE OF FASHION',
-  name: 'GOYAL - HOUSE OF FASHION',
-  branch: 'Pundri Flagship',
-  address: 'Fatehpur Road, Pundri, Haryana',
+  firmName: 'COBB APPARELS',
+  name: 'COBB NIGDHU',
+  branch: 'Nigdhu Branch',
+  address: 'Opp Gurudwara, Nigdhu, Haryana',
   phone: '+91 91381 22820',
   gstin: '06AABCC1234F1Z5',
-  tagline: 'Luxury Fashion & Complete Apparel Studio'
+  tagline: 'Complete Fashion & Apparel Studio'
 };
+
+export const STORE_RECEIPT_CONFIGS = {
+  'STORE_NIGDHU_002': {
+    firmName: 'COBB APPARELS',
+    name: 'COBB NIGDHU',
+    branch: 'Nigdhu Branch',
+    address: 'Opp Gurudwara, Nigdhu, Haryana',
+    phone: '+91 91381 22820',
+    gstin: '06AABCC1234F1Z5',
+    tagline: 'Complete Fashion & Apparel Studio'
+  },
+  'DEMO_STORE_001': {
+    firmName: 'COBB - HOUSE OF FASHION',
+    name: 'COBB PUNDRI',
+    branch: 'Pundri Flagship',
+    address: 'Fatehpur Road, Pundri, Haryana',
+    phone: '+91 91381 22820',
+    gstin: '06AABCC1234F1Z5',
+    tagline: 'Luxury Fashion & Complete Apparel Studio'
+  }
+};
+
+export function getStoreReceiptInfo(storeId) {
+  if (storeId && STORE_RECEIPT_CONFIGS[storeId]) {
+    return STORE_RECEIPT_CONFIGS[storeId];
+  }
+  return DEFAULT_STORE_INFO;
+}
 
 /**
  * Pads and aligns text for thermal receipt monospace layout

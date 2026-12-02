@@ -57,13 +57,14 @@ export function subscribeToSystemWatchdog(storeId = 'DEMO_STORE_001', onStatusUp
     if (currentData.status === 'online' && elapsed > 120000 && !hasDispatchedPowerCutAlert) {
       hasDispatchedPowerCutAlert = true;
       const mins = Math.floor(elapsed / 60000);
+      const storeLabel = storeId === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu';
 
       const powerCutAlert = {
         billId: `power_cut_${Date.now()}`,
         type: 'system_status',
         status: 'unresponsive',
         title: '⚠️ Store POS Stopped Responding',
-        body: `No heartbeat received for ${mins} minutes. Possible power cut, inverter trip, or sudden PC shutdown at Cobb Pundri.`,
+        body: `No heartbeat received for ${mins} minutes. Possible power cut, inverter trip, or sudden PC shutdown at ${storeLabel}.`,
         url: '/?tab=dashboard',
         isPowerCut: true,
         createdAt: Date.now()

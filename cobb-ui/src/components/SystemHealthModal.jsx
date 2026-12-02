@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { getPhoneLinkHost } from '../utils/storeTarget';
 import {
   Activity,
   CheckCircle2,
@@ -320,7 +321,7 @@ export default function SystemHealthModal({ isOpen, onClose, API_BASE = 'http://
                       </div>
                       <div>
                         <h4 className="font-bold text-xs">Microsoft SQL Server</h4>
-                        <p className="text-[10px] text-slate-400">RPD_AVATAR01_NEW_ST_POS</p>
+                        <p className="text-[10px] text-slate-400">RPD_AVATAR01_NEW_TS_POS</p>
                       </div>
                     </div>
                     {getStatusBadge(services.database?.status)}
@@ -404,7 +405,7 @@ export default function SystemHealthModal({ isOpen, onClose, API_BASE = 'http://
                       </div>
                       <div>
                         <h4 className="font-bold text-xs">Firebase Cloud Sync</h4>
-                        <p className="text-[10px] text-slate-400">cobb-store.web.app</p>
+                        <p className="text-[10px] text-slate-400">{getPhoneLinkHost()}</p>
                       </div>
                     </div>
                     {getStatusBadge(services.cloudSync?.status)}

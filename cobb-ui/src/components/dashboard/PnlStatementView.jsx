@@ -267,7 +267,7 @@ Total Bills: ${data.totalBills || 0} Checkouts | Raw AOV: ${formatCurrency(data.
                           <Award className="w-3.5 h-3.5" /> All-Time Store Performance
                         </span>
                         <span className="text-xs text-slate-300 bg-white/10 px-2.5 py-1 rounded-lg font-medium">
-                          ST-COBB APPARELS PVT LTD-PUNDRI
+                          ST-COBB APPARELS PVT LTD-NIGDHU
                         </span>
                       </div>
 

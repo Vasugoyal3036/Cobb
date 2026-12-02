@@ -68,7 +68,7 @@ export default function SpeedBillingModal({
   isOpen = true,
   onClose,
   API_BASE = 'http://localhost:5000',
-  activeStore = 'Pundri',
+  activeStore = 'STORE_NIGDHU_002',
   userRole = 'cashier',
   initialData = null
 }) {
@@ -854,8 +854,9 @@ export default function SpeedBillingModal({
       `${i + 1}. *${it.name}* (Size: ${it.size}) × ${it.qty} = ₹${(it.mrp * it.qty - (it.effectiveDiscFlat || 0)).toLocaleString('en-IN')}`
     ).join('\n');
 
+    const storeDisplayName = activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu';
     const message = `🧾 *COBB APPARELS — DIGITAL INVOICE*
-📍 *Store:* Cobb Italy (${activeStore}) | *Cashier:* ${billRecord.items[0]?.staff || 'Counter'}
+📍 *Store:* ${storeDisplayName} | *Cashier:* ${billRecord.items[0]?.staff || 'Counter'}
 ━━━━━━━━━━━━━━━━━━━━━━
 *Bill No:* ${billRecord.billNo}
 *Date:* ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}

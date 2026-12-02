@@ -281,22 +281,25 @@ async function handleRetailIntent(queryText) {
         let audience = 'Store Walk-ins & VIPs';
         let draftMsg = '';
 
+        const sName = process.env.STORE_NAME || 'Cobb Nigdhu';
+        const sLoc = process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu';
+
         if (isDormant) {
             campaignType = 'Dormant Customer Win-Back';
             audience = 'Customers Inactive for 60+ Days';
-            draftMsg = `Hello! 👋 We miss seeing you at *Cobb Italy, Pundri*!\n\nAs a special welcome back, visit us this week and enjoy our exclusive *Buy 3 Get 70% Off* on our fresh Autumn/Winter collection 🍂👔.\n\nShow this WhatsApp message at the counter to claim an extra surprise gift on your bill! 🎁\n\n📍 *Cobb Italy, Main Market, Pundri*\n📞 Reply to this message to reserve your sizes!`;
+            draftMsg = `Hello! 👋 We miss seeing you at *${sName}*!\n\nAs a special welcome back, visit us this week and enjoy our exclusive *Buy 3 Get 70% Off* on our fresh Autumn/Winter collection 🍂👔.\n\nShow this WhatsApp message at the counter to claim an extra surprise gift on your bill! 🎁\n\n📍 *${sName}, ${sLoc}*\n📞 Reply to this message to reserve your sizes!`;
         } else if (isVip) {
             campaignType = 'VIP Exclusive Preview';
             audience = 'High-Value VIP Spenders';
-            draftMsg = `Greetings from *Cobb Italy, Pundri*! 👑👔\n\nWe have just unboxed an exclusive fresh batch of *Luxury Italian Cut Formal & Casual Shirts* (Imported Cotton & Linen finish).\n\nAs our esteemed VIP customer, we have reserved early access for you before stock hits the floor this weekend.\n\n✨ Enjoy complimentary custom alterations & priority billing on your visit.\n\n📍 *Cobb Italy, Pundri*\nWe look forward to hosting you today! 😊`;
+            draftMsg = `Greetings from *${sName}*! 👑👔\n\nWe have just unboxed an exclusive fresh batch of *Luxury Italian Cut Formal & Casual Shirts* (Imported Cotton & Linen finish).\n\nAs our esteemed VIP customer, we have reserved early access for you before stock hits the floor this weekend.\n\n✨ Enjoy complimentary custom alterations & priority billing on your visit.\n\n📍 *${sName}, ${sLoc}*\nWe look forward to hosting you today! 😊`;
         } else if (isB1G3) {
             campaignType = 'Buy 1 Get 3 Free Mega Blast';
             audience = 'All Store Customers';
-            draftMsg = `🚨 *MEGA STEAL ALERT at Cobb Italy, Pundri!* 🚨\n\n🎁 *BUY 1 GET 3 FREE* is now LIVE on select premium collections!\n\nPick ANY 4 articles across Shirts, T-Shirts & Trousers — *Pay ONLY for 1 and get 3 completely FREE!* 👕👖\n\nLimited stock available on dominant sizes (38, 40, 42, 32, 34). Hurry before racks clear!\n\n📍 *Cobb Italy, Main Road, Pundri*`;
+            draftMsg = `🚨 *MEGA STEAL ALERT at ${sName}!* 🚨\n\n🎁 *BUY 1 GET 3 FREE* is now LIVE on select premium collections!\n\nPick ANY 4 articles across Shirts, T-Shirts & Trousers — *Pay ONLY for 1 and get 3 completely FREE!* 👕👖\n\nLimited stock available on dominant sizes (38, 40, 42, 32, 34). Hurry before racks clear!\n\n📍 *${sName}, ${sLoc}*`;
         } else {
             campaignType = 'Buy 3 Get 70% Off Mega Sale';
             audience = 'Broadcast Campaign';
-            draftMsg = `🔥 *Cobb Italy Mega Savings Weekend!* 🔥\n\nRefresh your wardrobe with our famous *BUY 3 GET 70% OFF* offer! 👔✨\n\nGet 3 premium Italian shirts worth ₹7,497 for *JUST ₹2,249 total* (Only ₹750/shirt)!\n\n✅ Fresh formal & casual collection\n✅ All sizes (38 to 44) available\n\n📍 Visit *Cobb Italy, Pundri* today!`;
+            draftMsg = `🔥 *${sName} Mega Savings Weekend!* 🔥\n\nRefresh your wardrobe with our famous *BUY 3 GET 70% OFF* offer! 👔✨\n\nGet 3 premium Italian shirts worth ₹7,497 for *JUST ₹2,249 total* (Only ₹750/shirt)!\n\n✅ Fresh formal & casual collection\n✅ All sizes (38 to 44) available\n\n📍 Visit *${sName}* today!`;
         }
 
         const waUrl = phone 
@@ -539,7 +542,8 @@ async function handleRetailIntent(queryText) {
         const topSizes = Object.entries(sizeMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
         const topColors = Object.entries(colorMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
 
-        let answer = `You currently have **${totalUnits.toLocaleString('en-IN')} units** of **${sleeveLabel} ${isShirtOnly ? 'Shirts' : isTShirt ? 'T-Shirts' : 'Apparel'}** in stock at Cobb Pundri.\n\n`;
+        const storeTitle = process.env.STORE_NAME || 'Cobb Nigdhu';
+        let answer = `You currently have **${totalUnits.toLocaleString('en-IN')} units** of **${sleeveLabel} ${isShirtOnly ? 'Shirts' : isTShirt ? 'T-Shirts' : 'Apparel'}** in stock at ${storeTitle}.\n\n`;
 
         if (topCategories.length > 0) {
             answer += `### 📦 Category Breakdown:\n`;
@@ -726,7 +730,8 @@ async function handleRetailIntent(queryText) {
 
         const aov = today.BillCount > 0 ? Math.round(today.TotalSales / today.BillCount) : 0;
 
-        let answer = `Here is the live store performance at Cobb Pundri:\n\n`;
+        const storeTitlePerf = process.env.STORE_NAME || 'Cobb Nigdhu';
+        let answer = `Here is the live store performance at ${storeTitlePerf}:\n\n`;
         answer += `- 💰 **Today's Total Sales:** **${formatINR(today.TotalSales)}** across **${today.BillCount} bills** (AOV: ${formatINR(aov)}).\n`;
         answer += `- 💵 **Cash in Register:** ${formatINR(today.CashAmount)}\n`;
         answer += `- 📱 **UPI / QR Payments:** ${formatINR(today.UPIAmount)}\n`;
@@ -807,7 +812,8 @@ async function handleRetailIntent(queryText) {
             const rows = sizeRes.recordset || [];
             const totalInSize = rows.reduce((s, r) => s + r.InStock, 0);
 
-            let answer = `Found **${totalInSize} units** in **Size ${targetSize} ${catLabel}** currently available in stock at Cobb Pundri.\n\n`;
+            const storeTitleSize = process.env.STORE_NAME || 'Cobb Nigdhu';
+            let answer = `Found **${totalInSize} units** in **Size ${targetSize} ${catLabel}** currently available in stock at ${storeTitleSize}.\n\n`;
 
             if (rows.length > 0) {
                 answer += `### 👔 Available Articles in Size ${targetSize}:\n`;
@@ -1060,8 +1066,9 @@ async function handleRetailIntent(queryText) {
                     const lifetimeSpend = cust.LifetimeSpend ? formatINR(cust.LifetimeSpend) : '₹0';
                     const lastVisitDate = cust.LastVisit ? new Date(cust.LastVisit).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Never';
 
+                    const fallbackCity = process.env.STORE_CITY || 'Nigdhu';
                     let answer = `👤 **Customer Profile: ${cust.CustomerName}**\n\n`;
-                    answer += `📱 **Phone:** \`${cust.Mobile || 'Not provided'}\` | 📍 **City:** ${cust.City || 'Pundri'}\n`;
+                    answer += `📱 **Phone:** \`${cust.Mobile || 'Not provided'}\` | 📍 **City:** ${cust.City || fallbackCity}\n`;
                     answer += `💎 **Total Lifetime Spend:** **${lifetimeSpend}** across **${cust.TotalBills || 0} visits**\n`;
                     answer += `🕒 **Last Visit:** **${lastVisitDate}**\n\n`;
 
@@ -1788,7 +1795,9 @@ router.post('/', async (req, res) => {
                     model = genAI.getGenerativeModel({ model: 'gemini-3.5-flash' });
                 }
 
-                const systemPrompt = `You are Cobb Retail AI Copilot, an elite fashion retail and store operations intelligence agent for "Cobb Italy" retail store (Pundri, Haryana).
+                const storeNamePrompt = process.env.STORE_NAME || 'Cobb Nigdhu';
+                const storeCityPrompt = process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu, Haryana';
+                const systemPrompt = `You are Cobb Retail AI Copilot, an elite fashion retail and store operations intelligence agent for "${storeNamePrompt}" retail store (${storeCityPrompt}).
 You can answer ANY question: live stock inquiries, sales analysis, customer buying trends, fashion styling advice, bundle offers, marketing campaigns, or general business questions.
 
 LIVE DATABASE SCHEMA (Microsoft SQL Server):

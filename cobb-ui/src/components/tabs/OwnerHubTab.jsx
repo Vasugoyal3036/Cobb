@@ -117,8 +117,8 @@ export default function OwnerHubTab({
   });
 
   // --- 5. STORE CONTACTS & WHATSAPP RECIPIENTS ---
-  const [storeName, setStoreName] = useState('Goyal - House Of Fashion (Pundri Flagship)');
-  const [branchName, setBranchName] = useState('Pundri Flagship');
+  const [storeName, setStoreName] = useState(() => (activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri (Flagship)' : 'Cobb Nigdhu'));
+  const [branchName, setBranchName] = useState(() => (activeStore === 'DEMO_STORE_001' ? 'Pundri Flagship' : 'Nigdhu Branch'));
   const [ownerPhones, setOwnerPhones] = useState(DEFAULT_OWNER_PHONES);
   const [newOwnerPhone, setNewOwnerPhone] = useState('');
   const [helplinePhone, setHelplinePhone] = useState('9138122820');
@@ -158,15 +158,24 @@ export default function OwnerHubTab({
     loadStoreConfig();
   }, [activeStore]);
 
+  const getTargetStore = () => {
+    if (!activeStore || activeStore === 'ALL') return 'STORE_NIGDHU_002';
+    if (activeStore === 'STORE_01') return 'DEMO_STORE_001';
+    return activeStore;
+  };
+
   const loadStoreConfig = async () => {
     setLoading(true);
+    const target = getTargetStore();
+    setStoreName(target === 'DEMO_STORE_001' ? 'Cobb Pundri (Flagship)' : 'Cobb Nigdhu');
+    setBranchName(target === 'DEMO_STORE_001' ? 'Pundri Flagship' : 'Nigdhu Branch');
     try {
       let loaded = false;
       let loadedCfg = null;
 
-      // 1. Try LocalStorage for immediate instant responsiveness
+      // 1. Try Store-Scoped LocalStorage for immediate instant responsiveness
       try {
-        const raw = localStorage.getItem('cobb_store_config');
+        const raw = localStorage.getItem(`cobb_store_config_${target}`) || (target === 'DEMO_STORE_001' ? localStorage.getItem('cobb_store_config') : null);
         if (raw) {
           loadedCfg = JSON.parse(raw);
           applyLoadedConfig(loadedCfg);
@@ -178,7 +187,6 @@ export default function OwnerHubTab({
       if (db) {
         try {
           if (authPromise) await authPromise;
-          const target = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
           const snap = await getDoc(doc(db, 'stores', target, 'data', 'store_config'));
           if (snap.exists()) {
             const cloudCfg = snap.data();
@@ -384,7 +392,7 @@ export default function OwnerHubTab({
   // --- SAVE & SYNC ALL DATA TO CLOUD & LOCAL STORAGE ---
   const handleSaveAll = async () => {
     setSaving(true);
-    const targetStore = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const targetStore = getTargetStore();
 
     const payload = {
       configured: true,
@@ -432,7 +440,8 @@ export default function OwnerHubTab({
     };
 
     try {
-      // 1. Save immediately to LocalStorage
+      // 1. Save immediately to Store-Scoped LocalStorage
+      localStorage.setItem(`cobb_store_config_${targetStore}`, JSON.stringify(payload));
       localStorage.setItem('cobb_store_config', JSON.stringify(payload));
       window.dispatchEvent(new CustomEvent('cobb_store_config_updated', { detail: payload.operatingExpenses }));
 
@@ -621,7 +630,7 @@ export default function OwnerHubTab({
                   EDITION 01 • OVERVIEW
                 </span>
                 <h2 className="text-base sm:text-lg font-black tracking-tight leading-tight mt-0.5">
-                  {storeName || 'Goyal - House Of Fashion'}
+                  {storeName || 'Cobb Nigdhu'}
                 </h2>
               </div>
               <span className="text-xs font-mono font-bold text-emerald-500 flex items-center gap-1.5">

@@ -1,15 +1,12 @@
 import { isBarcodeDuplicate } from '../components/tabs/PendingTagsTab';
+import { resolveStoreDocId } from './storeTarget';
 
 const canonicalBarcode = (code) => {
   const s = String(code || '').trim().toUpperCase();
   return s ? (s.replace(/^0+/, '') || s) : '';
 };
 
-const normalizeStoreId = (activeStore) => (
-  (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01')
-    ? 'DEMO_STORE_001'
-    : activeStore
-);
+const normalizeStoreId = (activeStore) => resolveStoreDocId(activeStore);
 
 function extractItemsArray(snap) {
   if (!snap || snap.status !== 'fulfilled' || !snap.value?.exists()) return [];

@@ -192,7 +192,7 @@ describe('StaffStockCheckerPage [Floor Mobile Stock Checker]', () => {
     fireEvent.click(shortcutBtns[0]);
 
     expect(screen.getByText(/Add Stock Checker to Home Screen/i)).toBeDefined();
-    expect(screen.getByText(/https:\/\/cobb-store.web.app\/#stock/i)).toBeDefined();
+    expect(screen.getByText(/https:\/\/cobb-(store|nigdhu)\.web\.app\/#stock/i)).toBeDefined();
     expect(screen.getByText(/Google Chrome \(Android\)/i)).toBeDefined();
   });
 

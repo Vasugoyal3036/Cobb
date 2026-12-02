@@ -35,7 +35,7 @@ export default function MissionControlModal({
   DAILY_TARGET = 100000,
   targetProgress = 0,
   formatCurrency = (v) => `₹${Number(v || 0).toLocaleString('en-IN')}`,
-  activeStore = 'DEMO_STORE_001'
+  activeStore = 'STORE_NIGDHU_002'
 }) {
   const [currentTime, setCurrentTime] = useState(new Date());
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -225,7 +225,7 @@ export default function MissionControlModal({
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
               <h1 className="text-base sm:text-lg font-black tracking-wider uppercase text-white font-mono">
-                COBB PUNDRI • MISSION CONTROL
+                {activeStore === 'DEMO_STORE_001' ? 'COBB PUNDRI' : 'COBB NIGDHU'} • MISSION CONTROL
               </h1>
               <span className="hidden sm:inline px-2 py-0.5 rounded text-[10px] font-black tracking-wider uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                 LIVE TERMINAL
@@ -437,13 +437,13 @@ export default function MissionControlModal({
               <div className="flex items-center gap-2">
                 <span className="text-base">🥇</span>
                 <div>
-                  <span className="font-black text-white block">Simran</span>
-                  <span className="text-[10px] text-amber-300">Top Performer • 7 Bills</span>
+                  <span className="font-black text-white block">Top Salesperson</span>
+                  <span className="text-[10px] text-amber-300">Live Counter Race</span>
                 </div>
               </div>
               <div className="text-right">
-                <span className="font-black text-amber-300 text-sm block">₹20,744</span>
-                <span className="text-[9px] text-emerald-400 font-bold">Tier 1 Unlocked</span>
+                <span className="font-black text-amber-300 text-sm block">{formatCurrency(todaySales)}</span>
+                <span className="text-[9px] text-emerald-400 font-bold">Active Shift</span>
               </div>
             </div>
 

@@ -443,7 +443,7 @@ const DashboardTab = (props) => {
               <h3 className="text-2xl font-bold text-slate-800 dark:text-white flex items-center">
                 <Send className="w-6 h-6 mr-3 text-emerald-600" /> Billed Customer Group & Mass Offer Broadcast
               </h3>
-              <p className="text-sm text-slate-500 mt-1">Send 1-click WhatsApp offer broadcasts to every customer who has ever shopped at Cobb Pundri.</p>
+              <p className="text-sm text-slate-500 mt-1">Send 1-click WhatsApp offer broadcasts to every customer who has ever shopped at {activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu'}.</p>
             </div>
             <div className="flex gap-2">
               <button
@@ -586,25 +586,41 @@ const DashboardTab = (props) => {
               {/* Quick Preset Buttons with Spin-Tax */}
               <div className="flex flex-wrap gap-2">
                 <button
-                  onClick={() => setBroadcastMsg('{🪔 DIWALI DHAMAKA|✨ DIWALI SPECIAL OFFER} AT COBB! 🪔\n\n{Hello|Dear|Hi} *{name}*! 👋\n\nUpgrade your winter wardrobe this Diwali with our biggest festive deal:\n\n🔥 *BUY 1 GET 2 FREE* 🔥\n*On All Fresh Winterwear!* 🧥❄️\n(Jackets, Sweaters, Hoodies, Blazers & Suits)\n\n🎁 *Assured Festive Gifts:*\n✨ Shop ₹10,000 ➔ Assured Free Gift 🎁\n💼 Shop ₹15,000 ➔ Free Premium Leather Bag\n🧳 Shop ₹20,000 ➔ Free Trolley Bag\n\n⏳ *Limited Festive Stock — Visit Today!*\n\n📍 *Store Address:*\nOpp DAV School Junior Wing, Pundri\n\nHappy Diwali! ✨\n*Cobb Pundri (Goyal - House Of Fashion)*')}
+                  onClick={() => {
+                    const sName = activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu';
+                    const sAddr = activeStore === 'DEMO_STORE_001' ? 'Opp DAV School Junior Wing, Pundri' : 'Opp Gurudwara, Nigdhu';
+                    setBroadcastMsg(`{🪔 DIWALI DHAMAKA|✨ DIWALI SPECIAL OFFER} AT COBB! 🪔\n\n{Hello|Dear|Hi} *{name}*! 👋\n\nUpgrade your winter wardrobe this Diwali with our biggest festive deal:\n\n🔥 *BUY 1 GET 2 FREE* 🔥\n*On All Fresh Winterwear!* 🧥❄️\n(Jackets, Sweaters, Hoodies, Blazers & Suits)\n\n🎁 *Assured Festive Gifts:*\n✨ Shop ₹10,000 ➔ Assured Free Gift 🎁\n💼 Shop ₹15,000 ➔ Free Premium Leather Bag\n🧳 Shop ₹20,000 ➔ Free Trolley Bag\n\n⏳ *Limited Festive Stock — Visit Today!*\n\n📍 *Store Address:*\n${sAddr}\n\nHappy Diwali! ✨\n*${sName}*`);
+                  }}
                   className="px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-600 hover:text-white rounded-lg text-xs font-bold transition-all cursor-pointer border border-amber-200 dark:border-amber-800"
                 >
                   🪔 Diwali B1G2 + Free Gifts
                 </button>
                 <button
-                  onClick={() => setBroadcastMsg('{🎉 SPECIAL OFFER|🏷️ EXCLUSIVE DEAL|✨ VIP INVITATION} FROM COBB PUNDRI!\n\n{Hello|Dear|Hi} *{name}*! 👋\n\nEnjoy *BUY 2 GET 1 FREE* on all Suits, Formals, & Denim Collections this week at Cobb Pundri! 🏷️✨\n\n-----------------------------------\n📍 *Store Location:*\nhttps://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac\n-----------------------------------\n\nShow this WhatsApp message at counter to claim your deal!\n\nWarm Regards,\n*Parbhat Goyal*\nCobb Pundri')}
+                  onClick={() => {
+                    const sName = activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu';
+                    const sLoc = activeStore === 'DEMO_STORE_001' ? 'https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac' : 'Opp Gurudwara, Nigdhu';
+                    setBroadcastMsg(`{🎉 SPECIAL OFFER|🏷️ EXCLUSIVE DEAL|✨ VIP INVITATION} FROM ${sName.toUpperCase()}!\n\n{Hello|Dear|Hi} *{name}*! 👋\n\nEnjoy *BUY 2 GET 1 FREE* on all Suits, Formals, & Denim Collections this week at ${sName}! 🏷️✨\n\n-----------------------------------\n📍 *Store Location:*\n${sLoc}\n-----------------------------------\n\nShow this WhatsApp message at counter to claim your deal!\n\nWarm Regards,\n*${sName} Team*\n${sName}`);
+                  }}
                   className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-600 hover:text-white rounded-lg text-xs font-bold transition-all cursor-pointer border border-indigo-100 dark:border-indigo-900/50"
                 >
                   🏷️ Buy 2 Get 1 Free (Spin-tax)
                 </button>
                 <button
-                  onClick={() => setBroadcastMsg('{👑 VIP REWARD|💎 EXCLUSIVE PRIVILEGE} FROM COBB PUNDRI\n\n{Dear|Hello|Greetings} *{name}*, 👋\n\nThank you for being one of our top valued customers! Enjoy an *INSTANT ₹500 VIP DISCOUNT* on your next invoice at Cobb Pundri this week. ✨\n\n-----------------------------------\n📍 *Store Location:*\nhttps://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac\n-----------------------------------\n\nValid on minimum bill value of ₹2,999. Valid till Sunday!\n\nWarm Regards,\n*Parbhat Goyal*\nCobb Pundri')}
+                  onClick={() => {
+                    const sName = activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu';
+                    const sLoc = activeStore === 'DEMO_STORE_001' ? 'https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac' : 'Opp Gurudwara, Nigdhu';
+                    setBroadcastMsg(`{👑 VIP REWARD|💎 EXCLUSIVE PRIVILEGE} FROM ${sName.toUpperCase()}\n\n{Dear|Hello|Greetings} *{name}*, 👋\n\nThank you for being one of our top valued customers! Enjoy an *INSTANT ₹500 VIP DISCOUNT* on your next invoice at ${sName} this week. ✨\n\n-----------------------------------\n📍 *Store Location:*\n${sLoc}\n-----------------------------------\n\nValid on minimum bill value of ₹2,999. Valid till Sunday!\n\nWarm Regards,\n*${sName} Team*\n${sName}`);
+                  }}
                   className="px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-600 hover:text-white rounded-lg text-xs font-bold transition-all cursor-pointer border border-amber-100 dark:border-amber-900/50"
                 >
                   👑 VIP ₹500 Discount
                 </button>
                 <button
-                  onClick={() => setBroadcastMsg('{✨ NEW COLLECTION ARRIVAL|👔 FRESH FASHION DROP} AT COBB PUNDRI\n\n{Hello|Hi|Dear} *{name}*! 👋\n\nFresh stock of Premium Festive Suits, Blazers, & Smart Shirts just arrived at Cobb Pundri! Drop by today for exclusive early-bird fitting. 🛍️\n\n-----------------------------------\n📍 *Store Location:*\nhttps://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac\n-----------------------------------\n\nWarm Regards,\n*Parbhat Goyal*\nCobb Pundri')}
+                  onClick={() => {
+                    const sName = activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu';
+                    const sLoc = activeStore === 'DEMO_STORE_001' ? 'https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac' : 'Opp Gurudwara, Nigdhu';
+                    setBroadcastMsg(`{✨ NEW COLLECTION ARRIVAL|👔 FRESH FASHION DROP} AT ${sName.toUpperCase()}\n\n{Hello|Hi|Dear} *{name}*! 👋\n\nFresh stock of Premium Festive Suits, Blazers, & Smart Shirts just arrived at ${sName}! Drop by today for exclusive early-bird fitting. 🛍️\n\n-----------------------------------\n📍 *Store Location:*\n${sLoc}\n-----------------------------------\n\nWarm Regards,\n*${sName} Team*\n${sName}`);
+                  }}
                   className="px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white rounded-lg text-xs font-bold transition-all cursor-pointer border border-emerald-100 dark:border-emerald-900/50"
                 >
                   ✨ New Festival Collection
@@ -914,7 +930,9 @@ const DashboardTab = (props) => {
                       <td className="py-3 pl-4 text-right whitespace-nowrap">
                         <button
                           onClick={() => {
-                            const text = `Hello Warehouse Supplier, please process urgent restock for top-selling article *[${art.ArticleNo}] ${art.ArticleName}* at Cobb Pundri.\n\nHistorical Sales Volume: ${art.TotalUnitsSold} units sold.\n\nRegards,\nParbhat Goyal, Cobb Pundri`;
+                            const sName = activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu';
+                            const mgrName = activeStore === 'DEMO_STORE_001' ? 'Parbhat Goyal' : 'Cobb Nigdhu Management';
+                            const text = `Hello Warehouse Supplier, please process urgent restock for top-selling article *[${art.ArticleNo}] ${art.ArticleName}* at ${sName}.\n\nHistorical Sales Volume: ${art.TotalUnitsSold} units sold.\n\nRegards,\n${mgrName}, ${sName}`;
                             window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
                           }}
                           className="px-3 py-1 bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-700 border border-emerald-200 rounded-lg text-xs font-bold transition-all cursor-pointer"
@@ -1188,7 +1206,8 @@ const DashboardTab = (props) => {
                                   if (typeof props.openWardrobePassport === 'function') {
                                     props.openWardrobePassport(c.Phone, c.CustomerName);
                                   } else {
-                                    const msg = `Hello ${c.CustomerName?.trim() || 'Sir'}! 👋 We just added new ${c.PrimaryStyle} collections at Cobb Pundri matching your style! Drop by today to explore.`;
+                                    const sName = activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu';
+                                    const msg = `Hello ${c.CustomerName?.trim() || 'Sir'}! 👋 We just added new ${c.PrimaryStyle} collections at ${sName} matching your style! Drop by today to explore.`;
                                     window.open(`https://wa.me/${c.Phone?.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(msg)}`, '_blank');
                                   }
                                 }}
@@ -1201,7 +1220,8 @@ const DashboardTab = (props) => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const msg = `Hello ${c.CustomerName?.trim() || 'Sir'}! 👋 We just added fresh ${c.PrimaryStyle || 'apparel'} collections at Cobb Pundri matching your wardrobe! Drop by today to explore exclusive new arrivals.`;
+                                  const sName = 'Cobb Nigdhu';
+                                  const msg = `Hello ${c.CustomerName?.trim() || 'Sir'}! 👋 We just added fresh ${c.PrimaryStyle || 'apparel'} collections at ${sName} matching your wardrobe! Drop by today to explore exclusive new arrivals.`;
                                   window.open(`https://wa.me/${c.Phone?.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(msg)}`, '_blank');
                                 }}
                                 className="p-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 rounded-xl text-xs font-bold hover:bg-emerald-600 hover:text-white transition-all cursor-pointer shadow-xs"
@@ -1258,8 +1278,9 @@ const DashboardTab = (props) => {
         const monthlyComp = computeGst(gstSummary?.monthly?.GrossSales || 0, gstSummary?.monthly?.TaxCollected || 0);
 
         const exportGstr1Text = () => {
+          const sName = (activeStore === 'DEMO_STORE_001' ? 'COBB PUNDRI' : 'COBB NIGDHU');
           const lines = [
-            `🧾 *COBB PUNDRI - GSTR-1 MONTHLY TAX SUMMARY*`,
+            `🧾 *${sName} - GSTR-1 MONTHLY TAX SUMMARY*`,
             `📅 *Month:* ${new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}`,
             `-----------------------------------`,
             `💰 *Gross Sales (Inc. GST):* ${formatCurrency(gstSummary?.monthly?.GrossSales || 0)}`,

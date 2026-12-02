@@ -10,9 +10,8 @@ export async function resolveCloudCopilotQuery(query) {
   if (!hasConfig || !db) return null;
 
   try {
-    const storeId = (typeof localStorage !== 'undefined' && localStorage.getItem('cobb_active_store') === 'STORE_02') 
-      ? 'STORE_002' 
-      : 'DEMO_STORE_001';
+    const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('cobb_active_store') : null;
+    const storeId = (stored && stored !== 'ALL') ? stored : (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002');
 
     const q = (query || '').toLowerCase().trim();
 

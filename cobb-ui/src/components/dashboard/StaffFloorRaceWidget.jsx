@@ -22,6 +22,7 @@ import {
   Activity
 } from 'lucide-react';
 import { db, hasConfig } from '../../utils/firebase';
+import { resolveStoreDocId } from '../../utils/storeTarget';
 
 const StaffFloorRaceWidget = ({
   darkMode = false,
@@ -34,9 +35,10 @@ const StaffFloorRaceWidget = ({
   const [period, setPeriod] = useState('this_month'); // 'today' | 'this_week' | 'this_month' | 'all_time'
   const [loading, setLoading] = useState(false);
   const [showSimulatorDrawer, setShowSimulatorDrawer] = useState(false);
+  const resolvedStoreId = resolveStoreDocId(activeStore);
   const [rawBundle, setRawBundle] = useState(() => {
     try {
-      const c = localStorage.getItem('cobb_staff_leaderboard_cache');
+      const c = localStorage.getItem(`cobb_staff_leaderboard_cache_${resolvedStoreId}`);
       return c ? JSON.parse(c) : null;
     } catch {
       return null;
@@ -44,7 +46,7 @@ const StaffFloorRaceWidget = ({
   });
   const [config, setConfig] = useState(() => {
     try {
-      const c = localStorage.getItem('cobb_staff_config_cache');
+      const c = localStorage.getItem(`cobb_staff_config_cache_${resolvedStoreId}`);
       return c ? JSON.parse(c) : {
         monthlyStoreTarget: 400000,
         staffTarget: 400000,
@@ -74,14 +76,14 @@ const StaffFloorRaceWidget = ({
         if (res.data && isMounted) {
           setRawBundle(res.data);
           try {
-            localStorage.setItem('cobb_staff_leaderboard_cache', JSON.stringify(res.data));
+            localStorage.setItem(`cobb_staff_leaderboard_cache_${resolvedStoreId}`, JSON.stringify(res.data));
           } catch {}
         }
       } catch {
         // Fallback to Firestore
         if (hasConfig && db) {
           try {
-            const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+            const storeId = resolveStoreDocId(activeStore);
             const { doc, getDoc } = await import('firebase/firestore');
             const snap = await getDoc(doc(db, 'stores', storeId, 'data', 'staff_leaderboard'));
             if (snap.exists() && isMounted) {

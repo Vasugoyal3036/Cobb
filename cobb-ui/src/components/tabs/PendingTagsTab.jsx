@@ -49,6 +49,7 @@ const ReportDefectModal = React.lazy(() => import('../ReportDefectModal'));
 import { db } from '../../utils/firebase';
 import { doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
+import { resolveStoreDocId } from '../../utils/storeTarget';
 import { triggerDamageSlipPrint, triggerCustomerHoldBagPrint, renderCustomerHoldBagSlipHtml, DEFECT_TYPES } from '../../utils/thermalTagPrinter';
 
 const API_BASE = window.location.protocol === 'app:' || window.location.hostname === 'localhost'
@@ -171,23 +172,43 @@ async function assertApiSuccess(res) {
   return res;
 }
 
+const cloudCatalogCache = new Map();
+const CLOUD_CATALOG_CACHE_TTL_MS = 2 * 60 * 1000;
+
+async function getCachedCloudCatalog(storeId) {
+  const cached = cloudCatalogCache.get(storeId);
+  if (cached && (Date.now() - cached.ts) < CLOUD_CATALOG_CACHE_TTL_MS) {
+    return cached;
+  }
+  const [invSnap, masterSnap, parcelSnap] = await Promise.allSettled([
+    getDoc(doc(db, 'stores', storeId, 'data', 'inventory')),
+    getDoc(doc(db, 'stores', storeId, 'data', 'inventory_master')),
+    getDoc(doc(db, 'stores', storeId, 'data', 'parcels_transit'))
+  ]);
+  let allItems = [];
+  if (invSnap.status === 'fulfilled' && invSnap.value.exists()) {
+    const d = invSnap.value.data();
+    allItems = allItems.concat(Array.isArray(d) ? d : (d.items || []));
+  }
+  if (masterSnap.status === 'fulfilled' && masterSnap.value.exists()) {
+    const d = masterSnap.value.data();
+    allItems = allItems.concat(Array.isArray(d) ? d : (d.items || []));
+  }
+  let parcels = [];
+  if (parcelSnap.status === 'fulfilled' && parcelSnap.value.exists()) {
+    const pData = parcelSnap.value.data() || {};
+    parcels = Array.isArray(pData.allParcels) ? pData.allParcels : (Array.isArray(pData.activeInTransit) ? pData.activeInTransit : []);
+  }
+  const entry = { ts: Date.now(), allItems, parcels };
+  cloudCatalogCache.set(storeId, entry);
+  return entry;
+}
+
 async function lookupBarcodeInCloudFallback(q, activeStore) {
   if (!db || !q) return null;
   try {
-    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
-    const [invSnap, masterSnap] = await Promise.allSettled([
-      getDoc(doc(db, 'stores', storeId, 'data', 'inventory')),
-      getDoc(doc(db, 'stores', storeId, 'data', 'inventory_master'))
-    ]);
-    let allItems = [];
-    if (invSnap.status === 'fulfilled' && invSnap.value.exists()) {
-      const d = invSnap.value.data();
-      allItems = allItems.concat(Array.isArray(d) ? d : (d.items || []));
-    }
-    if (masterSnap.status === 'fulfilled' && masterSnap.value.exists()) {
-      const d = masterSnap.value.data();
-      allItems = allItems.concat(Array.isArray(d) ? d : (d.items || []));
-    }
+    const storeId = resolveStoreDocId(activeStore);
+    const { allItems, parcels } = await getCachedCloudCatalog(storeId);
     const qLower = q.trim().toLowerCase();
     const match = allItems.find(it => {
       const sku = String(it.SKU || it.barcode || '').trim();
@@ -207,30 +228,23 @@ async function lookupBarcodeInCloudFallback(q, activeStore) {
     }
 
     // Fallback to Goods-In-Transit Challan items (parcels_transit) before MRR syncs to catalog
-    try {
-      const parcelSnap = await getDoc(doc(db, 'stores', storeId, 'data', 'parcels_transit'));
-      if (parcelSnap.exists()) {
-        const pData = parcelSnap.data() || {};
-        const parcels = Array.isArray(pData.allParcels) ? pData.allParcels : (Array.isArray(pData.activeInTransit) ? pData.activeInTransit : []);
-        for (const p of parcels) {
-          for (const it of (p.items || [])) {
-            const code = String(it.code || '').trim();
-            const art = String(it.article || '').trim().toLowerCase();
-            if (isBarcodeDuplicate(code, q) || (art && art === qLower)) {
-              return {
-                barcode: code || q,
-                articleNo: it.article || '',
-                itemName: it.desc || 'Apparel (Inbound GIT)',
-                size: it.p2 || 'Free',
-                color: it.p1 || 'Standard',
-                sectionName: 'Apparel',
-                mrp: Number(it.mrp || 0)
-              };
-            }
-          }
+    for (const p of parcels) {
+      for (const it of (p.items || [])) {
+        const code = String(it.code || '').trim();
+        const art = String(it.article || '').trim().toLowerCase();
+        if (isBarcodeDuplicate(code, q) || (art && art === qLower)) {
+          return {
+            barcode: code || q,
+            articleNo: it.article || '',
+            itemName: it.desc || 'Apparel (Inbound GIT)',
+            size: it.p2 || 'Free',
+            color: it.p1 || 'Standard',
+            sectionName: 'Apparel',
+            mrp: Number(it.mrp || 0)
+          };
         }
       }
-    } catch (parcelErr) {}
+    }
 
     return null;
   } catch (e) {
@@ -238,7 +252,7 @@ async function lookupBarcodeInCloudFallback(q, activeStore) {
   }
 }
 
-export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001', setActiveTab, onOpenSpeedBilling, initialSubDesk = 'tags' }) {
+export default function PendingTagsTab({ darkMode, activeStore = (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002'), setActiveTab, onOpenSpeedBilling, initialSubDesk = 'tags' }) {
   const [tags, setTags] = useState([]);
   const [selectedTagIds, setSelectedTagIds] = useState([]);
   const [summary, setSummary] = useState({
@@ -460,9 +474,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
   } catch (e) {}
 
 
-  const targetStoreId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01')
-    ? 'DEMO_STORE_001'
-    : activeStore;
+  const targetStoreId = resolveStoreDocId(activeStore);
 
   const showToastMsg = (msg, type = 'success') => {
     setToast({ msg, type });
@@ -898,6 +910,15 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
             const docRef = doc(db, 'stores', targetStoreId, 'data', 'pending_tags');
             const snap = await getDoc(docRef);
             const curTags = snap.exists() ? (snap.data().tags || []) : [];
+
+            const bagBlocking = findBlockingPendingTag(curTags, payload.barcode, false);
+            if (bagBlocking) {
+              throw new Error(
+                bagBlocking.status === 'active'
+                  ? `Active Duplicate: "${payload.barcode}" is already on the pending rack.`
+                  : `Already Billed: "${payload.barcode}" was already billed and cannot be added.`
+              );
+            }
             const newEntry = {
               id: 'ptag_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
               ...payload,
@@ -1279,14 +1300,23 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
     }
   }, [targetStoreId]);
 
-  // Poll backend every 45s (with document.hidden guard)
+  // Poll backend every 15s (with document.hidden guard) and refresh immediately on new checkout
   useEffect(() => {
     fetchTags();
+    const onNewCheckout = () => fetchTags(true);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('cobb_new_checkout', onNewCheckout);
+    }
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchTags();
-    }, 45000);
-    return () => clearInterval(interval);
+    }, 15000);
+    return () => {
+      clearInterval(interval);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('cobb_new_checkout', onNewCheckout);
+      }
+    };
   }, [fetchTags]);
 
   // --- 2. Real-Time Cloud Firestore Sync (Guarantees Phone Link Support) ---
@@ -1636,8 +1666,18 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
       showToastMsg(`Retrieved details (${sourceLabel}): ${exact.itemName} (MRP ₹${mrpVal})`, 'success');
     };
 
+    const fetchQuickScanWithRetry = async () => {
+      try {
+        return await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(q)}&mode=single`, { timeout: 20000 });
+      } catch (firstErr) {
+        if (!API_BASE) throw firstErr;
+        await new Promise(r => setTimeout(r, 800));
+        return await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(q)}&mode=single`, { timeout: 20000 });
+      }
+    };
+
     try {
-      const res = await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(q)}&mode=single`, { timeout: 12000 });
+      const res = await fetchQuickScanWithRetry();
       if (res.data?.success && res.data.variants && res.data.variants.length > 0) {
         const exact = res.data.variants.find(v => isBarcodeDuplicate(v.barcode, q)) || res.data.variants[0];
 
@@ -1664,11 +1704,13 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         if (cloudFallback) {
           applyMatchedItem(cloudFallback, 'Cloud Catalog');
         } else {
+          setVerifiedDbItem(null);
+          setPosVerifiedUnbilled(false);
           const existingInTags = findBlockingPendingTag(tags, q, false);
           if (existingInTags) {
             setBarcodeMatchError(`This tag has already been added in the tab (Tag #${existingInTags.id} • ${existingInTags.articleName || 'Item'} • Status: ${existingInTags.status})`);
           } else {
-            setBarcodeMatchError(`No product found matching "${q}". You can enter details manually.`);
+            setBarcodeMatchError(`No product found matching "${q}". Unverified barcodes cannot be added.`);
           }
         }
       }
@@ -1680,11 +1722,13 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         if (cloudFallback) {
           applyMatchedItem(cloudFallback, 'Cloud Catalog');
         } else {
+          setVerifiedDbItem(null);
+          setPosVerifiedUnbilled(false);
           const existingInTags = findBlockingPendingTag(tags, q, false);
           if (existingInTags) {
             setBarcodeMatchError(`This tag has already been added in the tab (Tag #${existingInTags.id} • ${existingInTags.articleName || 'Item'} • Status: ${existingInTags.status})`);
           } else {
-            setBarcodeMatchError('Quick scan lookup timed out. Enter details manually.');
+            setBarcodeMatchError('POS lookup timed out or server unreachable. Please retry — unverified tags cannot be added.');
           }
         }
       }
@@ -1804,6 +1848,15 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
       return;
     }
 
+    const blockingTag = findBlockingPendingTag(tags, candidate, posVerifiedUnbilled);
+    if (blockingTag || (posBilledInfo && !posVerifiedUnbilled)) {
+      const msg = blockingTag?.status === 'active'
+        ? `This tag has already been added in the tab (Tag #${blockingTag.id})!`
+        : `Already Billed: Barcode "${candidate}" was already billed and cannot be added!`;
+      showToastMsg(msg, 'error');
+      return;
+    }
+
     const mrpNum = parseFloat(form.mrp) || 0;
     if (mrpNum <= 0) {
       showToastMsg('Please enter a valid Original MRP (₹)!', 'error');
@@ -1813,6 +1866,40 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
     setIsSubmitting(true);
 
     try {
+      // Strictly verify unverified barcodes against POS / catalog before saving
+      let confirmedUnbilledForSave = posVerifiedUnbilled;
+      if (!posVerifiedUnbilled && !verifiedDbItem) {
+        let verifiedMatch = null;
+        try {
+          const vRes = await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(candidate)}&mode=single`, { timeout: 15000 });
+          const exactMatch = vRes.data?.variants?.find(v => isBarcodeDuplicate(v.barcode, candidate)) || vRes.data?.variants?.[0];
+          if (vRes.data?.isBilled || exactMatch?.isBilled) {
+            const bInfo = vRes.data?.billedInfo || exactMatch?.billedInfo;
+            const billNo = bInfo?.billNo || 'POS-BILL';
+            setPosBilledInfo(bInfo || { billNo });
+            setBarcodeMatchError(`🚫 This barcode was ALREADY BILLED in POS (Bill #${billNo})! Already billed items cannot be added as pending tags.`);
+            showToastMsg(`Cannot add: Item was already billed in POS (Bill #${billNo})!`, 'error');
+            setIsSubmitting(false);
+            return;
+          }
+          if (vRes.data?.success && vRes.data.variants?.length > 0) {
+            verifiedMatch = exactMatch;
+            confirmedUnbilledForSave = true;
+          }
+        } catch (vErr) {
+          verifiedMatch = await lookupBarcodeInCloudFallback(candidate, activeStore);
+        }
+        if (!verifiedMatch && !API_BASE) {
+          verifiedMatch = await lookupBarcodeInCloudFallback(candidate, activeStore);
+        }
+        if (!verifiedMatch) {
+          setBarcodeMatchError(`Cannot add "${candidate}": barcode could not be verified in POS or store inventory.`);
+          showToastMsg(`Cannot save: "${candidate}" is not a verified unbilled barcode in POS/inventory.`, 'error');
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       const discPercent = parseFloat(form.discountPercent) || 60;
       const calcPrice = parseFloat(form.soldPrice) || Math.round(mrpNum * (1 - discPercent / 100));
 
@@ -1823,8 +1910,8 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         mrp: mrpNum,
         discountPercent: discPercent,
         soldPrice: calcPrice,
-        forceAdd: true,
-        forceRestock: true
+        forceAdd: confirmedUnbilledForSave,
+        forceRestock: confirmedUnbilledForSave
       };
 
       let newTagAdded = null;
@@ -1845,6 +1932,15 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
             const docRef = doc(db, 'stores', targetStoreId, 'data', 'pending_tags');
             const snap = await getDoc(docRef);
             const curTags = snap.exists() ? (snap.data().tags || []) : [];
+
+            const cloudBlocking = findBlockingPendingTag(curTags, candidate, posVerifiedUnbilled);
+            if (cloudBlocking) {
+              throw new Error(
+                cloudBlocking.status === 'active'
+                  ? `Active Duplicate: "${candidate}" is already on the pending rack.`
+                  : `Already Billed: "${candidate}" was already billed and cannot be added.`
+              );
+            }
 
             const now = new Date();
             const normalizedCurTags = curTags.map(t =>
@@ -1935,6 +2031,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
       setBulkAddScanError(`Active Duplicate: "${candidate}" is already on the pending rack (Tag #${activeExisting.id})!`);
       return;
     }
+    const unreturnedBilled = tags.find(t => t.status === 'billed' && !t.returnedToStock && isBarcodeDuplicate(t.barcode, candidate));
 
     setBulkAddScanLoading(true);
     setBulkAddScanError('');
@@ -1942,6 +2039,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
 
     try {
       let matchedData = null;
+      let posConfirmedUnbilled = false;
       try {
         const res = await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(candidate)}&mode=single`, { timeout: 12000 });
         if (res.data?.isBilled || res.data?.variants?.[0]?.isBilled) {
@@ -1951,30 +2049,47 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         }
         if (res.data?.success && res.data.variants?.length > 0) {
           matchedData = res.data.variants.find(v => isBarcodeDuplicate(v.barcode, candidate)) || res.data.variants[0];
+          if (matchedData?.isBilled) {
+            setBulkAddScanError(`Already Billed in POS: "${candidate}" cannot be added.`);
+            setBulkAddScanLoading(false);
+            return;
+          }
+          posConfirmedUnbilled = true;
         }
       } catch (err) {
         matchedData = await lookupBarcodeInCloudFallback(candidate, activeStore);
+      }
+      if (!posConfirmedUnbilled && unreturnedBilled) {
+        setBulkAddScanError(`Already Billed: "${candidate}" was already billed (${unreturnedBilled.billedInBillNo || 'POS'}) and cannot be added!`);
+        setBulkAddScanLoading(false);
+        return;
       }
       if (!matchedData) {
         matchedData = await lookupBarcodeInCloudFallback(candidate, activeStore);
       }
 
-      const mrpVal = Number(matchedData?.mrp || 0);
+      if (!matchedData) {
+        setBulkAddScanError(`Invalid Barcode: "${candidate}" was not found in POS or store inventory.`);
+        setBulkAddScanLoading(false);
+        return;
+      }
+
+      const mrpVal = Number(matchedData.mrp || 0);
       const discVal = Number(bulkAddShared.discountPercent || 60);
       const soldVal = mrpVal > 0 ? Math.round(mrpVal * (1 - discVal / 100)) : 0;
 
       const staged = {
         id: 'bulk_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
-        barcode: matchedData?.barcode || candidate,
-        articleNo: matchedData?.articleNo || candidate,
-        articleName: matchedData?.itemName || 'Cobb Apparel Item',
-        size: matchedData?.size || 'Free',
-        color: matchedData?.color || 'Standard',
-        section: matchedData?.sectionName || 'Men Apparel',
+        barcode: matchedData.barcode || candidate,
+        articleNo: matchedData.articleNo || candidate,
+        articleName: matchedData.itemName || 'Cobb Apparel Item',
+        size: matchedData.size || 'Free',
+        color: matchedData.color || 'Standard',
+        section: matchedData.sectionName || 'Men Apparel',
         mrp: mrpVal,
         discountPercent: discVal,
         soldPrice: soldVal,
-        fromDb: !!matchedData
+        fromDb: true
       };
 
       // Auto-add to queue (continuous scan mode)
@@ -2000,45 +2115,79 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
     setBulkAddScanError('');
     let added = 0, skipped = 0;
 
+    // Pre-filter duplicates against queue, active tags, and within the pasted list itself
+    const toLookup = [];
     for (const code of lines) {
-      if (bulkAddItems.some(it => isBarcodeDuplicate(it.barcode, code))) { skipped++; continue; }
-      if (tags.find(t => t.status === 'active' && isBarcodeDuplicate(t.barcode, code))) { skipped++; continue; }
-
-      let matchedData = null;
-      try {
-        const res = await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(code)}&mode=single`, { timeout: 8000 });
-        if (res.data?.isBilled || res.data?.variants?.[0]?.isBilled) { skipped++; continue; }
-        if (res.data?.success && res.data.variants?.length > 0) {
-          matchedData = res.data.variants.find(v => isBarcodeDuplicate(v.barcode, code)) || res.data.variants[0];
-        }
-      } catch (err) {
-        matchedData = await lookupBarcodeInCloudFallback(code, activeStore);
+      if (
+        bulkAddItems.some(it => isBarcodeDuplicate(it.barcode, code)) ||
+        toLookup.some(prev => isBarcodeDuplicate(prev, code)) ||
+        tags.find(t => t.status === 'active' && isBarcodeDuplicate(t.barcode, code))
+      ) {
+        skipped++;
+        continue;
       }
-      if (!matchedData) matchedData = await lookupBarcodeInCloudFallback(code, activeStore);
+      toLookup.push(code);
+    }
 
-      const mrpVal = Number(matchedData?.mrp || 0);
-      const discVal = Number(bulkAddShared.discountPercent || 60);
-      const soldVal = mrpVal > 0 ? Math.round(mrpVal * (1 - discVal / 100)) : 0;
+    const discVal = Number(bulkAddShared.discountPercent || 60);
+    const resolvedItems = [];
+    const CHUNK_SIZE = 6;
 
-      setBulkAddItems(prev => [{
-        id: 'bulk_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
-        barcode: matchedData?.barcode || code,
-        articleNo: matchedData?.articleNo || code,
-        articleName: matchedData?.itemName || 'Cobb Apparel Item',
-        size: matchedData?.size || 'Free',
-        color: matchedData?.color || 'Standard',
-        section: matchedData?.sectionName || 'Men Apparel',
-        mrp: mrpVal,
-        discountPercent: discVal,
-        soldPrice: soldVal,
-        fromDb: !!matchedData
-      }, ...prev]);
-      added++;
+    for (let i = 0; i < toLookup.length; i += CHUNK_SIZE) {
+      const chunk = toLookup.slice(i, i + CHUNK_SIZE);
+      const chunkResults = await Promise.all(chunk.map(async (code) => {
+        const unreturnedBilled = tags.find(t => t.status === 'billed' && !t.returnedToStock && isBarcodeDuplicate(t.barcode, code));
+        let matchedData = null;
+        let posConfirmedUnbilled = false;
+        try {
+          const res = await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(code)}&mode=single`, { timeout: 8000 });
+          if (res.data?.isBilled || res.data?.variants?.[0]?.isBilled) return null;
+          if (res.data?.success && res.data.variants?.length > 0) {
+            matchedData = res.data.variants.find(v => isBarcodeDuplicate(v.barcode, code)) || res.data.variants[0];
+            if (matchedData?.isBilled) return null;
+            posConfirmedUnbilled = true;
+          }
+        } catch (err) {
+          matchedData = await lookupBarcodeInCloudFallback(code, activeStore);
+        }
+        if (!posConfirmedUnbilled && unreturnedBilled) return null;
+        if (!matchedData) matchedData = await lookupBarcodeInCloudFallback(code, activeStore);
+        if (!matchedData) return null;
+
+        const mrpVal = Number(matchedData.mrp || 0);
+        const soldVal = mrpVal > 0 ? Math.round(mrpVal * (1 - discVal / 100)) : 0;
+        return {
+          id: 'bulk_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+          barcode: matchedData.barcode || code,
+          articleNo: matchedData.articleNo || code,
+          articleName: matchedData.itemName || 'Cobb Apparel Item',
+          size: matchedData.size || 'Free',
+          color: matchedData.color || 'Standard',
+          section: matchedData.sectionName || 'Men Apparel',
+          mrp: mrpVal,
+          discountPercent: discVal,
+          soldPrice: soldVal,
+          fromDb: true
+        };
+      }));
+
+      for (const item of chunkResults) {
+        if (item) {
+          resolvedItems.push(item);
+          added++;
+        } else {
+          skipped++;
+        }
+      }
+    }
+
+    if (resolvedItems.length > 0) {
+      setBulkAddItems(prev => [...resolvedItems.reverse(), ...prev]);
     }
 
     setBulkAddPasteLoading(false);
     setBulkAddPasteText('');
-    showToastMsg(`Processed ${lines.length} barcodes: ${added} added, ${skipped} skipped (duplicates/billed)`, added > 0 ? 'success' : 'error');
+    showToastMsg(`Processed ${lines.length} barcodes: ${added} added, ${skipped} skipped (invalid/billed/duplicate)`, added > 0 ? 'success' : 'error');
   };
 
   // --- Bulk Add: Remove item from queue ---
@@ -2100,7 +2249,12 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         success = res.data.addedCount || 0;
         failed = res.data.skippedCount || 0;
         fetchTags();
-        showToastMsg(`Bulk Add: ${success} tag(s) added successfully!${failed > 0 ? ` (${failed} skipped duplicates)` : ''}`, 'success');
+        showToastMsg(
+          success > 0
+            ? `Bulk Add: ${success} tag(s) added successfully!${failed > 0 ? ` (${failed} skipped: already billed/duplicate)` : ''}`
+            : `Bulk Add: 0 added — ${failed} tag(s) skipped (already billed or duplicate)!`,
+          success > 0 ? 'success' : 'error'
+        );
         setShowBulkAddModal(false);
         setBulkAddItems([]);
         setBulkAddScanQuery('');
@@ -2143,6 +2297,10 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
             const docRef = doc(db, 'stores', targetStoreId, 'data', 'pending_tags');
             const snap = await getDoc(docRef);
             const curTags = snap.exists() ? (snap.data().tags || []) : [];
+            if (findBlockingPendingTag(curTags, payload.barcode, false)) {
+              failed++;
+              continue;
+            }
             const now = new Date().toISOString();
             const newEntry = {
               id: 'ptag_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
@@ -6783,8 +6941,8 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
             <div className="p-4 overflow-y-auto flex-1 bg-slate-50 dark:bg-slate-950">
               <div className="p-4 rounded-xl bg-white text-black font-mono text-xs border border-slate-300 shadow-sm space-y-2">
                 <div className="text-center border-b border-black pb-2">
-                  <div className="font-black text-sm">COBB STORE • PUNDRI</div>
-                  <div className="text-[10px]">GOYAL - HOUSE OF FASHION</div>
+                  <div className="font-black text-sm">{activeStore === 'DEMO_STORE_001' ? 'COBB STORE • PUNDRI' : 'COBB STORE • NIGDHU'}</div>
+                  <div className="text-[10px]">COBB - HOUSE OF FASHION</div>
                   <div className="font-black mt-1 text-xs uppercase">💼 CUSTOMER HOLD BAG SLIP</div>
                   <div className="text-sm font-black mt-1">
                     {customerBagModalData.bagNo ? `BAG #${customerBagModalData.bagNo}` : 'CUSTOMER HOLD'}

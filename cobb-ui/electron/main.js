@@ -1,4 +1,4 @@
-import { app, BrowserWindow, protocol, net, shell, ipcMain, Notification, globalShortcut } from 'electron';
+import { app, BrowserWindow, protocol, net, shell, ipcMain, Notification, globalShortcut, Tray, Menu, nativeImage } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
@@ -38,6 +38,8 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let win;
+let tray = null;
+let isQuitting = false;
 let backendProcess = null;
 
 // --- AUTO-START BACKEND SERVER & CLOUD SYNC AGENT ---
@@ -127,6 +129,14 @@ function createWindow() {
     }
   });
 
+  // Hide to Windows System Tray instead of quitting so Cloud Sync & WhatsApp keep running 24/7
+  win.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
+
   // POS Optimization: Hide default OS menu bar to prevent hotkey conflicts
   win.setMenuBarVisibility(false);
   win.setAutoHideMenuBar(true);
@@ -172,10 +182,12 @@ function createWindow() {
 }
 
 app.on('window-all-closed', () => {
-  stopBackendServer();
-  if (process.platform !== 'darwin') {
-    app.quit();
-    win = null;
+  if (isQuitting) {
+    stopBackendServer();
+    if (process.platform !== 'darwin') {
+      app.quit();
+      win = null;
+    }
   }
 });
 
@@ -191,10 +203,13 @@ app.on('second-instance', () => {
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
     win.focus();
+  } else {
+    createWindow();
   }
 });
 
 app.on('before-quit', () => {
+  isQuitting = true;
   stopBackendServer();
 });
 
@@ -288,6 +303,68 @@ app.whenReady().then(() => {
   });
 
   createWindow();
+
+  // If launched at Windows login with --background, start hidden in tray so sync runs silently
+  if (process.argv.includes('--background') && win) {
+    win.hide();
+  }
+
+  // Create System Tray icon so closing the window keeps Cloud Sync & WhatsApp alive in background
+  try {
+    const iconIco = path.join(process.env.VITE_PUBLIC, 'app.ico');
+    const iconPng = path.join(process.env.VITE_PUBLIC, 'cobb-icon-512.png');
+    const iconLegacy = path.join(process.env.VITE_PUBLIC, 'cobb-logo.png');
+    const trayIconPath = fs.existsSync(iconIco) ? iconIco : (fs.existsSync(iconPng) ? iconPng : iconLegacy);
+    let trayIcon = fs.existsSync(trayIconPath) ? nativeImage.createFromPath(trayIconPath) : nativeImage.createEmpty();
+    if (trayIcon && !trayIcon.isEmpty()) {
+      trayIcon = trayIcon.resize({ width: 16, height: 16 });
+    }
+    tray = new Tray(trayIcon);
+    tray.setToolTip('Cobb Nigdhu POS — Background Cloud Sync Active');
+    const showApp = () => {
+      if (!win) {
+        createWindow();
+      } else {
+        if (win.isMinimized()) win.restore();
+        if (!win.isVisible()) win.show();
+        win.focus();
+      }
+    };
+    const contextMenu = Menu.buildFromTemplate([
+      { label: 'Open Cobb POS Dashboard', click: showApp },
+      {
+        label: 'Sync Cloud Now',
+        click: () => {
+          const req = http.request({ hostname: '127.0.0.1', port: 5000, path: '/api/sync/trigger', method: 'POST', headers: { 'Content-Type': 'application/json' } }, () => {});
+          req.on('error', () => {});
+          req.write(JSON.stringify({ source: 'tray_manual_sync' }));
+          req.end();
+        }
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit Completely (Stops Sync)',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        }
+      }
+    ]);
+    tray.setContextMenu(contextMenu);
+    tray.on('click', showApp);
+    tray.on('double-click', showApp);
+  } catch (trayErr) {
+    console.warn('[Electron Tray Warning]:', trayErr.message);
+  }
+
+  // Auto-start in background at Windows login when packaged
+  if (app.isPackaged) {
+    try {
+      app.setLoginItemSettings({ openAtLogin: true, args: ['--background'] });
+    } catch (loginErr) {
+      console.warn('[Electron LoginItem Warning]:', loginErr.message);
+    }
+  }
 
   // Register Global OS Hotkey (Ctrl+Shift+X) to show/focus or toggle minimize
   try {

@@ -11,14 +11,7 @@ const AUDIT_LOG_FILE = path.join(__dirname, '..', 'pending_tags_audit.jsonl');
 // --- Firestore Cloud Sync Initialization (for Phone Link) ---
 let firestoreDb = null;
 try {
-    const serviceAccountPath = path.join(__dirname, '..', 'firebase-admin.json');
-    if (fs.existsSync(serviceAccountPath)) {
-        const { initializeApp, getApps, cert } = require('firebase-admin/app');
-        const { getFirestore } = require('firebase-admin/firestore');
-        const serviceAccount = require(serviceAccountPath);
-        const fbApp = getApps().length ? getApps()[0] : initializeApp({ credential: cert(serviceAccount) });
-        firestoreDb = getFirestore(fbApp);
-    }
+    firestoreDb = require('../firebase_compat').getFirebaseClient().db;
 } catch (e) {
     console.warn('[PENDING TAGS] Firestore init warning:', e.message);
 }
@@ -94,7 +87,8 @@ function writeTags(tags) {
         if (firestoreDb) {
             try {
                 const cloudPayload = buildCloudTagsPayload(safeTags);
-                firestoreDb.collection('stores').doc('DEMO_STORE_001').collection('data').doc('pending_tags').set({
+                const activeStoreId = process.env.STORE_ID || 'STORE_NIGDHU_002';
+                firestoreDb.collection('stores').doc(activeStoreId).collection('data').doc('pending_tags').set({
                     tags: cloudPayload,
                     activeCount: safeTags.filter(t => t.status === 'active').length,
                     lastUpdated: new Date().toISOString()
@@ -215,8 +209,9 @@ async function mergeTagsWithCloud(localTags) {
         return { tags: localTags, mergedFromCloudCount: 0, cloudChanged: false };
     }
     try {
+        const activeStoreId = process.env.STORE_ID || 'STORE_NIGDHU_002';
         const snap = await Promise.race([
-            firestoreDb.collection('stores').doc('DEMO_STORE_001').collection('data').doc('pending_tags').get(),
+            firestoreDb.collection('stores').doc(activeStoreId).collection('data').doc('pending_tags').get(),
             new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore merge timeout')), 2500))
         ]);
         if (!snap || !snap.exists) {
@@ -436,8 +431,8 @@ async function checkAndResolveBilledTags(tags, customQueryFn = null) {
     }
 }
 
-// Background auto-resolver runs every 2 minutes under strict mutex lock + re-entrancy guard
-const PENDING_SYNC_STALE_MS = 120000; // 2 minutes stale threshold
+// Background auto-resolver runs every 20 seconds under strict mutex lock + re-entrancy guard
+const PENDING_SYNC_STALE_MS = 20000; // 20 seconds stale threshold
 let pendingBackgroundSyncActive = false;
 let lastPendingSyncAt = 0;
 let lastPendingSyncMeta = {
@@ -484,7 +479,7 @@ const pendingSyncInterval = setInterval(() => {
     }).finally(() => {
         pendingBackgroundSyncActive = false;
     });
-}, 120000);
+}, 20000);
 if (typeof pendingSyncInterval.unref === 'function') pendingSyncInterval.unref();
 
 // --- ROUTES ---
@@ -751,7 +746,7 @@ router.post('/add', async (req, res) => {
             try {
                 const check = await Promise.race([
                     verifyPosStockAndNetBilled(candidateBarcode),
-                    new Promise(resolve => setTimeout(() => resolve({ preSqlCheck: null, verifiedAvailableInPos: false }), 2000))
+                    new Promise(resolve => setTimeout(() => resolve({ preSqlCheck: null, verifiedAvailableInPos: false }), 8000))
                 ]);
                 preSqlCheck = check.preSqlCheck;
                 verifiedAvailableInPos = check.verifiedAvailableInPos;
@@ -852,9 +847,34 @@ router.post('/batch-add', async (req, res) => {
             return res.status(400).json({ success: false, error: 'items array is required' });
         }
 
+        // Pre-check live POS stock & net-billed state in parallel batches of 6 before acquiring lock
+        const posChecks = new Map();
+        const uniqueBarcodes = [];
+        for (const item of items) {
+            const normBarcode = normalizeBarcode(item.barcode || item.articleNo || '');
+            if (normBarcode && !posChecks.has(normBarcode)) {
+                posChecks.set(normBarcode, null);
+                uniqueBarcodes.push(normBarcode);
+            }
+        }
+        const BATCH_CONCURRENCY = 6;
+        for (let i = 0; i < uniqueBarcodes.length; i += BATCH_CONCURRENCY) {
+            const chunk = uniqueBarcodes.slice(i, i + BATCH_CONCURRENCY);
+            await Promise.all(chunk.map(async (normBarcode) => {
+                try {
+                    const check = await Promise.race([
+                        verifyPosStockAndNetBilled(normBarcode),
+                        new Promise(resolve => setTimeout(() => resolve({ preSqlCheck: null, verifiedAvailableInPos: false }), 6000))
+                    ]);
+                    posChecks.set(normBarcode, check);
+                } catch (checkErr) {
+                    posChecks.set(normBarcode, { preSqlCheck: null, verifiedAvailableInPos: false });
+                }
+            }));
+        }
+
         const outcome = await withTagsLock(async () => {
-            const localTags = readTags();
-            const { tags } = await mergeTagsWithCloud(localTags);
+            const tags = readTags();
             const now = new Date();
             const nowIso = now.toISOString();
             const dateStr = nowIso.split('T')[0];
@@ -870,10 +890,19 @@ router.post('/batch-add', async (req, res) => {
                     continue;
                 }
 
-                // Check active duplicates
-                const activeDup = tags.find(t => t.status === 'active' && isBarcodeDuplicate(t.barcode, normBarcode));
-                if (activeDup) {
-                    skippedItems.push({ barcode: normBarcode, reason: 'Duplicate active tag' });
+                const posCheck = posChecks.get(normBarcode) || { preSqlCheck: null, verifiedAvailableInPos: false };
+                if (posCheck.preSqlCheck) {
+                    skippedItems.push({ barcode: normBarcode, reason: `Already billed in POS (Bill #${posCheck.preSqlCheck.billNo})` });
+                    continue;
+                }
+
+                // Check active duplicates and historical unreturned billed tags
+                const guardResult = evaluateDuplicateAndBilledState(tags, normBarcode, posCheck.verifiedAvailableInPos);
+                if (guardResult.statusCode !== 200) {
+                    skippedItems.push({
+                        barcode: normBarcode,
+                        reason: guardResult.body?.billed ? 'Already billed tag' : 'Duplicate active tag'
+                    });
                     continue;
                 }
 

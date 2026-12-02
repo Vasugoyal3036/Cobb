@@ -1,7 +1,7 @@
 {
-  "monthlyStoreTarget": 1200000,
-  "staffTarget": 400000,
-  "dailyStoreTarget": 30000,
+  "monthlyStoreTarget": 1000000,
+  "staffTarget": 300000,
+  "dailyStoreTarget": 40000,
   "incentiveSlabs": {
     "tier1": {
       "threshold": 380000,
@@ -30,31 +30,31 @@
   "printerConfig": {
     "paperWidth": "80mm",
     "storeName": "COBB APPARELS",
-    "address": "Fatehpur Road, Pundri",
+    "address": "Opp Gurudwara, Nigdhu",
     "phone": "+91 91381 22820",
     "gstin": "06AABCC1234F1Z5",
-    "footerNote": "Thank you for shopping at Cobb! Exchanges accepted within 7 days with tag intact."
+    "footerNote": "Thank you for shopping at Cobb Nigdhu! Exchanges accepted within 7 days with tag intact."
   },
   "staffOverrides": {
     "2800003": {
       "name": "Vikas",
-      "target": 450000
+      "target": 333333
     },
     "3200014": {
       "name": "Pawan",
-      "target": 450000
-    },
-    "0001001": {
-      "name": "Simran",
-      "target": 450000
-    },
-    "0000180": {
-      "name": "Akhil",
-      "target": 450000
+      "target": 333333
     },
     "0000000": {
       "name": "Store Direct Billing",
-      "target": 450000
+      "target": 300000
+    },
+    "0001001": {
+      "name": "Simran",
+      "target": 333333
+    },
+    "0000180": {
+      "name": "Akhil",
+      "target": 400000
     }
   }
 }

@@ -33,9 +33,11 @@ import {
 import { db } from '../utils/firebase';
 import { collection, addDoc, onSnapshot, query, orderBy, limit, serverTimestamp } from 'firebase/firestore';
 import axios from 'axios';
+import { getLockedStoreId } from '../utils/storeTarget';
 
-const GOOGLE_REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew';
-const STORE_MAPS_LINK = 'https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac';
+const PUNDRI_GOOGLE_REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew';
+const PUNDRI_MAPS_LINK = 'https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac';
+const NIGDHU_MAPS_LINK = 'https://maps.google.com/?q=Cobb+Apparels+Opp+Gurudwara+Nigdhu';
 const STORE_HELPLINE_TEL = 'tel:+919138122820';
 const STORE_WHATSAPP_LINK = 'https://wa.me/918708188707';
 
@@ -44,6 +46,14 @@ export default function CustomerFeedbackPage({ onClose }) {
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [billNo, setBillNo] = useState('');
+  const [targetStore, setTargetStore] = useState(() => {
+    try {
+      const search = new URLSearchParams(window.location.search);
+      return search.get('store') || search.get('storeId') || getLockedStoreId();
+    } catch (e) {
+      return 'STORE_NIGDHU_002';
+    }
+  });
 
   const [selectedRating, setSelectedRating] = useState(5);
   const [hoverRating, setHoverRating] = useState(0);
@@ -71,6 +81,7 @@ export default function CustomerFeedbackPage({ onClose }) {
       const phone = search.get('phone') || search.get('mobile') || search.get('p') || '';
       const bill = search.get('bill') || search.get('b') || search.get('billNo') || '';
       const ratingParam = search.get('rating') || search.get('r') || '';
+      const storeParam = search.get('store') || search.get('storeId') || '';
 
       if (name) setCustomerName(name.trim());
       if (phone) setCustomerPhone(phone.replace(/\D/g, '').slice(-10));
@@ -78,6 +89,7 @@ export default function CustomerFeedbackPage({ onClose }) {
       if (ratingParam && [1, 2, 3, 4, 5].includes(Number(ratingParam))) {
         setSelectedRating(Number(ratingParam));
       }
+      if (storeParam) setTargetStore(storeParam.trim());
     } catch (e) { }
   }, []);
 
@@ -87,7 +99,7 @@ export default function CustomerFeedbackPage({ onClose }) {
     if (db) {
       try {
         const q = query(
-          collection(db, 'stores/DEMO_STORE_001/ratings'),
+          collection(db, `stores/${targetStore}/ratings`),
           orderBy('timestamp', 'desc'),
           limit(50)
         );
@@ -224,12 +236,13 @@ export default function CustomerFeedbackPage({ onClose }) {
 
   // Dynamic natural suggested review based on selected compliments
   const dynamicReviewText = useMemo(() => {
+    const storeLabel = targetStore === 'DEMO_STORE_001' ? 'Cobb Apparels Pundri' : 'Cobb Apparels Nigdhu';
     if (selectedCompliments.length === 0) {
-      return "Excellent shopping experience at Cobb Apparels Pundri! Premium collection of formal and casual menswear. Master tailor alteration was super quick and staff behavior was very welcoming. Highly recommended!";
+      return `Excellent shopping experience at ${storeLabel}! Premium collection of formal and casual menswear. Master tailor alteration was super quick and staff behavior was very welcoming. Highly recommended!`;
     }
     const tagsText = selectedCompliments.join(' and ');
-    return `Had a great shopping experience at Cobb Apparels (Pundri)! Especially impressed by their ${tagsText}. Premium menswear collection and welcoming staff. Highly recommended!`;
-  }, [selectedCompliments]);
+    return `Had a great shopping experience at ${storeLabel}! Especially impressed by their ${tagsText}. Premium menswear collection and welcoming staff. Highly recommended!`;
+  }, [selectedCompliments, targetStore]);
 
   const handleCopyReview = () => {
     try {
@@ -257,7 +270,7 @@ export default function CustomerFeedbackPage({ onClose }) {
 
     if (db) {
       try {
-        await addDoc(collection(db, 'stores/DEMO_STORE_001/ratings'), {
+        await addDoc(collection(db, `stores/${targetStore}/ratings`), {
           ...entryData,
           timestamp: serverTimestamp()
         });
@@ -300,11 +313,11 @@ export default function CustomerFeedbackPage({ onClose }) {
     // 1. Submit to Firestore grievances & ratings collections
     if (db) {
       try {
-        await addDoc(collection(db, 'stores/DEMO_STORE_001/grievances'), {
+        await addDoc(collection(db, `stores/${targetStore}/grievances`), {
           ...grievanceData,
           timestamp: serverTimestamp()
         });
-        await addDoc(collection(db, 'stores/DEMO_STORE_001/ratings'), {
+        await addDoc(collection(db, `stores/${targetStore}/ratings`), {
           ...grievanceData,
           timestamp: serverTimestamp()
         });
@@ -347,13 +360,13 @@ export default function CustomerFeedbackPage({ onClose }) {
             <span className="text-white font-black">COB</span><span className="text-red-600 font-black">B</span>
             <span className="text-zinc-200 font-bold">ITALY</span>
             <span className="text-xs px-2 py-0.5 rounded-md bg-red-600/15 border border-red-600/30 text-red-400 font-mono font-bold">
-              PUNDRI SHOWROOM
+              {targetStore === 'DEMO_STORE_001' ? 'PUNDRI SHOWROOM' : 'NIGDHU SHOWROOM'}
             </span>
           </h1>
 
           <p className="text-xs text-zinc-400 flex items-center justify-center gap-1.5">
             <MapPin className="w-3.5 h-3.5 text-red-500 shrink-0" />
-            <span>flying colors of fashion • Main Market, Pundri</span>
+            <span>flying colors of fashion • {targetStore === 'DEMO_STORE_001' ? 'Main Market, Pundri' : 'Opp Gurudwara, Nigdhu'}</span>
           </p>
 
           {/* Verified Shopping Visit Pill if Bill No present */}
@@ -436,7 +449,7 @@ export default function CustomerFeedbackPage({ onClose }) {
               <span>We Value Your Feedback</span>
             </div>
             <p className="text-xs text-slate-300">
-              Please take 5 seconds to rate your visit to Cobb Apparels Pundri.
+              Please take 5 seconds to rate your visit to {targetStore === 'DEMO_STORE_001' ? 'Cobb Apparels Pundri' : 'Cobb Apparels Nigdhu'}.
             </p>
           </div>
         )}
@@ -544,18 +557,30 @@ export default function CustomerFeedbackPage({ onClose }) {
                 </p>
               </div>
 
-              {/* Main Action Button -> Google Review Link */}
-              <a
-                href={GOOGLE_REVIEW_LINK}
-                target="_blank"
-                rel="noreferrer"
-                onClick={recordPositiveVisit}
-                className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 transition-all transform active:scale-98 cursor-pointer"
-              >
-                <Star className="w-4 h-4 fill-slate-950" />
-                <span>Post Review on Google Maps</span>
-                <ExternalLink className="w-4 h-4" />
-              </a>
+              {/* Main Action Button -> Google Review Link (Pundri) or Direct Feedback Submit (Nigdhu) */}
+              {targetStore === 'DEMO_STORE_001' ? (
+                <a
+                  href={PUNDRI_GOOGLE_REVIEW_LINK}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={recordPositiveVisit}
+                  className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 transition-all transform active:scale-98 cursor-pointer"
+                >
+                  <Star className="w-4 h-4 fill-slate-950" />
+                  <span>Post Review on Google Maps</span>
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  onClick={recordPositiveVisit}
+                  disabled={positiveRecorded}
+                  className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 transition-all transform active:scale-98 cursor-pointer disabled:opacity-75"
+                >
+                  {positiveRecorded ? <CheckCircle className="w-4 h-4 fill-slate-950" /> : <Star className="w-4 h-4 fill-slate-950" />}
+                  <span>{positiveRecorded ? 'Thank You! Rating Saved for Cobb Nigdhu' : 'Submit 5-Star Rating to Cobb Nigdhu'}</span>
+                </button>
+              )}
 
               {/* Privilege Customer Perk Card */}
               <div className="p-3 rounded-2xl bg-gradient-to-br from-amber-500/10 via-amber-500/5 to-transparent border border-amber-500/20 flex items-center gap-3">
@@ -579,7 +604,7 @@ export default function CustomerFeedbackPage({ onClose }) {
                   <span>We Sincerely Apologize for Your Experience</span>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  We aim for 5-star perfection on every visit. Store Manager <strong>Parbhat Goyal</strong> will personally investigate your concern:
+                  We aim for 5-star perfection on every visit. <strong>{targetStore === 'DEMO_STORE_001' ? 'Store Manager Parbhat Goyal' : 'Cobb Nigdhu Management'}</strong> will personally investigate your concern:
                 </p>
               </div>
 
@@ -702,7 +727,7 @@ export default function CustomerFeedbackPage({ onClose }) {
           <div className="p-4 sm:p-5 rounded-3xl bg-slate-900/40 border border-slate-800/60 space-y-3">
             <div className="flex items-center justify-between text-xs text-slate-400 font-bold uppercase tracking-wider">
               <span>Verified Shopper Reviews</span>
-              <span className="text-amber-400 font-mono">Pundri Store</span>
+              <span className="text-amber-400 font-mono">{targetStore === 'DEMO_STORE_001' ? 'Pundri Store' : 'Nigdhu Store'}</span>
             </div>
 
             <div className="space-y-2">
@@ -725,7 +750,7 @@ export default function CustomerFeedbackPage({ onClose }) {
         {/* Quick Contact & Store Location Card */}
         <div className="p-4 rounded-3xl bg-slate-900/50 border border-slate-800 grid grid-cols-3 gap-2 text-center text-xs">
           <a
-            href={STORE_MAPS_LINK}
+            href={targetStore === 'DEMO_STORE_001' ? PUNDRI_MAPS_LINK : NIGDHU_MAPS_LINK}
             target="_blank"
             rel="noreferrer"
             className="p-3 rounded-2xl bg-slate-950/80 hover:bg-slate-800 border border-slate-800/80 flex flex-col items-center justify-center gap-1 transition-colors text-slate-300"
@@ -755,7 +780,7 @@ export default function CustomerFeedbackPage({ onClose }) {
 
         {/* Store Footer */}
         <footer className="text-center py-2 text-slate-500 text-xs space-y-1">
-          <p>© {new Date().getFullYear()} Cobb Apparels — Pundri Flagship Store</p>
+          <p>© {new Date().getFullYear()} Cobb Apparels — {targetStore === 'DEMO_STORE_001' ? 'Pundri Flagship Store' : 'Nigdhu Showroom'}</p>
           <p className="text-[11px]">
             Store Hours: 10:00 AM – 9:00 PM Daily • Helpline: +91 91381 22820
           </p>

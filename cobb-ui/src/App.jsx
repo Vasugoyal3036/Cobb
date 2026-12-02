@@ -52,6 +52,7 @@ import {
 import { subscribeToSystemWatchdog } from './utils/systemWatchdog';
 import { useAuth, ROLE_PERMISSIONS, AVAILABLE_STORES } from './context/AuthContext';
 import { hasConfig } from './utils/firebase';
+import { getLockedStoreId, resolveStoreTarget } from './utils/storeTarget';
 import axios from 'axios';
 import {
   Bell,
@@ -136,7 +137,15 @@ const resolveApiBase = () => {
   // 2. Tunnel access in browser
   if (isTunnel) return window.location.origin;
 
-  // 3. Environment variable override (if defined and non-empty)
+  // 3. Phone Link (Firebase Hosting / Vercel): ALWAYS use Cloud SaaS Firestore mode (never cross-store ngrok)
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host.includes('web.app') || host.includes('firebaseapp.com') || host.includes('vercel.app')) {
+      return '';
+    }
+  }
+
+  // 4. Environment variable override (for local/LAN dev only)
   if (import.meta.env.VITE_API_URL && typeof import.meta.env.VITE_API_URL === 'string' && import.meta.env.VITE_API_URL.trim() !== '') {
     return import.meta.env.VITE_API_URL.trim();
   }
@@ -144,13 +153,9 @@ const resolveApiBase = () => {
     return import.meta.env.VITE_API_BASE.trim();
   }
 
-  // 4. Host-based resolution
+  // 5. Local LAN / localhost resolution
   if (typeof window !== 'undefined') {
     const host = window.location.hostname;
-    // Phone Link (Firebase Hosting / Vercel): Cloud SaaS Firestore mode
-    if (host.includes('web.app') || host.includes('firebaseapp.com') || host.includes('vercel.app')) {
-      return '';
-    }
     // Local LAN (e.g. tablet on store Wi-Fi)
     if (host.startsWith('192.168.') || host.startsWith('10.') || host.startsWith('172.')) {
       return `http://${host}:5000`;
@@ -177,11 +182,13 @@ import { computeCustomerFitProfile, DEMO_FIT_PROFILES } from './utils/customerFi
 
 const getActiveStoreId = () => {
   try {
+    const target = resolveStoreTarget();
+    if (target.isLocked) return target.storeId;
     const s = localStorage.getItem('cobb_active_store');
-    if (s === 'STORE_02') return 'STORE_002';
-    return import.meta.env.VITE_DEFAULT_STORE_ID || "DEMO_STORE_001";
+    if (s && s !== 'ALL') return s;
+    return target.storeId;
   } catch (e) {
-    return import.meta.env.VITE_DEFAULT_STORE_ID || "DEMO_STORE_001";
+    return getLockedStoreId();
   }
 };
 
@@ -568,7 +575,7 @@ axios.get = async (url, config) => {
         const targetStore = getActiveStoreId();
         const cleanPhone = (url.split('?')[0].split('/').pop() || '').replace(/[^0-9]/g, '');
 
-        let fitProfile = DEMO_FIT_PROFILES[cleanPhone] || null;
+        let fitProfile = targetStore === 'DEMO_STORE_001' ? (DEMO_FIT_PROFILES[cleanPhone] || null) : null;
         let customerItems = [];
 
         // Check customers_vip_history
@@ -609,7 +616,7 @@ axios.get = async (url, config) => {
           } catch (liveErr) {}
         }
 
-        if (!fitProfile && cleanPhone === '9812044810') {
+        if (!fitProfile && targetStore === 'DEMO_STORE_001' && cleanPhone === '9812044810') {
           fitProfile = DEMO_FIT_PROFILES['9812044810'];
         }
 
@@ -617,7 +624,7 @@ axios.get = async (url, config) => {
           return {
             data: {
               phone: cleanPhone,
-              customerName: cleanPhone === '9812044810' ? 'Vikramjit Singh' : 'Valued Shopper',
+              customerName: (targetStore === 'DEMO_STORE_001' && cleanPhone === '9812044810') ? 'Vikramjit Singh' : 'Valued Shopper',
               fitProfile: fitProfile || {
                 summaryText: 'No previous size history',
                 categories: {},
@@ -675,10 +682,7 @@ axios.get = async (url, config) => {
                 totalCups: 0,
                 totalAmount: 0,
                 salesmen: {
-                  Vikas: { name: 'Vikas', cups: 0, amount: 0, lastLogged: null },
-                  Pawan: { name: 'Pawan', cups: 0, amount: 0, lastLogged: null },
-                  Simran: { name: 'Simran', cups: 0, amount: 0, lastLogged: null },
-                  Akhil: { name: 'Akhil', cups: 0, amount: 0, lastLogged: null }
+                  'Store Counter': { name: 'Store Counter', cups: 0, amount: 0, lastLogged: null }
                 },
                 logs: [],
                 lastUpdated: new Date().toISOString()
@@ -745,14 +749,17 @@ axios.get = async (url, config) => {
   return originalAxiosGet(targetUrl, config);
 };
 
-// Local Cache Helpers for Instant 0ms Page Renders (Cache Version v4 - purges stale Sep 27 snapshots)
-const CACHE_PREFIX = 'cobb_cache_v4_';
+// Local Cache Helpers for Instant 0ms Page Renders (Store-isolated Cache Version v5)
+const getCachePrefix = () => `cobb_cache_v5_${getActiveStoreId()}_`;
 const getLocalCache = (key, fallback) => {
   try {
     if (localStorage.getItem('cobb_cache_' + key)) {
       localStorage.removeItem('cobb_cache_' + key);
     }
-    const item = localStorage.getItem(CACHE_PREFIX + key);
+    if (localStorage.getItem('cobb_cache_v4_' + key)) {
+      localStorage.removeItem('cobb_cache_v4_' + key);
+    }
+    const item = localStorage.getItem(getCachePrefix() + key);
     return item ? JSON.parse(item) : fallback;
   } catch (e) {
     return fallback;
@@ -761,7 +768,7 @@ const getLocalCache = (key, fallback) => {
 
 const setLocalCache = (key, val) => {
   try {
-    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(val));
+    localStorage.setItem(getCachePrefix() + key, JSON.stringify(val));
   } catch (e) { }
 };
 
@@ -1026,7 +1033,7 @@ export default function App() {
   // Automatically ensure service worker and FCM token registration if permission is granted
   useEffect(() => {
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+      const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
       registerForPushNotifications(storeId, false).catch(() => { });
       setNotificationsEnabled(true);
     }
@@ -1157,7 +1164,7 @@ export default function App() {
   };
 
   const handleEnablePushNotifications = async () => {
-    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
     const res = await registerForPushNotifications(storeId, true);
     if (res.success) {
       setNotificationsEnabled(true);
@@ -1167,14 +1174,14 @@ export default function App() {
   };
 
   const handleTestCheckoutNotification = async () => {
-    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
     const testAlert = await triggerTestCheckoutNotification(storeId);
     setActiveCheckoutAlert(testAlert);
     return testAlert;
   };
 
   const handleTriggerTestAlert = async (type) => {
-    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
     let testAlert;
     if (type === 'vip') {
       testAlert = await triggerTestBigTicketAlert(storeId);
@@ -1203,7 +1210,7 @@ export default function App() {
   });
 
   const handleTriggerSystemTest = async (type) => {
-    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
     const testAlert = await triggerTestSystemStatusAlert(type, storeId);
     setActiveCheckoutAlert(testAlert);
     return testAlert;
@@ -1211,7 +1218,7 @@ export default function App() {
 
   // System Watchdog: Listens to POS heartbeat and triggers alerts on power cuts / crash
   useEffect(() => {
-    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
     const unsubscribe = subscribeToSystemWatchdog(storeId, (statusData) => {
       setSystemStatus(statusData);
     }, (powerCutAlert) => {
@@ -1225,7 +1232,7 @@ export default function App() {
 
   // Real-time Firestore checkout listener for instant in-app alerts and chimes
   useEffect(() => {
-    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
     const unsubscribe = subscribeToCheckoutNotifications(storeId, (alertData, isDirectSystemClick) => {
       if (isDirectSystemClick) {
         handleOpenBillFromNotification(alertData);
@@ -1279,7 +1286,9 @@ export default function App() {
         if (bill.MOBILE1 && bill.MOBILE1.length >= 10) {
           const custName = bill.CUSTOMER_FNAME || bill.CustomerName || 'Valued Customer';
           const mobile = bill.MOBILE1;
-          const message = `🛍️ *COBB ITALY (PUNDRI) — DIGITAL RECEIPT*\n━━━━━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* *${custName}* (📱 *${mobile}*)\n━━━━━━━━━━━━━━━━━━━━━━━━\n\nDear *${custName}*,\nThank you for shopping at *Cobb Pundri*! We hope you loved our collection and had a wonderful experience with us. ✨\n\nWarm Regards,\n*Parbhat Goyal*\nCobb Pundri`;
+          const storeObj = dynamicStores?.find(s => s.id === activeStore);
+          const storeNameStr = storeObj?.name || (activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu');
+          const message = `🛍️ *${storeNameStr.toUpperCase()} — DIGITAL RECEIPT*\n━━━━━━━━━━━━━━━━━━━━━━━━\n👤 *Customer:* *${custName}* (📱 *${mobile}*)\n━━━━━━━━━━━━━━━━━━━━━━━━\n\nDear *${custName}*,\nThank you for shopping at *${storeNameStr}*! We hope you loved our collection and had a wonderful experience with us. ✨\n\nWarm Regards,\n*${storeNameStr} Team*\n${storeNameStr}`;
           import('./utils/firebase.js').then(({ queueWhatsAppMessage }) => {
             if (queueWhatsAppMessage) queueWhatsAppMessage(bill.MOBILE1, message);
           }).catch(console.error);
@@ -1821,11 +1830,19 @@ export default function App() {
 
           if (oldBills.length > 0 && newBills.length > 0) {
             const oldBillNumbers = new Set(oldBills.map(b => b.BillNumber.trim()));
-            newBills.forEach(bill => {
-              if (!oldBillNumbers.has(bill.BillNumber.trim())) {
-                // Toasts removed to avoid reference error
+            const hasNewBill = newBills.some(bill => !oldBillNumbers.has(bill.BillNumber.trim()));
+            if (hasNewBill && isLocalEnvironment) {
+              axios.get(`${API_BASE}/api/sales/overview?t=${Date.now()}`, { timeout: 6000 })
+                .then(ovRes => {
+                  if (ovRes?.data && !ovRes.data.error && typeof setOverviewStats === 'function') {
+                    setOverviewStats(ovRes.data);
+                  }
+                })
+                .catch(() => {});
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('cobb_new_checkout'));
               }
-            });
+            }
           }
 
           prevLiveBillsRef.current = newBills;
@@ -1869,13 +1886,30 @@ export default function App() {
     // Smart, lightweight polling:
     // On remote phones (Firebase link), Firestore onSnapshot pushes checkout & watchdog events in real-time.
     // We relax poll frequency to 30s and pause completely when the user minimizes or locks their phone screen.
-    const pollIntervalTime = isLocalEnvironment ? 30000 : 60000;
+    const pollIntervalTime = isLocalEnvironment ? 10000 : 60000;
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return; // Save mobile battery and data
       fetchAutomationStatus();
     }, pollIntervalTime);
     return () => clearInterval(interval);
   }, []);
+
+  // Fast-poll WhatsApp QR/status every 2s while user is on the Automation Engine tab waiting to scan
+  useEffect(() => {
+    if (!isLocalEnvironment || activeTab !== 'automation' || isGatewayReady) return;
+    const fastInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      axios.get(`${API_BASE}/api/gateway/status`)
+        .then(res => {
+          setIsGatewayRunning(res.data.isRunning);
+          setIsGatewayReady(res.data.isReady);
+          setGatewayQr(res.data.qrCodeUrl);
+          setGatewayLogs(res.data.logs);
+        })
+        .catch(() => {});
+    }, 2000);
+    return () => clearInterval(fastInterval);
+  }, [isLocalEnvironment, activeTab, isGatewayReady, API_BASE]);
 
 
 
@@ -2123,7 +2157,7 @@ export default function App() {
   const handleGenerateEodReport = async (dateParam = null) => {
     setIsLoadingEod(true);
     try {
-      const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+      const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
       const target = dateParam !== null ? dateParam : eodSelectedDate;
       if (dateParam !== null) {
         setEodSelectedDate(dateParam);
@@ -2212,7 +2246,7 @@ export default function App() {
       message += `\n`;
     });
 
-    message += `Please confirm availability and expected dispatch date.\nRegards,\nParbhat Goyal`;
+    message += `Please confirm availability and expected dispatch date.\nRegards,\n${activeStore === 'DEMO_STORE_001' ? 'Parbhat Goyal' : 'Cobb Nigdhu Management'}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
   };
 
@@ -3223,7 +3257,7 @@ export default function App() {
 
             {/* 20. GOODS IN TRANSIT */}
             {activeTab === 'transit' && (
-              <GoodsInTransitTab darkMode={darkMode} API_BASE={API_BASE} />
+              <GoodsInTransitTab darkMode={darkMode} API_BASE={API_BASE} activeStore={activeStore} />
             )}
 
             {/* 20B. INTER-BRANCH TRANSFERS */}
@@ -3394,7 +3428,7 @@ export default function App() {
                         Store Closing Digest (EOD)
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Cobb Apparels, Fatehpur Road, Pundri
+                        {dynamicStores?.find(s => s.id === activeStore)?.location || (activeStore === 'DEMO_STORE_001' ? 'Cobb Apparels, Fatehpur Road, Pundri' : 'Cobb Apparels, Opp Gurudwara, Nigdhu')}
                       </p>
                     </div>
                   </div>

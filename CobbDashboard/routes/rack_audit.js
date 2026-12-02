@@ -11,14 +11,7 @@ const TAGS_FILE = path.join(__dirname, '..', 'pending_tags.json');
 // --- Firestore Cloud Sync Initialization (for Phone Link) ---
 let firestoreDb = null;
 try {
-    const serviceAccountPath = path.join(__dirname, '..', 'firebase-admin.json');
-    if (fs.existsSync(serviceAccountPath)) {
-        const { initializeApp, getApps, cert } = require('firebase-admin/app');
-        const { getFirestore } = require('firebase-admin/firestore');
-        const serviceAccount = require(serviceAccountPath);
-        const fbApp = getApps().length ? getApps()[0] : initializeApp({ credential: cert(serviceAccount) });
-        firestoreDb = getFirestore(fbApp);
-    }
+    firestoreDb = require('../firebase_compat').getFirebaseClient().db;
 } catch (e) {
     console.warn('[RACK AUDIT] Firestore init warning:', e.message);
 }
@@ -65,13 +58,7 @@ function writeAudits(audits) {
 async function syncAuditToCloud(audit) {
     if (!firestoreDb || !audit) return;
     try {
-        const storeId = process.env.STORE_ID || 'DEMO_STORE_001';
-        const auditDocRef = firestoreDb.collection('stores').doc(storeId).collection('rack_audits').doc(audit.id);
-        await auditDocRef.set({
-            ...audit,
-            syncedAt: new Date().toISOString()
-        }, { merge: true });
-
+        const storeId = process.env.STORE_ID || 'STORE_NIGDHU_002';
         const summaryDocRef = firestoreDb.collection('stores').doc(storeId).collection('data').doc('rack_audit_summary');
         await summaryDocRef.set({
             lastAuditId: audit.id,
@@ -86,6 +73,13 @@ async function syncAuditToCloud(audit) {
             lastAuditTime: audit.createdAt,
             updatedAt: new Date().toISOString()
         }, { merge: true });
+        if (require('../firebase_compat').getFirebaseClient().mode === 'admin') {
+            const auditDocRef = firestoreDb.collection('stores').doc(storeId).collection('rack_audits').doc(audit.id);
+            await auditDocRef.set({
+                ...audit,
+                syncedAt: new Date().toISOString()
+            }, { merge: true });
+        }
     } catch (err) {
         console.warn('[RACK AUDIT] Firestore cloud sync error:', err.message);
     }
