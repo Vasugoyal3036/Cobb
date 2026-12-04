@@ -286,7 +286,7 @@ const LoginScreen = ({ onSetup, initialSkipIntro = null }) => {
           </span>
         </h1>
         <p className="text-[11px] font-semibold text-red-500 tracking-wider uppercase mt-1">
-          flying colors of fashion • Pundri Showroom
+          flying colors of fashion • {activeStoreObj?.shortName || 'Cobb Showroom'}
         </p>
       </header>
 

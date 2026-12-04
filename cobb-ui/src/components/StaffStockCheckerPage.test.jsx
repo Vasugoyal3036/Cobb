@@ -601,4 +601,51 @@ describe('StaffStockCheckerPage [Floor Mobile Stock Checker]', () => {
       expect(screen.getAllByText('FALLBACK-99').length).toBeGreaterThan(0);
     });
   });
+
+  it('opens Thermal Tag modal when clicking Print Tag and Report Defect modal without ReferenceError', async () => {
+    const samplePayload = {
+      success: true,
+      articleNo: 'FSRE4214',
+      itemName: 'SHIRTS FULL SL',
+      sectionName: 'MENSWEAR',
+      mrp: 2699,
+      totalStock: 3,
+      matchedColor: 'BLACK',
+      matchedSize: '40',
+      matchedBarcode: '0080727762',
+      colors: [
+        {
+          color: 'BLACK',
+          totalStock: 3,
+          sizes: [{ size: '40', stock: 3, barcode: '0080727762' }]
+        }
+      ]
+    };
+    axios.get.mockResolvedValue({ data: samplePayload });
+
+    render(<StaffStockCheckerPage API_BASE="http://localhost:5000" onClose={vi.fn()} />);
+
+    // Quick Print Tag button works even before search
+    const printTagBtns = screen.getAllByRole('button', { name: /Print Tag/i });
+    fireEvent.click(printTagBtns[0]);
+    await waitFor(() => {
+      expect(screen.getByText(/Thermal Garment Tag Studio/i)).toBeDefined();
+    }, { timeout: 4000 });
+
+    // Close modal if needed or perform lookup and test Report Damage button
+    const input = screen.getByPlaceholderText(/Enter barcode or article no/i);
+    fireEvent.change(input, { target: { value: '0080727762' } });
+    fireEvent.click(screen.getByRole('button', { name: /find/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('SHIRTS FULL SL')).toBeDefined();
+    });
+
+    const reportDamageBtn = screen.getAllByRole('button', { name: /Report Damage/i })[0];
+    fireEvent.click(reportDamageBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Report Defective \/ Damaged Garment/i)).toBeDefined();
+    }, { timeout: 4000 });
+  });
 });

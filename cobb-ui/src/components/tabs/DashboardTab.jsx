@@ -1,5 +1,6 @@
 import React from 'react';
 import axios from 'axios';
+import { getStoreMeta, resolveStoreDocId } from '../../utils/storeTarget';
 import {
   LineChart,
   MessageCircle,
@@ -1258,8 +1259,9 @@ const DashboardTab = (props) => {
         const monthlyComp = computeGst(gstSummary?.monthly?.GrossSales || 0, gstSummary?.monthly?.TaxCollected || 0);
 
         const exportGstr1Text = () => {
+          const storeReceiptName = getStoreMeta(resolveStoreDocId()).receiptName;
           const lines = [
-            `🧾 *COBB PUNDRI - GSTR-1 MONTHLY TAX SUMMARY*`,
+            `🧾 *${storeReceiptName} - GSTR-1 MONTHLY TAX SUMMARY*`,
             `📅 *Month:* ${new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}`,
             `-----------------------------------`,
             `💰 *Gross Sales (Inc. GST):* ${formatCurrency(gstSummary?.monthly?.GrossSales || 0)}`,

@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
+import { db } from '../../utils/firebase';
+import { doc, getDoc, onSnapshot, setDoc } from 'firebase/firestore';
 import {
   Clock,
   Tag,
@@ -69,7 +71,10 @@ const urgencyStyles = {
   },
 };
 
-export default function HoldDeskTab({ darkMode }) {
+export default function HoldDeskTab({ darkMode, activeStore = 'DEMO_STORE_001' }) {
+  const targetStoreId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01')
+    ? 'DEMO_STORE_001'
+    : activeStore;
   const [holds, setHolds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -95,22 +100,65 @@ export default function HoldDeskTab({ darkMode }) {
     setTimeout(() => setToast(null), 3500);
   };
 
+  const enrichHolds = useCallback((list) => {
+    const now = Date.now();
+    return (Array.isArray(list) ? list : []).map(h => {
+      const expiresAt = new Date(h.expiresAt);
+      const msLeft = Math.max(0, expiresAt - now);
+      const minLeft = Math.floor(msLeft / 60000);
+      return {
+        ...h,
+        msLeft,
+        minLeft,
+        isExpiringSoon: h.status === 'active' && minLeft <= 30 && minLeft > 0,
+        isExpired: h.status === 'expired' || msLeft === 0
+      };
+    });
+  }, []);
+
   const fetchHolds = useCallback(async () => {
     try {
-      const res = await axios.get(`${API_BASE}/api/holds`);
-      if (res.data?.success) setHolds(res.data.holds);
+      const res = await axios.get(`${API_BASE}/api/holds`, { timeout: 5000 });
+      if (res.data?.success && Array.isArray(res.data.holds)) {
+        setHolds(res.data.holds);
+        return;
+      }
+      throw new Error('Non-JSON backend response');
     } catch (e) {
-      console.error('HoldDesk fetch error:', e);
+      if (db) {
+        try {
+          const snap = await getDoc(doc(db, 'stores', targetStoreId, 'data', 'holds'));
+          if (snap.exists() && Array.isArray(snap.data()?.holds)) {
+            setHolds(enrichHolds(snap.data().holds));
+          }
+        } catch (cloudErr) {
+          console.error('HoldDesk cloud fallback error:', cloudErr);
+        }
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [targetStoreId, enrichHolds]);
 
   useEffect(() => {
     fetchHolds();
     const interval = setInterval(fetchHolds, 30000);
     return () => clearInterval(interval);
   }, [fetchHolds]);
+
+  // Real-time Firestore listener for Phone Link
+  useEffect(() => {
+    if (!db) return;
+    try {
+      const unsub = onSnapshot(doc(db, 'stores', targetStoreId, 'data', 'holds'), (snap) => {
+        if (snap.exists() && Array.isArray(snap.data()?.holds)) {
+          setHolds(enrichHolds(snap.data().holds));
+          setLoading(false);
+        }
+      }, () => {});
+      return () => unsub();
+    } catch (e) {}
+  }, [targetStoreId, enrichHolds]);
 
   // Live countdown ticker (every 30s)
   useEffect(() => {
@@ -156,12 +204,45 @@ export default function HoldDeskTab({ darkMode }) {
     if (!form.articleName.trim()) { showToast('Please enter the article name', 'error'); return; }
     setSubmitting(true);
     try {
-      const res = await axios.post(`${API_BASE}/api/holds/add`, form);
-      if (res.data?.success) {
-        showToast(`Hold created for ${form.articleName} (${form.windowHours}h)`);
-        setShowForm(false);
-        setForm({ customerName: '', customerPhone: '', articleNo: '', articleName: '', size: '', category: '', windowHours: 2 });
-        await fetchHolds();
+      try {
+        const res = await axios.post(`${API_BASE}/api/holds/add`, form);
+        if (res.data?.success) {
+          showToast(`Hold created for ${form.articleName} (${form.windowHours}h)`);
+          setShowForm(false);
+          setForm({ customerName: '', customerPhone: '', articleNo: '', articleName: '', size: '', category: '', windowHours: 2 });
+          await fetchHolds();
+          return;
+        }
+        throw new Error('Backend did not confirm hold creation');
+      } catch (apiErr) {
+        if (db) {
+          const now = new Date();
+          const expiresAt = new Date(now.getTime() + (parseFloat(form.windowHours) * 60 * 60 * 1000));
+          const newHold = {
+            id: 'hold_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+            customerName: form.customerName || 'Walk-in Customer',
+            customerPhone: form.customerPhone || '',
+            articleNo: form.articleNo || '',
+            articleName: form.articleName.trim(),
+            size: form.size || '',
+            category: form.category || '',
+            expiresAt: expiresAt.toISOString(),
+            status: 'active',
+            createdAt: now.toISOString(),
+            reminderSent: false
+          };
+          const docRef = doc(db, 'stores', targetStoreId, 'data', 'holds');
+          const snap = await getDoc(docRef);
+          const existing = snap.exists() && Array.isArray(snap.data()?.holds) ? snap.data().holds : holds;
+          const updated = [...existing, newHold];
+          await setDoc(docRef, { holds: updated, lastUpdated: now.toISOString() }, { merge: true });
+          setHolds(enrichHolds(updated));
+          showToast(`Hold created for ${form.articleName} (${form.windowHours}h)`);
+          setShowForm(false);
+          setForm({ customerName: '', customerPhone: '', articleNo: '', articleName: '', size: '', category: '', windowHours: 2 });
+          return;
+        }
+        throw apiErr;
       }
     } catch (e) {
       showToast('Failed to create hold', 'error');
@@ -173,9 +254,35 @@ export default function HoldDeskTab({ darkMode }) {
   const handleExtend = async (id) => {
     setExtending(id);
     try {
-      await axios.post(`${API_BASE}/api/holds/${id}/extend`, { hours: 1 });
-      showToast('Hold extended by 1 hour');
-      await fetchHolds();
+      try {
+        const res = await axios.post(`${API_BASE}/api/holds/${id}/extend`, { hours: 1 });
+        if (!res.data?.success) throw new Error('Extend failed');
+        showToast('Hold extended by 1 hour');
+        await fetchHolds();
+      } catch (apiErr) {
+        if (db) {
+          const docRef = doc(db, 'stores', targetStoreId, 'data', 'holds');
+          const snap = await getDoc(docRef);
+          const existing = snap.exists() && Array.isArray(snap.data()?.holds) ? snap.data().holds : holds;
+          const now = new Date();
+          const updated = existing.map(h => {
+            if (h.id !== id) return h;
+            const current = new Date(h.expiresAt);
+            const base = current < now ? now : current;
+            return {
+              ...h,
+              expiresAt: new Date(base.getTime() + 60 * 60 * 1000).toISOString(),
+              status: 'active',
+              reminderSent: false
+            };
+          });
+          await setDoc(docRef, { holds: updated, lastUpdated: now.toISOString() }, { merge: true });
+          setHolds(enrichHolds(updated));
+          showToast('Hold extended by 1 hour');
+        } else {
+          throw apiErr;
+        }
+      }
     } catch (e) {
       showToast('Failed to extend hold', 'error');
     } finally {
@@ -187,9 +294,24 @@ export default function HoldDeskTab({ darkMode }) {
     if (!window.confirm(`Release hold for ${name}? This will return the garment to the rack.`)) return;
     setReleasing(id);
     try {
-      await axios.delete(`${API_BASE}/api/holds/${id}`);
-      showToast(`Hold released — return ${name} to rack`);
-      await fetchHolds();
+      try {
+        const res = await axios.delete(`${API_BASE}/api/holds/${id}`);
+        if (!res.data?.success) throw new Error('Release failed');
+        showToast(`Hold released — return ${name} to rack`);
+        await fetchHolds();
+      } catch (apiErr) {
+        if (db) {
+          const docRef = doc(db, 'stores', targetStoreId, 'data', 'holds');
+          const snap = await getDoc(docRef);
+          const existing = snap.exists() && Array.isArray(snap.data()?.holds) ? snap.data().holds : holds;
+          const updated = existing.map(h => h.id === id ? { ...h, status: 'released' } : h);
+          await setDoc(docRef, { holds: updated, lastUpdated: new Date().toISOString() }, { merge: true });
+          setHolds(enrichHolds(updated));
+          showToast(`Hold released — return ${name} to rack`);
+        } else {
+          throw apiErr;
+        }
+      }
     } catch (e) {
       showToast('Failed to release hold', 'error');
     } finally {

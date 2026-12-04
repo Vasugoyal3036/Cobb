@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { sql } = require('../db');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
+const { resolveStoreIdentity } = require('../store_identity');
 require('dotenv').config();
 
 const HOLDS_FILE = path.join(__dirname, '..', 'holds.json');
@@ -281,22 +282,23 @@ async function handleRetailIntent(queryText) {
         let audience = 'Store Walk-ins & VIPs';
         let draftMsg = '';
 
+        const { storeName: sName, storeLocation: sLoc } = resolveStoreIdentity();
         if (isDormant) {
             campaignType = 'Dormant Customer Win-Back';
             audience = 'Customers Inactive for 60+ Days';
-            draftMsg = `Hello! 👋 We miss seeing you at *Cobb Italy, Pundri*!\n\nAs a special welcome back, visit us this week and enjoy our exclusive *Buy 3 Get 70% Off* on our fresh Autumn/Winter collection 🍂👔.\n\nShow this WhatsApp message at the counter to claim an extra surprise gift on your bill! 🎁\n\n📍 *Cobb Italy, Main Market, Pundri*\n📞 Reply to this message to reserve your sizes!`;
+            draftMsg = `Hello! 👋 We miss seeing you at *${sName}*!\n\nAs a special welcome back, visit us this week and enjoy our exclusive *Buy 3 Get 70% Off* on our fresh Autumn/Winter collection 🍂👔.\n\nShow this WhatsApp message at the counter to claim an extra surprise gift on your bill! 🎁\n\n📍 *${sName}, ${sLoc}*\n📞 Reply to this message to reserve your sizes!`;
         } else if (isVip) {
             campaignType = 'VIP Exclusive Preview';
             audience = 'High-Value VIP Spenders';
-            draftMsg = `Greetings from *Cobb Italy, Pundri*! 👑👔\n\nWe have just unboxed an exclusive fresh batch of *Luxury Italian Cut Formal & Casual Shirts* (Imported Cotton & Linen finish).\n\nAs our esteemed VIP customer, we have reserved early access for you before stock hits the floor this weekend.\n\n✨ Enjoy complimentary custom alterations & priority billing on your visit.\n\n📍 *Cobb Italy, Pundri*\nWe look forward to hosting you today! 😊`;
+            draftMsg = `Greetings from *${sName}*! 👑👔\n\nWe have just unboxed an exclusive fresh batch of *Luxury Italian Cut Formal & Casual Shirts* (Imported Cotton & Linen finish).\n\nAs our esteemed VIP customer, we have reserved early access for you before stock hits the floor this weekend.\n\n✨ Enjoy complimentary custom alterations & priority billing on your visit.\n\n📍 *${sName}, ${sLoc}*\nWe look forward to hosting you today! 😊`;
         } else if (isB1G3) {
             campaignType = 'Buy 1 Get 3 Free Mega Blast';
             audience = 'All Store Customers';
-            draftMsg = `🚨 *MEGA STEAL ALERT at Cobb Italy, Pundri!* 🚨\n\n🎁 *BUY 1 GET 3 FREE* is now LIVE on select premium collections!\n\nPick ANY 4 articles across Shirts, T-Shirts & Trousers — *Pay ONLY for 1 and get 3 completely FREE!* 👕👖\n\nLimited stock available on dominant sizes (38, 40, 42, 32, 34). Hurry before racks clear!\n\n📍 *Cobb Italy, Main Road, Pundri*`;
+            draftMsg = `🚨 *MEGA STEAL ALERT at ${sName}!* 🚨\n\n🎁 *BUY 1 GET 3 FREE* is now LIVE on select premium collections!\n\nPick ANY 4 articles across Shirts, T-Shirts & Trousers — *Pay ONLY for 1 and get 3 completely FREE!* 👕👖\n\nLimited stock available on dominant sizes (38, 40, 42, 32, 34). Hurry before racks clear!\n\n📍 *${sName}, ${sLoc}*`;
         } else {
             campaignType = 'Buy 3 Get 70% Off Mega Sale';
             audience = 'Broadcast Campaign';
-            draftMsg = `🔥 *Cobb Italy Mega Savings Weekend!* 🔥\n\nRefresh your wardrobe with our famous *BUY 3 GET 70% OFF* offer! 👔✨\n\nGet 3 premium Italian shirts worth ₹7,497 for *JUST ₹2,249 total* (Only ₹750/shirt)!\n\n✅ Fresh formal & casual collection\n✅ All sizes (38 to 44) available\n\n📍 Visit *Cobb Italy, Pundri* today!`;
+            draftMsg = `🔥 *${sName} Mega Savings Weekend!* 🔥\n\nRefresh your wardrobe with our famous *BUY 3 GET 70% OFF* offer! 👔✨\n\nGet 3 premium Italian shirts worth ₹7,497 for *JUST ₹2,249 total* (Only ₹750/shirt)!\n\n✅ Fresh formal & casual collection\n✅ All sizes (38 to 44) available\n\n📍 Visit *${sName}* today!`;
         }
 
         const waUrl = phone 
@@ -539,7 +541,7 @@ async function handleRetailIntent(queryText) {
         const topSizes = Object.entries(sizeMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
         const topColors = Object.entries(colorMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
 
-        let answer = `You currently have **${totalUnits.toLocaleString('en-IN')} units** of **${sleeveLabel} ${isShirtOnly ? 'Shirts' : isTShirt ? 'T-Shirts' : 'Apparel'}** in stock at Cobb Pundri.\n\n`;
+        let answer = `You currently have **${totalUnits.toLocaleString('en-IN')} units** of **${sleeveLabel} ${isShirtOnly ? 'Shirts' : isTShirt ? 'T-Shirts' : 'Apparel'}** in stock at ${resolveStoreIdentity().storeName}.\n\n`;
 
         if (topCategories.length > 0) {
             answer += `### 📦 Category Breakdown:\n`;
@@ -726,7 +728,7 @@ async function handleRetailIntent(queryText) {
 
         const aov = today.BillCount > 0 ? Math.round(today.TotalSales / today.BillCount) : 0;
 
-        let answer = `Here is the live store performance at Cobb Pundri:\n\n`;
+        let answer = `Here is the live store performance at ${resolveStoreIdentity().storeName}:\n\n`;
         answer += `- 💰 **Today's Total Sales:** **${formatINR(today.TotalSales)}** across **${today.BillCount} bills** (AOV: ${formatINR(aov)}).\n`;
         answer += `- 💵 **Cash in Register:** ${formatINR(today.CashAmount)}\n`;
         answer += `- 📱 **UPI / QR Payments:** ${formatINR(today.UPIAmount)}\n`;
@@ -807,7 +809,7 @@ async function handleRetailIntent(queryText) {
             const rows = sizeRes.recordset || [];
             const totalInSize = rows.reduce((s, r) => s + r.InStock, 0);
 
-            let answer = `Found **${totalInSize} units** in **Size ${targetSize} ${catLabel}** currently available in stock at Cobb Pundri.\n\n`;
+            let answer = `Found **${totalInSize} units** in **Size ${targetSize} ${catLabel}** currently available in stock at ${resolveStoreIdentity().storeName}.\n\n`;
 
             if (rows.length > 0) {
                 answer += `### 👔 Available Articles in Size ${targetSize}:\n`;

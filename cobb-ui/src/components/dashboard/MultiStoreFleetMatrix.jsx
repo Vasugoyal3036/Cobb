@@ -30,6 +30,8 @@ import { db } from '../../utils/firebase';
 import { doc, getDoc, setDoc, collection, query, onSnapshot, orderBy, limit } from 'firebase/firestore';
 import { useAuth, AVAILABLE_STORES } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { PUNDRI_STORE_ID, NIGDHU_STORE_ID, isStoreSiteLocked, getPhoneLinkUrl } from '../../utils/storeTarget';
+import { computeRebalanceOpportunities, unwrapDocArray } from '../../utils/multiStoreAggregator';
 
 /**
  * MultiStoreFleetMatrix
@@ -45,86 +47,109 @@ export default function MultiStoreFleetMatrix({
   activeStore = 'DEMO_STORE_001',
   setActiveTab
 }) {
-  const { switchStore } = useAuth();
+  const { switchStore, isStoreLocked: authStoreLocked } = useAuth();
+  const isStoreLocked = authStoreLocked ?? isStoreSiteLocked();
   const { addToast } = useToast();
 
-  const [loadingBranch2, setLoadingBranch2] = useState(false);
+  const [loadingBranches, setLoadingBranches] = useState(true);
+  const [branch1Data, setBranch1Data] = useState(null);
   const [branch2Data, setBranch2Data] = useState(null);
+  const [branch1Hourly, setBranch1Hourly] = useState([]);
+  const [branch2Hourly, setBranch2Hourly] = useState([]);
+  const [branch1Status, setBranch1Status] = useState(null);
+  const [branch2Status, setBranch2Status] = useState(null);
+  const [rebalanceRecommendations, setRebalanceRecommendations] = useState([]);
+  const [rebalanceLoading, setRebalanceLoading] = useState(true);
   const [ibtTransfers, setIbtTransfers] = useState([]);
   const [isSubmittingIbt, setIsSubmittingIbt] = useState(false);
   const [selectedBenchmarkTab, setSelectedBenchmarkTab] = useState('overview'); // 'overview' | 'hourly' | 'rebalance'
 
-  // --- 1. Compute Store 1 (Pundri) Metrics from live props ---
-  const store1Sales = Number(overviewStats?.today?.TotalSales || 0);
-  const store1Bills = Number(overviewStats?.today?.BillCount || 0);
-  const store1Cash = Number(overviewStats?.today?.CashAmount || 0);
+  // --- 1 & 2. Subscribe to real Firestore telemetry for BOTH Pundri (DEMO_STORE_001) and Nigdhu (STORE_NIGDHU_002) ---
+  useEffect(() => {
+    if (!db) {
+      setLoadingBranches(false);
+      setRebalanceLoading(false);
+      return;
+    }
+
+    const unsubs = [
+      onSnapshot(doc(db, 'stores', PUNDRI_STORE_ID, 'data', 'sales_overview'), (snap) => {
+        if (snap.exists()) setBranch1Data(snap.data());
+        setLoadingBranches(false);
+      }, () => setLoadingBranches(false)),
+      onSnapshot(doc(db, 'stores', NIGDHU_STORE_ID, 'data', 'sales_overview'), (snap) => {
+        if (snap.exists()) setBranch2Data(snap.data());
+        setLoadingBranches(false);
+      }, () => setLoadingBranches(false)),
+      onSnapshot(doc(db, 'stores', PUNDRI_STORE_ID, 'data', 'analytics_hourly'), (snap) => {
+        if (snap.exists()) setBranch1Hourly(unwrapDocArray(snap.data()));
+      }, () => {}),
+      onSnapshot(doc(db, 'stores', NIGDHU_STORE_ID, 'data', 'analytics_hourly'), (snap) => {
+        if (snap.exists()) setBranch2Hourly(unwrapDocArray(snap.data()));
+      }, () => {}),
+      onSnapshot(doc(db, 'stores', PUNDRI_STORE_ID, 'data', 'system_status'), (snap) => {
+        if (snap.exists()) setBranch1Status(snap.data());
+      }, () => {}),
+      onSnapshot(doc(db, 'stores', NIGDHU_STORE_ID, 'data', 'system_status'), (snap) => {
+        if (snap.exists()) setBranch2Status(snap.data());
+      }, () => {}),
+    ];
+
+    // Fetch inventories once to compute real cross-store rebalance opportunities
+    Promise.allSettled([
+      getDoc(doc(db, 'stores', PUNDRI_STORE_ID, 'data', 'inventory')),
+      getDoc(doc(db, 'stores', PUNDRI_STORE_ID, 'data', 'inventory_master')),
+      getDoc(doc(db, 'stores', NIGDHU_STORE_ID, 'data', 'inventory')),
+      getDoc(doc(db, 'stores', NIGDHU_STORE_ID, 'data', 'inventory_master')),
+    ])
+      .then(([p1, p2, n1, n2]) => {
+        const pItems = [
+          ...(p1.status === 'fulfilled' && p1.value.exists() ? unwrapDocArray(p1.value.data()) : []),
+          ...(p2.status === 'fulfilled' && p2.value.exists() ? unwrapDocArray(p2.value.data()) : []),
+        ];
+        const nItems = [
+          ...(n1.status === 'fulfilled' && n1.value.exists() ? unwrapDocArray(n1.value.data()) : []),
+          ...(n2.status === 'fulfilled' && n2.value.exists() ? unwrapDocArray(n2.value.data()) : []),
+        ];
+        setRebalanceRecommendations(computeRebalanceOpportunities(pItems, nItems));
+      })
+      .finally(() => setRebalanceLoading(false));
+
+    return () => {
+      unsubs.forEach((u) => {
+        try { u(); } catch {}
+      });
+    };
+  }, []);
+
+  // Store 1 (Pundri): prefer live Firestore branch1Data, or prop fallback ONLY when focused directly on Pundri
+  const effectiveS1 = branch1Data || (activeStore === PUNDRI_STORE_ID ? overviewStats : null);
+  const store1Sales = Number(effectiveS1?.today?.TotalSales || 0);
+  const store1Bills = Number(effectiveS1?.today?.BillCount || 0);
+  const store1Cash = Number(effectiveS1?.today?.CashAmount || 0);
   const store1Digital = Math.max(0, store1Sales - store1Cash);
   const store1Aov = store1Bills > 0 ? Math.round(store1Sales / store1Bills) : 0;
-  const store1Target = Number(DAILY_TARGET || 75000);
-  const store1Progress = Math.min(100, Math.round((store1Sales / store1Target) * 100));
+  const store1Target = Number(effectiveS1?.today?.Target || DAILY_TARGET || 75000);
+  const store1Progress = Math.min(100, store1Target > 0 ? Math.round((store1Sales / store1Target) * 100) : 0);
 
-  // --- 2. Fetch or Calculate Store 2 (Nigdhu) Metrics ---
-  useEffect(() => {
-    let isMounted = true;
-    const fetchNigdhuCloudData = async () => {
-      setLoadingBranch2(true);
-      try {
-        if (db) {
-          const docRef = doc(db, 'stores', 'STORE_NIGDHU_002', 'data', 'sales_overview');
-          const snap = await getDoc(docRef);
-          if (snap.exists() && isMounted) {
-            setBranch2Data(snap.data());
-            setLoadingBranch2(false);
-            return;
-          }
-        }
-      } catch (err) {
-        console.warn('[FLEET] Store 2 Firestore fetch note:', err.message);
-      }
-
-      // Realistic Satellite Branch Benchmark Model (Nigdhu represents ~62% of flagship volume)
-      if (isMounted) {
-        const estSales = Math.max(18500, Math.round(store1Sales * 0.62));
-        const estBills = Math.max(8, Math.round(store1Bills * 0.72));
-        const estCash = Math.round(estSales * 0.44);
-        const estTarget = 50000;
-        setBranch2Data({
-          today: {
-            TotalSales: estSales,
-            BillCount: estBills,
-            CashAmount: estCash,
-            AverageOrderValue: estBills > 0 ? Math.round(estSales / estBills) : 2100,
-            Target: estTarget
-          },
-          status: 'Cloud Synced',
-          lastSync: '2m ago'
-        });
-        setLoadingBranch2(false);
-      }
-    };
-
-    fetchNigdhuCloudData();
-    return () => { isMounted = false; };
-  }, [store1Sales, store1Bills]);
-
-  // Extract Store 2 Metrics
-  const store2Sales = Number(branch2Data?.today?.TotalSales || Math.round(store1Sales * 0.62));
-  const store2Bills = Number(branch2Data?.today?.BillCount || Math.round(store1Bills * 0.72));
-  const store2Cash = Number(branch2Data?.today?.CashAmount || Math.round(store2Sales * 0.44));
+  // Store 2 (Nigdhu): strictly real synced data (zero fake 0.62x estimates)
+  const effectiveS2 = branch2Data || (activeStore === NIGDHU_STORE_ID ? overviewStats : null);
+  const store2Sales = Number(effectiveS2?.today?.TotalSales || 0);
+  const store2Bills = Number(effectiveS2?.today?.BillCount || 0);
+  const store2Cash = Number(effectiveS2?.today?.CashAmount || 0);
   const store2Digital = Math.max(0, store2Sales - store2Cash);
   const store2Aov = store2Bills > 0 ? Math.round(store2Sales / store2Bills) : 0;
-  const store2Target = Number(branch2Data?.today?.Target || 50000);
-  const store2Progress = Math.min(100, Math.round((store2Sales / store2Target) * 100));
+  const store2Target = Number(effectiveS2?.today?.Target || 50000);
+  const store2Progress = Math.min(100, store2Target > 0 ? Math.round((store2Sales / store2Target) * 100) : 0);
 
-  // --- 3. Combined Fleet Aggregates ---
+  // Combined Fleet Aggregates
   const fleetTotalSales = store1Sales + store2Sales;
   const fleetTotalBills = store1Bills + store2Bills;
   const fleetTotalTarget = store1Target + store2Target;
-  const fleetCombinedProgress = Math.min(100, Math.round((fleetTotalSales / fleetTotalTarget) * 100));
+  const fleetCombinedProgress = Math.min(100, fleetTotalTarget > 0 ? Math.round((fleetTotalSales / fleetTotalTarget) * 100) : 0);
   const fleetCombinedAov = fleetTotalBills > 0 ? Math.round(fleetTotalSales / fleetTotalBills) : 0;
-  const fleetCashTotal = store1Cash + store2Cash;
   const fleetDigitalTotal = store1Digital + store2Digital;
-  const fleetDigitalPct = fleetTotalSales > 0 ? Math.round((fleetDigitalTotal / fleetTotalSales) * 100) : 55;
+  const fleetDigitalPct = fleetTotalSales > 0 ? Math.round((fleetDigitalTotal / fleetTotalSales) * 100) : 0;
 
   // --- 4. Subscribe to Real-time IBT Passes between Stores ---
   useEffect(() => {
@@ -141,58 +166,6 @@ export default function MultiStoreFleetMatrix({
     } catch (e) {}
   }, []);
 
-  // --- 5. Stock Rebalancing Opportunities ---
-  const rebalanceRecommendations = [
-    {
-      id: 'REC-01',
-      article: 'FSRE-SLIM-32',
-      title: 'Formal Stretch Trouser (Navy 32)',
-      category: 'Trousers',
-      store1Stock: 1,
-      store1Velocity: 'High (4 sold this week)',
-      store2Stock: 8,
-      store2Velocity: 'Low (0 sold this week)',
-      suggestedTransferQty: 4,
-      from: 'STORE_NIGDHU_002',
-      fromName: 'Cobb Nigdhu',
-      to: 'DEMO_STORE_001',
-      toName: 'Cobb Pundri',
-      reason: 'Pundri near stock-out; Nigdhu has 8 unsold units'
-    },
-    {
-      id: 'REC-02',
-      article: 'CFAJ-DENIM-34',
-      title: 'Comfort Fit Heavy Wash Jeans (34)',
-      category: 'Denim',
-      store1Stock: 14,
-      store1Velocity: 'Surplus',
-      store2Stock: 0,
-      store2Velocity: 'Out of Stock! (Shoppers requesting)',
-      suggestedTransferQty: 5,
-      from: 'DEMO_STORE_001',
-      fromName: 'Cobb Pundri',
-      to: 'STORE_NIGDHU_002',
-      toName: 'Cobb Nigdhu',
-      reason: 'Nigdhu stock-out on prime size 34; Pundri has 14 pcs in backroom'
-    },
-    {
-      id: 'REC-03',
-      article: 'LINEN-SHIRT-L',
-      title: 'Pure Linen Mandarin Shirt (Sky Blue L)',
-      category: 'Shirts',
-      store1Stock: 9,
-      store1Velocity: 'Moderate',
-      store2Stock: 2,
-      store2Velocity: 'High',
-      suggestedTransferQty: 3,
-      from: 'DEMO_STORE_001',
-      fromName: 'Cobb Pundri',
-      to: 'STORE_NIGDHU_002',
-      toName: 'Cobb Nigdhu',
-      reason: 'Summer weekend linen surge in Nigdhu market'
-    }
-  ];
-
   // Quick Action to issue IBT Transfer Request directly to Firestore
   const handleIssueTransfer = async (rec) => {
     setIsSubmittingIbt(true);
@@ -201,9 +174,12 @@ export default function MultiStoreFleetMatrix({
       if (db) {
         await setDoc(doc(db, 'ibt_requests', transferId), {
           article: rec.article,
+          barcode: rec.barcode || '',
           title: rec.title,
           category: rec.category,
-          size: 'Assorted/32-34',
+          size: rec.size || 'Assorted',
+          color: rec.color || 'Standard',
+          mrp: Number(rec.mrp || 0),
           from: rec.from,
           fromName: rec.fromName,
           to: rec.to,
@@ -219,7 +195,7 @@ export default function MultiStoreFleetMatrix({
       if (addToast) {
         addToast({
           title: 'IBT GATE PASS GENERATED 🚚',
-          message: `Transfer #${transferId}: ${rec.suggestedTransferQty}x ${rec.article} from ${rec.fromName} → ${rec.toName}`,
+          message: `Transfer #${transferId}: ${rec.suggestedTransferQty}x ${rec.article} (${rec.size || 'Std'}) from ${rec.fromName} → ${rec.toName}`,
           type: 'success'
         });
       } else {
@@ -233,40 +209,55 @@ export default function MultiStoreFleetMatrix({
     }
   };
 
-  // Switch Active Branch via AuthContext
+  // Switch Active Branch via AuthContext or open dedicated Phone Link if store-locked
   const handleSwitchStore = (storeId) => {
+    if (isStoreLocked) {
+      if (storeId !== activeStore && typeof window !== 'undefined') {
+        window.open(getPhoneLinkUrl(storeId), '_blank', 'noopener,noreferrer');
+      }
+      return;
+    }
     if (typeof switchStore === 'function') {
       switchStore(storeId);
       if (addToast) {
         addToast({
           title: 'BRANCH SWITCHED 🏢',
-          message: `Active dashboard switched to ${storeId === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu'}.`,
+          message: `Active dashboard switched to ${storeId === PUNDRI_STORE_ID ? 'Cobb Pundri' : 'Cobb Nigdhu'}.`,
           type: 'info'
         });
       }
     }
   };
 
-  // --- 6. Hourly Rush Comparison Data ---
+  // --- 6. Real Hourly Rush Comparison Data ---
   const hourlyBenchmark = useMemo(() => {
-    const hours = ['11 AM', '12 PM', '1 PM', '2 PM', '3 PM', '4 PM', '5 PM', '6 PM', '7 PM', '8 PM', '9 PM'];
-    return hours.map((h, idx) => {
-      // Store 1: from real hourlySales if available or calculated curve
-      const s1Hour = Array.isArray(hourlySales) && hourlySales[idx]?.TotalRevenue
-        ? Number(hourlySales[idx].TotalRevenue)
-        : Math.round(store1Sales * (idx >= 6 && idx <= 9 ? 0.16 : 0.07));
+    const pMap = new Map();
+    const s1HourlySource = branch1Hourly.length > 0 ? branch1Hourly : (activeStore === PUNDRI_STORE_ID ? hourlySales : []);
+    s1HourlySource.forEach(h => {
+      const hr = parseInt(h.SaleHour ?? h.hour, 10);
+      if (!Number.isNaN(hr)) pMap.set(hr, Number(h.TotalRevenue || 0));
+    });
 
-      // Store 2: Nigdhu peak midday and early evening
-      const s2Hour = Math.round(store2Sales * (idx >= 2 && idx <= 5 ? 0.14 : idx >= 7 ? 0.12 : 0.05));
+    const nMap = new Map();
+    const s2HourlySource = branch2Hourly.length > 0 ? branch2Hourly : (activeStore === NIGDHU_STORE_ID ? hourlySales : []);
+    s2HourlySource.forEach(h => {
+      const hr = parseInt(h.SaleHour ?? h.hour, 10);
+      if (!Number.isNaN(hr)) nMap.set(hr, Number(h.TotalRevenue || 0));
+    });
 
+    const hours = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+    return hours.map((hr) => {
+      const label = hr === 12 ? '12 PM' : hr > 12 ? `${hr - 12} PM` : `${hr} AM`;
+      const s1Hour = pMap.get(hr) || 0;
+      const s2Hour = nMap.get(hr) || 0;
       return {
-        hour: h,
+        hour: label,
         pundri: s1Hour,
         nigdhu: s2Hour,
         total: s1Hour + s2Hour
       };
     });
-  }, [hourlySales, store1Sales, store2Sales]);
+  }, [branch1Hourly, branch2Hourly, hourlySales, activeStore]);
 
   const maxHourRevenue = Math.max(...hourlyBenchmark.map(h => Math.max(h.pundri, h.nigdhu)), 1);
 
@@ -402,9 +393,9 @@ export default function MultiStoreFleetMatrix({
               </div>
 
               <div className="flex flex-col items-end">
-                <span className="text-[10px] font-bold text-emerald-500 flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>POS SQL Live</span>
+                <span className={`text-[10px] font-bold flex items-center gap-1 ${branch1Status?.isOnline === false ? 'text-rose-500' : 'text-emerald-500'}`}>
+                  <span className={`w-2 h-2 rounded-full ${branch1Status?.isOnline === false ? 'bg-rose-400' : 'bg-emerald-400 animate-pulse'}`} />
+                  <span>{branch1Data ? (branch1Status?.isOnline === false ? 'POS Offline' : 'Cloud Live') : (loadingBranches ? 'Syncing...' : 'Awaiting Sync')}</span>
                 </span>
                 <span className="text-[10px] text-slate-400 mt-0.5">ID: DEMO_STORE_001</span>
               </div>
@@ -501,7 +492,7 @@ export default function MultiStoreFleetMatrix({
                     : 'bg-blue-600 hover:bg-blue-500 text-white shadow-md shadow-blue-500/20'
                 }`}
               >
-                <span>{activeStore === 'DEMO_STORE_001' ? 'Currently Focused' : 'Focus Pundri'}</span>
+                <span>{activeStore === 'DEMO_STORE_001' ? 'Currently Focused' : (isStoreLocked ? 'Open Pundri Link' : 'Focus Pundri')}</span>
                 <ArrowRightLeft className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -534,9 +525,9 @@ export default function MultiStoreFleetMatrix({
               </div>
 
               <div className="flex flex-col items-end">
-                <span className="text-[10px] font-bold text-emerald-500 flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>Cloud Synced</span>
+                <span className={`text-[10px] font-bold flex items-center gap-1 ${branch2Status?.isOnline === false ? 'text-rose-500' : branch2Data ? 'text-emerald-500' : 'text-amber-400'}`}>
+                  <span className={`w-2 h-2 rounded-full ${branch2Status?.isOnline === false ? 'bg-rose-400' : branch2Data ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                  <span>{branch2Data ? (branch2Status?.isOnline === false ? 'POS Offline' : 'Cloud Live') : (loadingBranches ? 'Syncing...' : 'Awaiting Sync')}</span>
                 </span>
                 <span className="text-[10px] text-slate-400 mt-0.5">ID: STORE_NIGDHU_002</span>
               </div>
@@ -633,7 +624,7 @@ export default function MultiStoreFleetMatrix({
                     : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
                 }`}
               >
-                <span>{activeStore === 'STORE_NIGDHU_002' ? 'Currently Focused' : 'Focus Nigdhu'}</span>
+                <span>{activeStore === 'STORE_NIGDHU_002' ? 'Currently Focused' : (isStoreLocked ? 'Open Nigdhu Link' : 'Focus Nigdhu')}</span>
                 <ArrowRightLeft className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -732,6 +723,16 @@ export default function MultiStoreFleetMatrix({
 
             {/* Opportunities List */}
             <div className="divide-y divide-slate-100 dark:divide-white/[0.06] mt-3">
+              {rebalanceLoading && (
+                <div className="py-6 text-center text-xs text-slate-400">
+                  Scanning real Pundri &amp; Nigdhu stock balances...
+                </div>
+              )}
+              {!rebalanceLoading && rebalanceRecommendations.length === 0 && (
+                <div className="py-6 text-center text-xs text-slate-400">
+                  No major size imbalances detected yet between synced inventories. Use the Inter-Branch Transfers tab to search and request any specific article.
+                </div>
+              )}
               {rebalanceRecommendations.map((rec) => (
                 <div key={rec.id} className="py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
                   <div className="space-y-1">

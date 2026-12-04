@@ -11,14 +11,7 @@ const TAGS_FILE = path.join(__dirname, '..', 'pending_tags.json');
 // --- Firestore Cloud Sync Initialization (for Phone Link) ---
 let firestoreDb = null;
 try {
-    const serviceAccountPath = path.join(__dirname, '..', 'firebase-admin.json');
-    if (fs.existsSync(serviceAccountPath)) {
-        const { initializeApp, getApps, cert } = require('firebase-admin/app');
-        const { getFirestore } = require('firebase-admin/firestore');
-        const serviceAccount = require(serviceAccountPath);
-        const fbApp = getApps().length ? getApps()[0] : initializeApp({ credential: cert(serviceAccount) });
-        firestoreDb = getFirestore(fbApp);
-    }
+    firestoreDb = require('../firebase_compat').getFirebaseClient().db;
 } catch (e) {
     console.warn('[RACK AUDIT] Firestore init warning:', e.message);
 }

@@ -8,7 +8,9 @@ $sh = New-Object -ComObject WScript.Shell
 $exeCandidates = @(
   "C:\Users\hp\AppData\Local\Programs\cobb-ui\ORS.exe",
   "$env:LOCALAPPDATA\Programs\cobb-ui\ORS.exe",
-  "$env:LOCALAPPDATA\Programs\cobb-ui\cobb-ui.exe"
+  "$env:LOCALAPPDATA\Programs\cobb-ui\cobb-ui.exe",
+  "$env:LOCALAPPDATA\Programs\cobb-ui\Goyal - House Of Fashion.exe",
+  "D:\cobbbb\cobb-ui\release\win-unpacked\Goyal - House Of Fashion.exe"
 )
 
 $exePath = $exeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1

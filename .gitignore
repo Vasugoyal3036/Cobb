@@ -13,6 +13,8 @@ test*.js
 .env.development.local
 .env.test.local
 .env.production.local
+cobb-ui/.env
+cobb-ui/.env.production
 .firebase/
 .vercel/
 
@@ -23,12 +25,29 @@ CobbDashboard/sent_eod_date.txt
 CobbDashboard/automation_dispatches.json
 CobbDashboard/staff_daily_history.json
 CobbDashboard/firebase-admin.json
+CobbDashboard/alterations.json
+CobbDashboard/broadcast_sent_ledger.json
+CobbDashboard/customer_ratings.json
+CobbDashboard/daily_tea_records.json
+CobbDashboard/damage_records.json
+CobbDashboard/denomination_records.json
+CobbDashboard/expenses.json
+CobbDashboard/holds.json
+CobbDashboard/inbound_alerts.json
+CobbDashboard/khata.json
+CobbDashboard/pending_tags.json
+CobbDashboard/pending_tags.backup.json
+CobbDashboard/pending_tags_audit.jsonl
+CobbDashboard/rack_audits.json
+CobbDashboard/staff_config.json
+CobbDashboard/store_config.json
 CobbDashboard/Antigravity-x64.exe
 cloudflared.exe
 whatsapp_gateway/.wwebjs_auth/
 whatsapp_gateway/.wwebjs_cache/
 whatsapp_gateway/dispatch_ledger.json
 whatsapp_gateway/nps_queue.json
+whatsapp_gateway/review_sessions.json
 
 find_b*.js
 reconciliations.json

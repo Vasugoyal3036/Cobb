@@ -3,6 +3,7 @@ const router = express.Router();
 const fs = require('fs');
 const path = require('path');
 const { sql, createRequest } = require('../db');
+const { resolveStoreIdentity } = require('../store_identity');
 
 const TAGS_FILE = path.join(__dirname, '..', 'pending_tags.json');
 const BACKUP_FILE = path.join(__dirname, '..', 'pending_tags.backup.json');
@@ -11,14 +12,7 @@ const AUDIT_LOG_FILE = path.join(__dirname, '..', 'pending_tags_audit.jsonl');
 // --- Firestore Cloud Sync Initialization (for Phone Link) ---
 let firestoreDb = null;
 try {
-    const serviceAccountPath = path.join(__dirname, '..', 'firebase-admin.json');
-    if (fs.existsSync(serviceAccountPath)) {
-        const { initializeApp, getApps, cert } = require('firebase-admin/app');
-        const { getFirestore } = require('firebase-admin/firestore');
-        const serviceAccount = require(serviceAccountPath);
-        const fbApp = getApps().length ? getApps()[0] : initializeApp({ credential: cert(serviceAccount) });
-        firestoreDb = getFirestore(fbApp);
-    }
+    firestoreDb = require('../firebase_compat').getFirebaseClient().db;
 } catch (e) {
     console.warn('[PENDING TAGS] Firestore init warning:', e.message);
 }
@@ -31,7 +25,7 @@ function withTagsLock(fn) {
         new Promise((_, reject) => setTimeout(() => reject(new Error('Tags lock timeout')), 6000))
     ]);
     const next = tagsLockChain.then(wrapped, wrapped);
-    tagsLockChain = next.catch(() => {});
+    tagsLockChain = next.catch(() => { });
     return next;
 }
 
@@ -94,11 +88,12 @@ function writeTags(tags) {
         if (firestoreDb) {
             try {
                 const cloudPayload = buildCloudTagsPayload(safeTags);
-                firestoreDb.collection('stores').doc('DEMO_STORE_001').collection('data').doc('pending_tags').set({
+                const activeStoreId = resolveStoreIdentity().storeId;
+                firestoreDb.collection('stores').doc(activeStoreId).collection('data').doc('pending_tags').set({
                     tags: cloudPayload,
                     activeCount: safeTags.filter(t => t.status === 'active').length,
                     lastUpdated: new Date().toISOString()
-                }, { merge: true }).catch(() => {});
+                }, { merge: true }).catch(() => { });
             } catch (e) { }
         }
     } catch (err) {
@@ -177,8 +172,18 @@ function mergeTagsList(localTags = [], cloudTags = []) {
                 // Only update metadata or manual actions; never let stale cloud overwrite local active->billed POS sync unless cloud explicitly has a manual update
                 if (cTag.manualRestoreAt && (!lTag.manualRestoreAt || new Date(cTag.manualRestoreAt) > new Date(lTag.manualRestoreAt))) {
                     merged[idx] = { ...lTag, ...cTag };
-                } else if (cTag.holdCreatedAt && !lTag.holdForCustomer && cTag.holdForCustomer && lTag.status === 'active') {
-                    merged[idx] = { ...lTag, ...cTag };
+                } else if (lTag.status === 'active' && (Boolean(cTag.holdForCustomer) !== Boolean(lTag.holdForCustomer) || cTag.holdBatchId !== lTag.holdBatchId)) {
+                    merged[idx] = {
+                        ...lTag,
+                        holdForCustomer: Boolean(cTag.holdForCustomer),
+                        holdBatchId: cTag.holdBatchId || null,
+                        holdCustomerName: cTag.holdCustomerName || null,
+                        holdCustomerPhone: cTag.holdCustomerPhone || null,
+                        holdBagNo: cTag.holdBagNo || null,
+                        holdNotes: cTag.holdNotes || null,
+                        holdCreatedAt: cTag.holdCreatedAt || null,
+                        updatedAt: cTag.updatedAt || new Date().toISOString()
+                    };
                 }
             }
             continue;
@@ -215,8 +220,9 @@ async function mergeTagsWithCloud(localTags) {
         return { tags: localTags, mergedFromCloudCount: 0, cloudChanged: false };
     }
     try {
+        const activeStoreId = resolveStoreIdentity().storeId;
         const snap = await Promise.race([
-            firestoreDb.collection('stores').doc('DEMO_STORE_001').collection('data').doc('pending_tags').get(),
+            firestoreDb.collection('stores').doc(activeStoreId).collection('data').doc('pending_tags').get(),
             new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore merge timeout')), 2500))
         ]);
         if (!snap || !snap.exists) {
@@ -436,8 +442,8 @@ async function checkAndResolveBilledTags(tags, customQueryFn = null) {
     }
 }
 
-// Background auto-resolver runs every 2 minutes under strict mutex lock + re-entrancy guard
-const PENDING_SYNC_STALE_MS = 120000; // 2 minutes stale threshold
+// Background auto-resolver runs every 20 seconds under strict mutex lock + re-entrancy guard
+const PENDING_SYNC_STALE_MS = 20000; // 20 seconds stale threshold
 let pendingBackgroundSyncActive = false;
 let lastPendingSyncAt = 0;
 let lastPendingSyncMeta = {
@@ -454,11 +460,11 @@ const pendingSyncInterval = setInterval(() => {
         try {
             const localTags = readTags();
             const { tags, mergedFromCloudCount = 0, cloudChanged } = await mergeTagsWithCloud(localTags);
-            
+
             // Only run POS query if there are active tags or recently auto-resolved tags
             const hasActiveTags = tags.some(t => t.status === 'active' && t.barcode);
             const hasRecentAutoResolved = tags.some(t => t.status === 'billed' && t.autoResolved && (Date.now() - new Date(t.resolvedAt || 0).getTime()) < 86400000);
-            
+
             let posChanged = false;
             let resolvedTags = [];
             let restoredTags = [];
@@ -484,7 +490,7 @@ const pendingSyncInterval = setInterval(() => {
     }).finally(() => {
         pendingBackgroundSyncActive = false;
     });
-}, 120000);
+}, 20000);
 if (typeof pendingSyncInterval.unref === 'function') pendingSyncInterval.unref();
 
 // --- ROUTES ---
@@ -844,12 +850,40 @@ router.post('/add', async (req, res) => {
     }
 });
 
-// POST /api/pending-tags/batch-add — Add multiple pending tags in one atomic batch
+// POST /api/pending-tags/batch-add — Add multiple pending tags (and optionally move existing rack tags into a hold bag) in one atomic batch
 router.post('/batch-add', async (req, res) => {
     try {
-        const { items, shared = {} } = req.body;
-        if (!Array.isArray(items) || items.length === 0) {
-            return res.status(400).json({ success: false, error: 'items array is required' });
+        const { items = [], existingRackTagIds = [], shared = {} } = req.body;
+        const hasNewItems = Array.isArray(items) && items.length > 0;
+        const hasRackMoves = Array.isArray(existingRackTagIds) && existingRackTagIds.length > 0;
+        if (!hasNewItems && !hasRackMoves) {
+            return res.status(400).json({ success: false, error: 'items or existingRackTagIds is required' });
+        }
+
+        // Pre-check live POS stock & net-billed state in parallel batches of 6 before acquiring lock
+        const posChecks = new Map();
+        const uniqueBarcodes = [];
+        for (const item of (Array.isArray(items) ? items : [])) {
+            const normBarcode = normalizeBarcode(item.barcode || item.articleNo || '');
+            if (normBarcode && !posChecks.has(normBarcode)) {
+                posChecks.set(normBarcode, null);
+                uniqueBarcodes.push(normBarcode);
+            }
+        }
+        const BATCH_CONCURRENCY = 6;
+        for (let i = 0; i < uniqueBarcodes.length; i += BATCH_CONCURRENCY) {
+            const chunk = uniqueBarcodes.slice(i, i + BATCH_CONCURRENCY);
+            await Promise.all(chunk.map(async (normBarcode) => {
+                try {
+                    const check = await Promise.race([
+                        verifyPosStockAndNetBilled(normBarcode),
+                        new Promise(resolve => setTimeout(() => resolve({ preSqlCheck: null, verifiedAvailableInPos: false }), 6000))
+                    ]);
+                    posChecks.set(normBarcode, check);
+                } catch (checkErr) {
+                    posChecks.set(normBarcode, { preSqlCheck: null, verifiedAvailableInPos: false });
+                }
+            }));
         }
 
         const outcome = await withTagsLock(async () => {
@@ -860,10 +894,39 @@ router.post('/batch-add', async (req, res) => {
             const dateStr = nowIso.split('T')[0];
 
             let addedCount = 0;
+            let movedCount = 0;
             const addedTags = [];
             const skippedItems = [];
 
-            for (const item of items) {
+            const sharedHold = Boolean(shared.holdForCustomer);
+            const sharedBatchId = sharedHold
+                ? (String(shared.holdBatchId || '').trim() || ('hold_batch_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5)))
+                : null;
+            const sharedCustomerName = String(shared.holdCustomerName || shared.customerName || '').trim();
+            const sharedCustomerPhone = String(shared.holdCustomerPhone || shared.customerPhone || '').replace(/[^0-9]/g, '').slice(-10);
+            const sharedBagNo = String(shared.holdBagNo || shared.bagNo || '').trim();
+            const sharedNotes = String(shared.holdNotes || shared.notes || '').trim();
+            const sharedHoldCreatedAt = sharedHold ? (shared.holdCreatedAt || nowIso) : null;
+
+            // 1. Move any existing active rack tags into this customer hold bag
+            if (hasRackMoves && sharedHold) {
+                for (const tag of tags) {
+                    if (existingRackTagIds.includes(tag.id) && tag.status === 'active') {
+                        tag.holdForCustomer = true;
+                        tag.holdBatchId = sharedBatchId;
+                        tag.holdCustomerName = sharedCustomerName;
+                        tag.holdCustomerPhone = sharedCustomerPhone;
+                        tag.holdBagNo = sharedBagNo;
+                        tag.holdNotes = sharedNotes;
+                        tag.holdCreatedAt = sharedHoldCreatedAt;
+                        tag.updatedAt = nowIso;
+                        movedCount++;
+                    }
+                }
+            }
+
+            // 2. Add new scanned garments
+            for (const item of (Array.isArray(items) ? items : [])) {
                 const normBarcode = normalizeBarcode(item.barcode || item.articleNo || '');
                 if (!normBarcode) {
                     skippedItems.push({ barcode: '', reason: 'Empty barcode/article' });
@@ -873,13 +936,43 @@ router.post('/batch-add', async (req, res) => {
                 // Check active duplicates
                 const activeDup = tags.find(t => t.status === 'active' && isBarcodeDuplicate(t.barcode, normBarcode));
                 if (activeDup) {
-                    skippedItems.push({ barcode: normBarcode, reason: 'Duplicate active tag' });
+                    // If creating a customer hold and item is already on general rack, move it into this bag
+                    if (sharedHold && !activeDup.holdForCustomer) {
+                        activeDup.holdForCustomer = true;
+                        activeDup.holdBatchId = sharedBatchId;
+                        activeDup.holdCustomerName = sharedCustomerName;
+                        activeDup.holdCustomerPhone = sharedCustomerPhone;
+                        activeDup.holdBagNo = sharedBagNo;
+                        activeDup.holdNotes = sharedNotes;
+                        activeDup.holdCreatedAt = sharedHoldCreatedAt;
+                        activeDup.updatedAt = nowIso;
+                        movedCount++;
+                        continue;
+                    }
+                    skippedItems.push({ barcode: normBarcode, reason: activeDup.holdForCustomer ? 'Already in a customer hold bag' : 'Duplicate active tag' });
+                    continue;
+                }
+
+                const posCheck = posChecks.get(normBarcode) || { preSqlCheck: null, verifiedAvailableInPos: false };
+                if (posCheck.preSqlCheck) {
+                    skippedItems.push({ barcode: normBarcode, reason: `Already billed in POS (Bill #${posCheck.preSqlCheck.billNo})` });
+                    continue;
+                }
+
+                const guardResult = evaluateDuplicateAndBilledState(tags, normBarcode, posCheck.verifiedAvailableInPos);
+                if (guardResult.statusCode !== 200) {
+                    skippedItems.push({
+                        barcode: normBarcode,
+                        reason: guardResult.body?.billed ? 'Already billed tag' : 'Duplicate active tag'
+                    });
                     continue;
                 }
 
                 const mrp = parseFloat(item.mrp || 0);
                 const discountPercent = parseFloat(item.discountPercent !== undefined ? item.discountPercent : (shared.discountPercent !== undefined ? shared.discountPercent : 60));
                 const soldPrice = parseFloat(item.soldPrice !== undefined ? item.soldPrice : (mrp > 0 ? Math.round(mrp * (1 - (discountPercent / 100))) : 0));
+                const isHold = item.holdForCustomer !== undefined ? Boolean(item.holdForCustomer) : sharedHold;
+                const itemBatchId = isHold ? (String(item.holdBatchId || sharedBatchId || '').trim() || ('hold_batch_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5))) : null;
 
                 const newTag = {
                     id: 'ptag_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
@@ -892,37 +985,53 @@ router.post('/batch-add', async (req, res) => {
                     mrp,
                     discountPercent,
                     soldPrice,
+                    savings: Math.max(0, mrp - soldPrice),
                     customerName: String(item.customerName || shared.customerName || '').trim(),
                     customerPhone: String(item.customerPhone || shared.customerPhone || '').replace(/[^0-9]/g, '').slice(-10),
                     salesperson: String(item.salesperson || shared.salesperson || 'Cashier').trim(),
                     notes: String(item.notes || shared.notes || '').trim(),
+                    holdForCustomer: isHold,
+                    holdCustomerName: isHold ? String(item.holdCustomerName || sharedCustomerName || item.customerName || '').trim() : '',
+                    holdCustomerPhone: isHold ? String(item.holdCustomerPhone || sharedCustomerPhone || item.customerPhone || '').replace(/[^0-9]/g, '').slice(-10) : '',
+                    holdBagNo: isHold ? String(item.holdBagNo || sharedBagNo || '').trim() : '',
+                    holdBatchId: itemBatchId,
+                    holdNotes: isHold ? String(item.holdNotes || sharedNotes || item.notes || '').trim() : '',
+                    holdCreatedAt: isHold ? (item.holdCreatedAt || sharedHoldCreatedAt || nowIso) : null,
                     status: 'active',
                     createdAt: nowIso,
                     updatedAt: nowIso,
-                    date: dateStr
+                    date: dateStr,
+                    billedInBillNo: null,
+                    billedAt: null,
+                    autoResolved: false
                 };
 
                 tags.unshift(newTag);
                 addedTags.push(newTag);
                 addedCount++;
-                appendAuditLog('TAG_BATCH_ADDED', { tagId: newTag.id, barcode: newTag.barcode, mrp: newTag.mrp, soldPrice: newTag.soldPrice });
+                appendAuditLog('TAG_BATCH_ADDED', { tagId: newTag.id, barcode: newTag.barcode, mrp: newTag.mrp, soldPrice: newTag.soldPrice, holdBatchId: itemBatchId });
             }
 
-            if (addedCount > 0) {
+            if (addedCount > 0 || movedCount > 0) {
                 writeTags(tags);
+                if (sharedHold) {
+                    appendAuditLog('HOLD_CREATED', { batchId: sharedBatchId, customerName: sharedCustomerName, count: addedCount + movedCount, bagNo: sharedBagNo });
+                }
             }
 
             return {
                 addedCount,
+                movedCount,
                 skippedCount: skippedItems.length,
                 addedTags,
-                skippedItems
+                skippedItems,
+                batchId: sharedBatchId
             };
         });
 
         res.json({
             success: true,
-            message: `Batch added ${outcome.addedCount} tag(s), skipped ${outcome.skippedCount}`,
+            message: `Batch processed ${outcome.addedCount + outcome.movedCount} tag(s) (${outcome.addedCount} added, ${outcome.movedCount} moved, ${outcome.skippedCount} skipped)`,
             ...outcome
         });
     } catch (err) {
@@ -1413,6 +1522,56 @@ router.post('/release-customer-hold', async (req, res) => {
             success: true,
             message: `Released ${releasedCount} tag(s) back to general pending rack.`,
             releasedCount
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/pending-tags/update-customer-hold — Edit customer name, phone, bag #, or notes for a customer hold bag
+router.post('/update-customer-hold', async (req, res) => {
+    try {
+        const { holdBatchId, customerName, customerPhone = '', bagNo = '', notes = '' } = req.body;
+        if (!holdBatchId) {
+            return res.status(400).json({ success: false, error: 'holdBatchId is required' });
+        }
+        if (!customerName || !String(customerName).trim()) {
+            return res.status(400).json({ success: false, error: 'Customer Name is required' });
+        }
+
+        const now = new Date().toISOString();
+        const cleanName = String(customerName).trim();
+        const cleanPhone = String(customerPhone || '').replace(/[^0-9]/g, '').slice(-10);
+        const cleanBagNo = String(bagNo || '').trim();
+        const cleanNotes = String(notes || '').trim();
+
+        const updatedCount = await withTagsLock(async () => {
+            const localTags = readTags();
+            const { tags } = await mergeTagsWithCloud(localTags);
+            let count = 0;
+            for (const tag of tags) {
+                if (tag.holdBatchId === holdBatchId && tag.status === 'active') {
+                    tag.holdForCustomer = true;
+                    tag.holdCustomerName = cleanName;
+                    tag.holdCustomerPhone = cleanPhone;
+                    tag.holdBagNo = cleanBagNo;
+                    tag.holdNotes = cleanNotes;
+                    tag.customerName = cleanName;
+                    tag.customerPhone = cleanPhone;
+                    tag.notes = cleanNotes;
+                    tag.updatedAt = now;
+                    count++;
+                }
+            }
+            writeTags(tags);
+            appendAuditLog('HOLD_UPDATED', { holdBatchId, customerName: cleanName, bagNo: cleanBagNo, count });
+            return count;
+        });
+
+        res.json({
+            success: true,
+            message: `Updated hold bag details for "${cleanName}" (${updatedCount} garment(s)).`,
+            updatedCount
         });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });

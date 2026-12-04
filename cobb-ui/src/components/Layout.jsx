@@ -188,12 +188,13 @@ const Layout = ({
 }) => {
 
   const {
-    role: contextRole, switchRole, activeStore, switchStore, user,
+    role: contextRole, switchRole, activeStore, isStoreLocked, switchStore, user,
     verifyPin, changePin, roleRequiresPin, rememberOwner, setRememberOwner,
     AVAILABLE_STORES: dynamicStores
   } = useAuth();
   const currentRole = contextRole || propUserRole || 'owner';
   const AVAILABLE_STORES = dynamicStores || [];
+  const canSwitchStore = !isStoreLocked && currentRole === 'owner';
 
   // ── PIN modal state ───────────────────────────────────────
   const [pinModal, setPinModal] = useState(null); // { targetRole: 'owner'|'manager' } | null
@@ -377,7 +378,7 @@ const Layout = ({
               <p className="text-[8.5px] font-semibold tracking-tight truncate mt-0.5 text-zinc-400 flex items-center gap-1">
                 <span className="text-red-500 font-bold">flying colors of fashion</span>
                 <span className="text-zinc-600">•</span>
-                <span>Pundri</span>
+                <span>{AVAILABLE_STORES.find(s => s.id === activeStore)?.shortName || 'Cobb HQ'}</span>
               </p>
             </div>
           </div>
@@ -550,7 +551,7 @@ const Layout = ({
                 <div className="min-w-0 leading-tight">
                   <div className="flex items-center gap-1.5">
                     <span className="font-black text-xs tracking-tight truncate">
-                      <span className="text-white">COB</span><span className="text-red-600">B</span> <span className="text-zinc-400 font-normal">• {AVAILABLE_STORES.find(s => s.id === activeStore)?.shortName || 'Pundri Showroom'}</span>
+                      <span className="text-white">COB</span><span className="text-red-600">B</span> <span className="text-zinc-400 font-normal">• {AVAILABLE_STORES.find(s => s.id === activeStore)?.shortName || 'Showroom'}</span>
                     </span>
                     <span className="relative flex h-2 w-2 shrink-0">
                       <span className={`relative inline-flex rounded-full h-2 w-2 ${(systemStatus?.isOnline ?? true) ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)]' : 'bg-red-500'}`} />
@@ -614,11 +615,11 @@ const Layout = ({
                 }`} />
               </button>
 
-              {/* Quick Branch Dropdown Pill */}
-              <div className={`flex items-center px-2 py-1 rounded-xl border text-[10.5px] font-bold cursor-pointer active:scale-95 ${
+              {/* Quick Branch Dropdown Pill (Locked Badge vs Multi-Store HQ Switcher) */}
+              <div className={`flex items-center px-2 py-1 rounded-xl border text-[10.5px] font-bold ${canSwitchStore ? 'cursor-pointer active:scale-95' : 'select-none'} ${
                 darkMode ? 'bg-blue-500/10 border-blue-500/30 text-blue-300' : 'bg-blue-50 border-blue-200 text-blue-700'
               }`}>
-                {currentRole === 'owner' ? (
+                {canSwitchStore ? (
                   <select
                     value={activeStore}
                     onChange={(e) => {
@@ -628,7 +629,7 @@ const Layout = ({
                         window.dispatchEvent(new CustomEvent('cobb_open_fleet_benchmark'));
                       }
                     }}
-                    className="bg-transparent font-bold focus:outline-none cursor-pointer text-inherit max-w-[55px] truncate text-center"
+                    className="bg-transparent font-bold focus:outline-none cursor-pointer text-inherit max-w-[85px] truncate text-center"
                     title="Switch Branch"
                   >
                     {AVAILABLE_STORES.map(store => (
@@ -638,8 +639,8 @@ const Layout = ({
                     ))}
                   </select>
                 ) : (
-                  <span className="truncate max-w-[55px] select-none">
-                    {AVAILABLE_STORES.find(s => s.id === activeStore)?.shortName || 'Pundri'}
+                  <span className="truncate max-w-[85px] select-none">
+                    {AVAILABLE_STORES.find(s => s.id === activeStore)?.shortName || (activeStore === 'STORE_NIGDHU_002' ? 'Cobb Nigdhu' : 'Cobb Pundri')}
                   </span>
                 )}
               </div>
@@ -776,7 +777,7 @@ const Layout = ({
               className={`p-2 rounded-2xl border transition-all duration-300 flex items-center gap-2 overflow-hidden group relative ${isRightSidebarCollapsed ? 'cursor-pointer hover:border-blue-400/50 justify-center' : ''
                 } ${darkMode ? 'bg-[#0b0e17]/80 border-white/[0.06]' : 'bg-slate-50 border-slate-200/80'
                 }`}
-              title={currentRole === 'owner' ? `Active Store: ${AVAILABLE_STORES.find(s => s.id === activeStore)?.name || 'Store'} (Click to switch)` : `Active Store: ${AVAILABLE_STORES.find(s => s.id === activeStore)?.name || 'Store'} (Assigned Branch)`}
+              title={canSwitchStore ? `Active Store: ${AVAILABLE_STORES.find(s => s.id === activeStore)?.name || 'Store'} (Click to switch)` : `Active Store: ${AVAILABLE_STORES.find(s => s.id === activeStore)?.name || 'Store'} (Assigned Branch)`}
             >
               <div className="pointer-events-none absolute -inset-full bg-gradient-to-r from-transparent via-white/[0.06] to-transparent -translate-x-[150%] group-hover:translate-x-[150%] transition-transform duration-1000 transform -skew-x-25" />
               <div className="w-8 h-8 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
@@ -787,11 +788,11 @@ const Layout = ({
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Store Outlet</span>
                   <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center gap-1">
-                    {currentRole !== 'owner' && <Lock className="w-2.5 h-2.5 text-blue-400" />}
+                    {!canSwitchStore && <Lock className="w-2.5 h-2.5 text-blue-400" />}
                     <span>{AVAILABLE_STORES.find(s => s.id === activeStore)?.shortName || 'STORE'}</span>
                   </span>
                 </div>
-                {currentRole === 'owner' ? (
+                {canSwitchStore ? (
                   <select
                     value={activeStore}
                     onChange={(e) => {
@@ -814,9 +815,9 @@ const Layout = ({
                 ) : (
                   <div 
                     className={`w-full text-xs font-bold rounded-lg py-1 px-2 border flex items-center justify-between opacity-90 select-none ${darkMode ? 'border-[#1e2638] text-slate-300 bg-[#0f1422]' : 'border-slate-200 text-slate-700 bg-slate-50'}`}
-                    title="Store Manager access is locked to this branch"
+                    title={isStoreLocked ? 'Store Phone Link is locked to this branch' : 'Store Manager access is locked to this branch'}
                   >
-                    <span className="truncate">{AVAILABLE_STORES.find(s => s.id === activeStore)?.name || 'Cobb Pundri'}</span>
+                    <span className="truncate">{AVAILABLE_STORES.find(s => s.id === activeStore)?.name || (activeStore === 'STORE_NIGDHU_002' ? 'Cobb Nigdhu' : 'Cobb Pundri')}</span>
                     <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase bg-slate-500/10 text-slate-400 border border-slate-500/20 shrink-0 flex items-center gap-1 ml-1">
                       <Lock className="w-2.5 h-2.5 text-slate-400" />
                       <span>Locked</span>

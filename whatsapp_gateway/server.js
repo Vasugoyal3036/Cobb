@@ -1,9 +1,11 @@
 const express = require('express');
 const cors = require('cors');
 const { Client, LocalAuth, MessageMedia, Poll } = require('whatsapp-web.js');
+const QRCode = require('qrcode');
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
+const { resolveStoreIdentity } = require('../CobbDashboard/store_identity');
 
 const app = express();
 app.use(cors());
@@ -66,7 +68,9 @@ function isOwnerPhone(phone) {
 let enableInboundBot = false;
 
 // --- WHATSAPP REVIEW BOT & 2-STEP FUNNEL CONFIGURATION ---
-const GOOGLE_REVIEW_LINK = process.env.GOOGLE_REVIEW_LINK || 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew';
+const gwIdentity = resolveStoreIdentity({ configPath: path.join(__dirname, '..', 'CobbDashboard', 'store_config.json') });
+const PUNDRI_GOOGLE_REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew';
+let GOOGLE_REVIEW_LINK = process.env.GOOGLE_REVIEW_LINK || gwIdentity.googleReviewLink || '';
 const REVIEW_SESSIONS_FILE = path.join(__dirname, 'review_sessions.json');
 
 function loadReviewSessions() {
@@ -290,14 +294,24 @@ async function resolvePhoneNumber(rawId) {
     return '';
 }
 
+const gatewayStoreId = gwIdentity.storeId;
+const gatewayStoreName = gwIdentity.storeName;
+const gatewayStoreLocation = gwIdentity.storeLocation;
+const SHARED_WHATSAPP_NUMBER = process.env.SHARED_WHATSAPP_NUMBER === 'true' || gatewayStoreId !== 'DEMO_STORE_001';
+const gatewayManagerName = gwIdentity.managerName;
+
 function getReviewPromptMessage(customerName = 'Valued Customer', cleanPhone = '', billNo = '') {
     const safeName = (customerName || 'Valued Customer').trim();
-    const phoneParam = cleanPhone ? `?phone=${cleanPhone}&name=${encodeURIComponent(safeName)}${billNo ? `&bill=${encodeURIComponent(billNo.trim())}` : ''}` : '';
-    const feedbackUrl = `https://cobb-store.web.app/feedback${phoneParam}`;
+    const feedbackBaseUrl = gwIdentity.phoneLinkUrl;
+    const storeQuery = `&store=${encodeURIComponent(gatewayStoreId)}`;
+    const phoneParam = cleanPhone
+        ? `?phone=${cleanPhone}&name=${encodeURIComponent(safeName)}${billNo ? `&bill=${encodeURIComponent(billNo.trim())}` : ''}${storeQuery}`
+        : `?store=${encodeURIComponent(gatewayStoreId)}`;
+    const feedbackUrl = `${feedbackBaseUrl}/feedback${phoneParam}`;
 
-    return `⭐ *How was your shopping experience at Cobb Apparels?* ⭐\n\n` +
+    return `⭐ *How was your shopping experience at ${gatewayStoreName}?* ⭐\n\n` +
         `Hello *${safeName}*! 👋\n` +
-        `Thank you for shopping at *Cobb Apparels (Pundri)* earlier today.\n\n` +
+        `Thank you for shopping at *${gatewayStoreName}* earlier today.\n\n` +
         `Could you please rate your visit by replying with a number? 🙏\n` +
         `5️⃣ - Excellent (⭐⭐⭐⭐⭐)\n` +
         `4️⃣ - Good (⭐⭐⭐⭐)\n` +
@@ -310,7 +324,7 @@ function getReviewPromptMessage(customerName = 'Valued Customer', cleanPhone = '
 
 function createRatingPoll() {
     return new Poll(
-        'Rate your visit at Cobb Apparels (Pundri):',
+        `Rate your visit at ${gatewayStoreName}:`,
         [
             '⭐⭐⭐⭐⭐ 5 - Excellent',
             '⭐⭐⭐⭐ 4 - Good',
@@ -635,14 +649,14 @@ async function initWhatsApp(isFresh = false) {
 
         startWatchdog();
 
-        client.on('qr', (qr) => {
+        client.on('qr', async (qr) => {
             clearWatchdog();
             reconnectAttempts = 0;
             isReconnecting = false;
             try {
-                currentQrCodeUrl = "https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=" + encodeURIComponent(qr);
+                currentQrCodeUrl = await QRCode.toDataURL(qr, { width: 280, margin: 2 });
                 isClientReady = false;
-                console.log('[WHATSAPP] Fresh QR Code generated. Ready for scan.');
+                console.log('[WHATSAPP] Fresh QR Code generated (local DataURL). Ready for scan.');
             } catch (err) {
                 console.error('[WHATSAPP] QR Generation Error:', err);
             }

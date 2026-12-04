@@ -2,24 +2,16 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs');
 const path = require('path');
-const { initializeApp, cert, getApps } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const { resolveStoreIdentity } = require('../store_identity');
 
 const ALTERATIONS_FILE = path.join(__dirname, '../alterations.json');
 
-// Initialize Firestore if service account exists
+// Initialize Firestore (Admin SDK or Client SDK fallback)
 let firestoreDb = null;
 try {
-    const serviceAccountPath = path.join(__dirname, '../firebase-admin.json');
-    if (fs.existsSync(serviceAccountPath)) {
-        const serviceAccount = require(serviceAccountPath);
-        const app = getApps().length === 0 
-            ? initializeApp({ credential: cert(serviceAccount) }, 'alterations_app')
-            : getApps()[0];
-        firestoreDb = getFirestore(app);
-    }
+    firestoreDb = require('../firebase_compat').getFirebaseClient().db;
 } catch (e) {
-    console.warn('[ALTERATIONS] Firestore admin optional initialization:', e.message);
+    console.warn('[ALTERATIONS] Firestore optional initialization:', e.message);
 }
 
 // Helpers for JSON file management
@@ -74,7 +66,7 @@ router.get('/', async (req, res) => {
         // Sync from Firestore if available and local list is empty
         if (items.length === 0 && firestoreDb) {
             try {
-                const targetStore = storeId || 'DEMO_STORE_001';
+                const targetStore = storeId || resolveStoreIdentity().storeId;
                 const snap = await firestoreDb.collection(`stores/${targetStore}/alterations`).get();
                 snap.forEach(doc => {
                     items.push({ id: doc.id, ...doc.data() });
@@ -188,12 +180,12 @@ router.post('/', async (req, res) => {
             category: category || 'Trouser',
             quantity: parseInt(quantity, 10) || 1,
             instructions: instructions || '',
-            tailorName: tailorName || 'Akshat Goyal',
+            tailorName: tailorName || 'Master Tailor',
             expectedDate: expectedDate || getLocalDateString(1),
             status: 'Pending',
             createdAt: new Date().toISOString(),
-            storeId: storeId || 'DEMO_STORE_001',
-            storeName: 'Cobb Garments Pundri'
+            storeId: storeId || resolveStoreIdentity().storeId,
+            storeName: resolveStoreIdentity().storeName
         };
 
         items.unshift(newSlip);
@@ -245,7 +237,7 @@ router.put('/:id', async (req, res) => {
         // Sync update to Firestore
         if (firestoreDb) {
             try {
-                const targetStore = updated.storeId || 'DEMO_STORE_001';
+                const targetStore = updated.storeId || resolveStoreIdentity().storeId;
                 await firestoreDb.collection(`stores/${targetStore}/alterations`).doc(id).set(updated, { merge: true });
             } catch (fsErr) {
                 console.warn('[ALTERATIONS] Firestore update note:', fsErr.message);
@@ -272,7 +264,7 @@ router.delete('/:id', async (req, res) => {
         // Remove from Firestore
         if (firestoreDb && itemToDelete) {
             try {
-                const targetStore = itemToDelete.storeId || 'DEMO_STORE_001';
+                const targetStore = itemToDelete.storeId || resolveStoreIdentity().storeId;
                 await firestoreDb.collection(`stores/${targetStore}/alterations`).doc(id).delete();
             } catch (fsErr) {
                 console.warn('[ALTERATIONS] Firestore delete note:', fsErr.message);
@@ -298,10 +290,11 @@ router.post('/:id/notify', async (req, res) => {
         }
 
         const cleanPhone = (slip.phone || '').replace(/[^0-9]/g, '');
-        const message = `Greetings from *Cobb Garments, Pundri*! ✂️\n\n` +
+        const sName = resolveStoreIdentity().storeName;
+        const message = `Greetings from *${sName}*! ✂️\n\n` +
             `Dear *${slip.customerName}*,\n` +
             `Your alteration job for *${slip.category}* (Token *#${slip.tokenNumber}*) is now *READY FOR PICKUP*! 🎉\n\n` +
-            `📍 *Store:* Cobb Italy, Pundri\n` +
+            `📍 *Store:* ${sName}\n` +
             `Please bring your token slip or show this message at the counter.\n\n` +
             `Thank you for choosing Cobb! 😊`;
 

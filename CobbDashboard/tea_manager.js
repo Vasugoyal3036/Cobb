@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const expensesManager = require('./expenses_manager');
+const { resolveStoreIdentity } = require('./store_identity');
 
 const TEA_RECORDS_FILE = path.join(__dirname, 'daily_tea_records.json');
 const STORE_CONFIG_FILE = path.join(__dirname, 'store_config.json');
@@ -9,14 +10,7 @@ const DEFAULT_RATE_PER_CUP = 10; // Rs 10 per cup
 // --- Firestore Cloud Sync Initialization (for Phone Link) ---
 let firestoreDb = null;
 try {
-    const serviceAccountPath = path.join(__dirname, 'firebase-admin.json');
-    if (fs.existsSync(serviceAccountPath)) {
-        const { initializeApp, getApps, cert } = require('firebase-admin/app');
-        const { getFirestore } = require('firebase-admin/firestore');
-        const serviceAccount = require(serviceAccountPath);
-        const fbApp = getApps().length ? getApps()[0] : initializeApp({ credential: cert(serviceAccount) });
-        firestoreDb = getFirestore(fbApp);
-    }
+    firestoreDb = require('./firebase_compat').getFirebaseClient().db;
 } catch (e) {
     console.warn('[TEA MANAGER] Firestore init warning:', e.message);
 }
@@ -58,7 +52,7 @@ function loadRecords() {
     }
 }
 
-function syncToFirestore(record, storeId = 'DEMO_STORE_001') {
+function syncToFirestore(record, storeId = resolveStoreIdentity().storeId) {
     if (!firestoreDb) return;
     try {
         const docRef = firestoreDb.collection('stores').doc(storeId).collection('data').doc('tea_expenses');
@@ -73,7 +67,7 @@ function syncToFirestore(record, storeId = 'DEMO_STORE_001') {
     }
 }
 
-function saveRecords(records, storeId = 'DEMO_STORE_001') {
+function saveRecords(records, storeId = resolveStoreIdentity().storeId) {
     try {
         const tempPath = TEA_RECORDS_FILE + '.tmp';
         fs.writeFileSync(tempPath, JSON.stringify(records, null, 2), 'utf8');
@@ -90,7 +84,7 @@ function saveRecords(records, storeId = 'DEMO_STORE_001') {
     }
 }
 
-function getTodayRecord(targetDate, storeId = 'DEMO_STORE_001') {
+function getTodayRecord(targetDate, storeId = resolveStoreIdentity().storeId) {
     const dateStr = targetDate || getLocalTodayDate();
     const records = loadRecords();
     const defaultSalesmen = getActiveSalesmenList();
@@ -138,7 +132,7 @@ function getTodayRecord(targetDate, storeId = 'DEMO_STORE_001') {
     return records[dateStr];
 }
 
-function logTea({ salesman, cups = 1, ratePerCup = DEFAULT_RATE_PER_CUP, note = '', storeId = 'DEMO_STORE_001' }) {
+function logTea({ salesman, cups = 1, ratePerCup = DEFAULT_RATE_PER_CUP, note = '', storeId = resolveStoreIdentity().storeId }) {
     if (!salesman) {
         throw new Error('Salesman name is required');
     }
@@ -218,7 +212,7 @@ function logTea({ salesman, cups = 1, ratePerCup = DEFAULT_RATE_PER_CUP, note = 
     return dayRecord;
 }
 
-function setTeaCount({ salesman, totalCups = 0, ratePerCup = DEFAULT_RATE_PER_CUP, note = '', storeId = 'DEMO_STORE_001' }) {
+function setTeaCount({ salesman, totalCups = 0, ratePerCup = DEFAULT_RATE_PER_CUP, note = '', storeId = resolveStoreIdentity().storeId }) {
     if (!salesman) {
         throw new Error('Salesman name is required');
     }

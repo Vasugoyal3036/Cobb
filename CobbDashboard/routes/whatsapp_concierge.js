@@ -3,19 +3,13 @@ const router = express.Router();
 const fs = require('fs');
 const path = require('path');
 const { sql } = require('../db');
-const { initializeApp, getApps, cert } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const { resolveStoreIdentity } = require('../store_identity');
 
-// Initialize Firebase Admin for Firestore queries (Alterations Desk)
+// Initialize Firebase for Firestore queries (Alterations Desk)
 let firestoreDb = null;
 try {
-    const serviceAccountPath = path.join(__dirname, '..', 'firebase-admin.json');
-    if (fs.existsSync(serviceAccountPath)) {
-        const serviceAccount = require(serviceAccountPath);
-        const app = getApps().length ? getApps()[0] : initializeApp({ credential: cert(serviceAccount) }, 'concierge-app');
-        firestoreDb = getFirestore(app);
-        console.log('[CONCIERGE] Firestore initialized for WhatsApp Alterations.');
-    }
+    firestoreDb = require('../firebase_compat').getFirebaseClient().db;
+    console.log('[CONCIERGE] Firestore initialized for WhatsApp Alterations.');
 } catch (e) {
     console.warn('[CONCIERGE] Firestore init warning:', e.message);
 }
@@ -52,8 +46,8 @@ async function handleCustomerAlterations(req, res) {
             return res.status(503).json({ success: false, error: 'Alteration database temporarily offline.' });
         }
 
-        // Query Firestore stores/DEMO_STORE_001/alterations
-        const snapshot = await firestoreDb.collection('stores/DEMO_STORE_001/alterations').get();
+        const activeStoreId = resolveStoreIdentity().storeId;
+        const snapshot = await firestoreDb.collection(`stores/${activeStoreId}/alterations`).get();
         const customerAlterations = [];
 
         snapshot.forEach(doc => {
@@ -254,10 +248,11 @@ router.get('/reviews/status', async (req, res) => {
         if (fs.existsSync(sessionsFile)) {
             const sessions = JSON.parse(fs.readFileSync(sessionsFile, 'utf8'));
             const list = Object.values(sessions);
+            const fallbackReviewUrl = resolveStoreIdentity().googleReviewLink;
             return res.json({
                 success: true,
                 botActive: false,
-                googleReviewUrl: 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew',
+                googleReviewUrl: fallbackReviewUrl,
                 totalSessions: list.length,
                 waitingRatingCount: list.filter(s => s.step === 'waiting_rating').length,
                 waitingGrievanceCount: list.filter(s => s.step === 'waiting_grievance_detail').length,
@@ -267,10 +262,11 @@ router.get('/reviews/status', async (req, res) => {
         }
     } catch (e) { }
 
+    const fallbackReviewUrl = resolveStoreIdentity().googleReviewLink;
     res.json({
         success: true,
         botActive: false,
-        googleReviewUrl: 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew',
+        googleReviewUrl: fallbackReviewUrl,
         totalSessions: 0,
         waitingRatingCount: 0,
         waitingGrievanceCount: 0,

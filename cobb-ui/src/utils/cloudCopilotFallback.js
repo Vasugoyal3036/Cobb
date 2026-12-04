@@ -1,5 +1,6 @@
 import { db, hasConfig } from './firebase';
 import { doc, getDoc } from 'firebase/firestore';
+import { resolveStoreDocId } from './storeTarget';
 
 /**
  * Intelligent Cloud / Offline Copilot Fallback Resolver
@@ -10,9 +11,8 @@ export async function resolveCloudCopilotQuery(query) {
   if (!hasConfig || !db) return null;
 
   try {
-    const storeId = (typeof localStorage !== 'undefined' && localStorage.getItem('cobb_active_store') === 'STORE_02') 
-      ? 'STORE_002' 
-      : 'DEMO_STORE_001';
+    const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('cobb_active_store') : null;
+    const storeId = resolveStoreDocId(stored);
 
     const q = (query || '').toLowerCase().trim();
 

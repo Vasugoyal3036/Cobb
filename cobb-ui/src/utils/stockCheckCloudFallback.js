@@ -1,15 +1,12 @@
 import { isBarcodeDuplicate } from '../components/tabs/PendingTagsTab';
+import { resolveStoreDocId } from './storeTarget';
 
 const canonicalBarcode = (code) => {
   const s = String(code || '').trim().toUpperCase();
   return s ? (s.replace(/^0+/, '') || s) : '';
 };
 
-const normalizeStoreId = (activeStore) => (
-  (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01')
-    ? 'DEMO_STORE_001'
-    : activeStore
-);
+const normalizeStoreId = (activeStore) => resolveStoreDocId(activeStore);
 
 function extractItemsArray(snap) {
   if (!snap || snap.status !== 'fulfilled' || !snap.value?.exists()) return [];
@@ -79,13 +76,20 @@ export function buildStockCheckFromCloudData({
     }
   }
 
-  // Exact barcode -> exact article -> prefix article -> non-numeric itemName substring
-  let matched = orderList.find((it) => isBarcodeDuplicate(it.barcode, q) || it.articleNo.toUpperCase() === qUpper);
+  // Exact barcode / vendorEan -> exact article -> prefix article -> non-numeric itemName substring -> partial barcode suffix
+  let matched = orderList.find((it) =>
+    isBarcodeDuplicate(it.barcode, q) ||
+    (it.vendorEan && isBarcodeDuplicate(it.vendorEan, q)) ||
+    it.articleNo.toUpperCase() === qUpper
+  );
   if (!matched) {
     matched = orderList.find((it) => it.articleNo.toUpperCase().startsWith(qUpper));
   }
   if (!matched && q.length >= 2 && !looksLikeNumericBarcode) {
     matched = orderList.find((it) => it.itemName.toUpperCase().includes(qUpper));
+  }
+  if (!matched && /^\d{5,}$/.test(q)) {
+    matched = orderList.find((it) => it.barcode.toUpperCase().endsWith(qUpper));
   }
 
   let rows = [];

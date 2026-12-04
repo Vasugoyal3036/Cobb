@@ -37,6 +37,7 @@ import { fetchTodayTeaRecord, subscribeToTeaExpenses } from '../../utils/teaExpe
 import { db, authPromise } from '../../utils/firebase';
 import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
 import { useToast } from '../../context/ToastContext';
+import { getStoreMeta, resolveStoreDocId } from '../../utils/storeTarget';
 import OrsLogo from '../OrsLogo';
 
 const DEFAULT_SALESMEN = [
@@ -50,7 +51,7 @@ const DEFAULT_OWNER_PHONES = ['9138122820', '8708788707', '9034522000', '9466422
 
 export default function OwnerHubTab({
   API_BASE = 'http://localhost:5000',
-  activeStore = 'DEMO_STORE_001',
+  activeStore = resolveStoreDocId(),
   darkMode = true,
   formatCurrency = (v) => `₹${Number(v || 0).toLocaleString('en-IN')}`,
   isStandaloneMobile = false,
@@ -117,8 +118,8 @@ export default function OwnerHubTab({
   });
 
   // --- 5. STORE CONTACTS & WHATSAPP RECIPIENTS ---
-  const [storeName, setStoreName] = useState('Goyal - House Of Fashion (Pundri Flagship)');
-  const [branchName, setBranchName] = useState('Pundri Flagship');
+  const [storeName, setStoreName] = useState(() => getStoreMeta(resolveStoreDocId(activeStore)).name);
+  const [branchName, setBranchName] = useState(() => getStoreMeta(resolveStoreDocId(activeStore)).branch);
   const [ownerPhones, setOwnerPhones] = useState(DEFAULT_OWNER_PHONES);
   const [newOwnerPhone, setNewOwnerPhone] = useState('');
   const [helplinePhone, setHelplinePhone] = useState('9138122820');
@@ -178,7 +179,7 @@ export default function OwnerHubTab({
       if (db) {
         try {
           if (authPromise) await authPromise;
-          const target = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+          const target = resolveStoreDocId(activeStore);
           const snap = await getDoc(doc(db, 'stores', target, 'data', 'store_config'));
           if (snap.exists()) {
             const cloudCfg = snap.data();
@@ -384,15 +385,15 @@ export default function OwnerHubTab({
   // --- SAVE & SYNC ALL DATA TO CLOUD & LOCAL STORAGE ---
   const handleSaveAll = async () => {
     setSaving(true);
-    const targetStore = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const targetStore = resolveStoreDocId(activeStore);
 
     const payload = {
       configured: true,
       storeProfile: {
-        storeName: storeName.trim(),
-        branch: branchName.trim(),
+        storeName: (storeName || '').trim(),
+        branch: (branchName || '').trim(),
         ownerPhones,
-        helplinePhone: helplinePhone.trim(),
+        helplinePhone: (helplinePhone || '').trim(),
         currency: '₹'
       },
       operatingExpenses: {

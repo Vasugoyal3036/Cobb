@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import axios from 'axios';
 import { db } from '../utils/firebase';
+import { resolveStoreDocId } from '../utils/storeTarget';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
   DEFECT_TYPES,
@@ -74,9 +75,7 @@ export default function ReportDefectModal({
   const photoInputRef = useRef(null);
   const timerRef = useRef(null);
 
-  const targetStoreId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01')
-    ? 'DEMO_STORE_001'
-    : activeStore;
+  const targetStoreId = resolveStoreDocId(activeStore);
 
   // Initialize data on modal open
   useEffect(() => {

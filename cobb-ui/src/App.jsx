@@ -136,7 +136,15 @@ const resolveApiBase = () => {
   // 2. Tunnel access in browser
   if (isTunnel) return window.location.origin;
 
-  // 3. Environment variable override (if defined and non-empty)
+  // 3. Phone Link (Firebase Hosting / Vercel): ALWAYS use Cloud SaaS Firestore mode (never cross-store ngrok)
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host.includes('web.app') || host.includes('firebaseapp.com') || host.includes('vercel.app')) {
+      return '';
+    }
+  }
+
+  // 4. Environment variable override (for local/LAN dev only)
   if (import.meta.env.VITE_API_URL && typeof import.meta.env.VITE_API_URL === 'string' && import.meta.env.VITE_API_URL.trim() !== '') {
     return import.meta.env.VITE_API_URL.trim();
   }
@@ -144,14 +152,9 @@ const resolveApiBase = () => {
     return import.meta.env.VITE_API_BASE.trim();
   }
 
-  // 4. Host-based resolution
+  // 5. Local LAN / localhost resolution
   if (typeof window !== 'undefined') {
     const host = window.location.hostname;
-    // Phone Link (Firebase Hosting / Vercel): Cloud SaaS Firestore mode
-    if (host.includes('web.app') || host.includes('firebaseapp.com') || host.includes('vercel.app')) {
-      return '';
-    }
-    // Local LAN (e.g. tablet on store Wi-Fi)
     if (host.startsWith('192.168.') || host.startsWith('10.') || host.startsWith('172.')) {
       return `http://${host}:5000`;
     }
@@ -174,16 +177,23 @@ axios.defaults.headers.common['ngrok-skip-browser-warning'] = '69420';
 import { db, authPromise } from './utils/firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { computeCustomerFitProfile, DEMO_FIT_PROFILES } from './utils/customerFit';
+import { lookupStockInCloudFallback } from './utils/stockCheckCloudFallback';
+import { resolveStoreTarget, resolveStoreDocId, getLockedStoreId, HQ_STORE_ID } from './utils/storeTarget';
+import { fetchAggregatedChainDoc } from './utils/multiStoreAggregator';
 
-const getActiveStoreId = () => {
+const getRawSelectedStore = () => {
   try {
+    const target = resolveStoreTarget();
+    if (target.isLocked) return target.storeId;
     const s = localStorage.getItem('cobb_active_store');
-    if (s === 'STORE_02') return 'STORE_002';
-    return import.meta.env.VITE_DEFAULT_STORE_ID || "DEMO_STORE_001";
+    if (s) return s;
+    return target.storeId;
   } catch (e) {
-    return import.meta.env.VITE_DEFAULT_STORE_ID || "DEMO_STORE_001";
+    return getLockedStoreId();
   }
 };
+
+const getActiveStoreId = () => resolveStoreDocId(getRawSelectedStore());
 
 const originalAxiosGet = axios.get;
 
@@ -197,26 +207,30 @@ axios.get = async (url, config) => {
     targetUrl = targetUrl.replace('localhost:5000', '127.0.0.1:5000');
   }
 
-  // In Desktop Electron, ALWAYS bypass cloud interceptors and fetch straight from local backend
-  if (isElectron) {
+  const rawSelectedStore = getRawSelectedStore();
+  const isAllChainMode = rawSelectedStore === HQ_STORE_ID;
+  const localEnvStoreId = import.meta.env.VITE_DEFAULT_STORE_ID || 'DEMO_STORE_001';
+  const canQueryLocalBackend = isElectron && !isAllChainMode && rawSelectedStore === localEnvStoreId;
+
+  // In Desktop Electron focused on this PC's own store, fetch straight from local SQL backend
+  if (canQueryLocalBackend) {
     return originalAxiosGet(targetUrl, config);
   }
 
-  // 1. If we have an active live tunnel API_BASE (ngrok/Cloudflare) or are local, prioritize live real-time backend!
-  // This guarantees the phone link receives real-time, 100% updated data directly from the POS.
-  if (API_BASE && (API_BASE.includes('ngrok') || API_BASE.includes('trycloudflare') || isLocalEnvironment)) {
+  // 1. If local/tunnel and focused on the local store, try live backend first
+  if (API_BASE && !isAllChainMode && (API_BASE.includes('ngrok') || API_BASE.includes('trycloudflare') || isLocalEnvironment) && rawSelectedStore === localEnvStoreId) {
     try {
-      const liveRes = await originalAxiosGet(targetUrl, { ...config, timeout: 6000 });
-      if (liveRes && liveRes.status === 200) {
+      const liveRes = await originalAxiosGet(targetUrl, { ...config, timeout: Math.max(8000, config?.timeout || 0) });
+      if (liveRes && liveRes.status === 200 && liveRes.data && typeof liveRes.data === 'object') {
         return liveRes;
       }
     } catch (liveErr) {
-      // If live tunnel failed or is momentarily unreachable, fall through to Firestore cloud cache
+      // If live tunnel failed or returned non-JSON HTML, fall through to Firestore cloud cache
     }
   }
 
-  // 2. Fallback to Firestore Cloud Cache when running on remote phone without live tunnel
-  if (!isLocalEnvironment && db && url.includes('/api/')) {
+  // 2. Route to Firestore Cloud Cache on Phone Links (cobb-store / cobb-nigdhu / cobb-hq) or cross-store / ALL view
+  if (db && url.includes('/api/')) {
     // Dynamic handler for /api/inventory/quick-scan & /api/staff/stock-check on remote Phone Link / cloud sessions
     if (url.includes('/api/inventory/quick-scan') || url.includes('/api/staff/stock-check')) {
       try {
@@ -224,338 +238,21 @@ axios.get = async (url, config) => {
         const targetStore = getActiveStoreId();
         const searchParams = new URLSearchParams(url.split('?')[1] || '');
         const rawQ = (searchParams.get('q') || '').trim();
-        const qLower = rawQ.toLowerCase();
 
         if (!rawQ) {
           return { data: { success: false, message: 'Query is required' }, status: 200, statusText: 'OK' };
         }
 
-        // Fetch inventory documents from Firestore (combines Part 1 and Part 2 for full catalog)
-        const invDocRef = doc(db, 'stores', targetStore, 'data', 'inventory');
-        const invSnap = await getDoc(invDocRef);
-        let items = [];
-        if (invSnap.exists()) {
-          const invData = invSnap.data();
-          items = Array.isArray(invData) ? invData : (invData.items || []);
+        const cloudRes = await lookupStockInCloudFallback(rawQ, targetStore);
+        if (cloudRes && cloudRes.success) {
+          return { data: cloudRes, status: 200, statusText: 'OK' };
         }
 
-        try {
-          const masterSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'inventory_master'));
-          if (masterSnap.exists()) {
-            const mData = masterSnap.data();
-            const masterItems = Array.isArray(mData) ? mData : (mData.items || []);
-            if (masterItems.length > 0) {
-              items = items.concat(masterItems);
-            }
-          }
-        } catch (e) {}
-
-        const qClean = qLower.replace(/^0+/, '');
-        // 1. Match in inventory by exact SKU, barcode, or ArticleNo (with leading zeroes support)
-        let matched = items.filter(it => {
-          const sku = String(it.SKU || it.barcode || '').trim().toLowerCase();
-          const art = String(it.ArticleNo || it.articleNo || '').trim().toLowerCase();
-          const skuClean = sku.replace(/^0+/, '');
-          return sku === qLower || art === qLower || (qClean && skuClean === qClean);
-        });
-
-        // 2. If no exact match, match by prefix or itemName
-        if (matched.length === 0) {
-          matched = items.filter(it => {
-            const art = String(it.ArticleNo || it.articleNo || '').trim().toLowerCase();
-            const name = String(it.ItemName || it.itemName || '').trim().toLowerCase();
-            const sku = String(it.SKU || it.barcode || '').trim().toLowerCase();
-            const skuClean = sku.replace(/^0+/, '');
-            return (art && art.startsWith(qLower)) || (name && name.includes(qLower)) || (sku && sku.includes(qLower)) || (qClean && skuClean.includes(qClean));
-          });
-        }
-
-        // 3. Match in sales_live if not found in catalog
-        let liveBillItems = [];
-        try {
-          const liveSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_live'));
-          if (liveSnap.exists()) {
-            const lData = liveSnap.data();
-            const bills = Array.isArray(lData) ? lData : (lData.items || []);
-            bills.forEach(b => {
-              if (Array.isArray(b.Items)) {
-                b.Items.forEach(bi => liveBillItems.push(bi));
-              }
-            });
-          }
-        } catch (e) {}
-
-        if (matched.length === 0 && liveBillItems.length > 0) {
-          matched = liveBillItems.filter(bi => {
-            const bcode = String(bi.Barcode || '').trim().toLowerCase();
-            const artNo = String(bi.ArticleNo || '').trim().toLowerCase();
-            const artName = String(bi.ArticleName || '').trim().toLowerCase();
-            return bcode === qLower || artNo === qLower || artNo.startsWith(qLower) || artName.includes(qLower);
-          }).map(bi => ({
-            SKU: bi.Barcode,
-            ArticleNo: bi.ArticleNo,
-            ItemName: bi.ArticleName,
-            ProductType: bi.Category || 'Apparel',
-            subSectionName: bi.SubCategory || '',
-            Color: bi.Color || 'Standard',
-            Size: bi.Size || 'Standard',
-            CurrentStock: 1,
-            MRP: bi.MRP || bi.NetPrice || 1499
-          }));
-        }
-
-        // 4. Inbound Transit Challan (parcels_transit) fallback before MRR completes
-        if (matched.length === 0) {
-          try {
-            const parcelSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'parcels_transit'));
-            if (parcelSnap.exists()) {
-              const pData = parcelSnap.data() || {};
-              const parcels = Array.isArray(pData.allParcels) ? pData.allParcels : (Array.isArray(pData.activeInTransit) ? pData.activeInTransit : []);
-              const transitItems = [];
-              parcels.forEach(p => {
-                if (Array.isArray(p.items)) p.items.forEach(it => transitItems.push(it));
-              });
-              matched = transitItems.filter(it => {
-                const code = String(it.code || '').trim().toLowerCase();
-                const codeClean = code.replace(/^0+/, '');
-                const art = String(it.article || '').trim().toLowerCase();
-                return code === qLower || (qClean && codeClean === qClean) || art === qLower;
-              }).map(it => ({
-                SKU: it.code,
-                ArticleNo: it.article || '',
-                ItemName: it.desc || 'Apparel (Inbound GIT)',
-                ProductType: 'Apparel',
-                subSectionName: '',
-                Color: it.p1 || 'Standard',
-                Size: it.p2 || 'Standard',
-                CurrentStock: Number(it.qty || 1),
-                MRP: Number(it.mrp || 0)
-              }));
-            }
-          } catch (parcelErr) {}
-        }
-
-        if (matched.length > 0) {
-          const targetArticle = matched[0].ArticleNo || matched[0].articleNo;
-          const targetArticleNorm = String(targetArticle || '').trim().toUpperCase();
-          const allVariants = items.filter(it => String(it.ArticleNo || it.articleNo || '').trim().toUpperCase() === targetArticleNorm);
-          const variantsList = allVariants.length > 0 ? allVariants : matched;
-          const first = variantsList[0];
-          const itemName = first.ItemName || first.itemName || first.ProductType || targetArticle;
-          const isBlazer = String(itemName).toUpperCase().includes('BLAZER') || String(first.ProductType || '').toUpperCase().includes('BLAZER') || String(targetArticle).toUpperCase().startsWith('BLZ');
-          const sectionName = first.ProductType || first.sectionName || (isBlazer ? 'BLAZERS & JACKETS' : 'Apparel');
-          const subSectionName = first.subSectionName || (isBlazer ? 'EXECUTIVE BLAZER' : '');
-          const totalStock = variantsList.reduce((sum, it) => sum + Math.max(0, Number(it.CurrentStock || it.stock || 0)), 0);
-
-          // Fetch pending tags from Firestore
-          let activePendingTags = [];
-          try {
-            const ptagsSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'pending_tags'));
-            if (ptagsSnap.exists()) {
-              const ptData = ptagsSnap.data();
-              const rawTags = Array.isArray(ptData) ? ptData : (ptData.tags || ptData.items || []);
-              activePendingTags = rawTags.filter(t => t.status === 'active');
-            }
-          } catch (e) {}
-
-          const targetArtUpper = String(targetArticle || '').trim().toUpperCase();
-          const variantBarcodes = new Set(variantsList.map(v => String(v.SKU || v.barcode || '').trim().toUpperCase()).filter(Boolean));
-
-          const matchingPendingTags = activePendingTags.filter(t => {
-            const tArt = String(t.articleNo || '').trim().toUpperCase();
-            const tBc = String(t.barcode || '').trim().toUpperCase();
-            return (tArt && tArt === targetArtUpper) || (tBc && variantBarcodes.has(tBc));
-          });
-
-          const getPendingForVariant = (clr, sz, barcodes = []) => {
-            const normClr = String(clr || 'Standard').trim().toUpperCase();
-            const normSz = String(sz || 'Standard').trim().toUpperCase();
-            const tokenSz = normSz.split(/[\s(]/)[0];
-            const bcodeSet = new Set(barcodes.map(b => String(b || '').trim().toUpperCase()).filter(Boolean));
-
-            return matchingPendingTags.filter(t => {
-              const tBc = String(t.barcode || '').trim().toUpperCase();
-              if (tBc && bcodeSet.has(tBc)) return true;
-              const tClr = String(t.color || 'Standard').trim().toUpperCase();
-              if (tClr !== normClr && tClr !== 'STANDARD' && normClr !== 'STANDARD') return false;
-              const tSz = String(t.size || 'Standard').trim().toUpperCase();
-              const tToken = tSz.split(/[\s(]/)[0];
-              return tSz === normSz || (tokenSz && tToken === tokenSz);
-            });
-          };
-
-          // Group by Color and combine sizes (including active pending tags)
-          const colorMap = {};
-          variantsList.forEach(v => {
-            const clr = (v.Color || v.color || 'Standard').trim();
-            if (!colorMap[clr]) colorMap[clr] = { color: clr, totalStock: 0, pendingTagsCount: 0, sizeMap: {} };
-            const stock = Math.max(0, Number(v.CurrentStock || v.stock || 0));
-            colorMap[clr].totalStock += stock;
-
-            const sz = (v.Size || v.size || 'Standard').trim();
-            const matchingPending = getPendingForVariant(clr, sz, [v.SKU || v.barcode]);
-            const pCount = matchingPending.length;
-
-            if (stock > 0 || pCount > 0) {
-              if (!colorMap[clr].sizeMap[sz]) {
-                colorMap[clr].sizeMap[sz] = {
-                  size: sz,
-                  stock: 0,
-                  pendingTagsCount: pCount,
-                  hasPendingTag: pCount > 0,
-                  pendingTagDetails: matchingPending,
-                  barcode: v.SKU || v.barcode || '',
-                  barcodes: []
-                };
-              }
-              colorMap[clr].sizeMap[sz].stock += stock;
-              colorMap[clr].sizeMap[sz].pendingTagsCount = pCount;
-              colorMap[clr].sizeMap[sz].hasPendingTag = pCount > 0;
-              colorMap[clr].sizeMap[sz].pendingTagDetails = matchingPending;
-              const bc = v.SKU || v.barcode;
-              if (bc && !colorMap[clr].sizeMap[sz].barcodes.includes(bc)) {
-                colorMap[clr].sizeMap[sz].barcodes.push(bc);
-              }
-            }
-          });
-
-          // Also include pending tags that might have colors/sizes not currently in variantsList
-          matchingPendingTags.forEach(t => {
-            const clr = (t.color || 'Standard').trim();
-            const sz = (t.size || 'Standard').trim();
-            if (!colorMap[clr]) colorMap[clr] = { color: clr, totalStock: 0, pendingTagsCount: 0, sizeMap: {} };
-            if (!colorMap[clr].sizeMap[sz]) {
-              const matchingPending = getPendingForVariant(clr, sz, [t.barcode]);
-              colorMap[clr].sizeMap[sz] = {
-                size: sz,
-                stock: 0,
-                pendingTagsCount: matchingPending.length,
-                hasPendingTag: true,
-                pendingTagDetails: matchingPending,
-                barcode: t.barcode || '',
-                barcodes: t.barcode ? [t.barcode] : []
-              };
-            }
-          });
-
-          const colors = Object.values(colorMap).map(c => {
-            const sizeList = Object.values(c.sizeMap);
-            const colorPendingCount = sizeList.reduce((sum, s) => sum + (s.pendingTagsCount || 0), 0);
-            return {
-              color: c.color,
-              totalStock: c.totalStock,
-              pendingTagsCount: colorPendingCount,
-              hasPendingTags: colorPendingCount > 0,
-              sizes: sizeList
-            };
-          });
-
-          // Group by Size
-          const sizeMap = {};
-          variantsList.forEach(v => {
-            const sz = (v.Size || v.size || 'Standard').trim();
-            if (!sizeMap[sz]) sizeMap[sz] = { size: sz, stock: 0, pendingTagsCount: 0, hasPendingTag: false, barcode: v.SKU || v.barcode || '' };
-            sizeMap[sz].stock += Math.max(0, Number(v.CurrentStock || v.stock || 0));
-          });
-
-          colors.forEach(c => {
-            (c.sizes || []).forEach(s => {
-              if (!sizeMap[s.size]) {
-                sizeMap[s.size] = {
-                  size: s.size,
-                  stock: 0,
-                  pendingTagsCount: 0,
-                  hasPendingTag: false,
-                  barcode: s.barcode
-                };
-              }
-              sizeMap[s.size].pendingTagsCount += (s.pendingTagsCount || 0);
-              sizeMap[s.size].hasPendingTag = sizeMap[s.size].pendingTagsCount > 0;
-            });
-          });
-
-          // Resolve MRP
-          let resolvedMrp = Number(first.MRP || first.mrp || 0);
-          if (!resolvedMrp) {
-            const billMatch = liveBillItems.find(bi => bi.ArticleNo === targetArticle || bi.Barcode === rawQ);
-            if (billMatch) resolvedMrp = Number(billMatch.MRP || billMatch.NetPrice || 0);
-          }
-          if (!resolvedMrp) {
-            resolvedMrp = isBlazer ? 4999 : 1499;
-          }
-
-          let soldToday = 0;
-          let sold7 = 0;
-          let sold30 = 0;
-          liveBillItems.filter(bi => bi.ArticleNo === targetArticle || bi.Barcode === rawQ).forEach(bi => {
-            const qty = Number(bi.Quantity || 1);
-            sold30 += qty;
-            sold7 += qty;
-            soldToday += qty;
-          });
-
-          const scannedVariant = variantsList.find(it => {
-            const s = String(it.SKU || it.barcode || '').trim().toLowerCase();
-            return s === qLower;
-          }) || variantsList[0];
-
-          return {
-            data: {
-              success: true,
-              articleNo: targetArticle,
-              itemName: itemName,
-              sectionName: sectionName,
-              subSectionName: subSectionName,
-              color: scannedVariant?.Color || scannedVariant?.color || Object.keys(colorMap)[0] || 'Standard',
-              matchedBarcode: scannedVariant?.SKU || scannedVariant?.barcode || rawQ,
-              matchedColor: scannedVariant?.Color || scannedVariant?.color || Object.keys(colorMap)[0] || 'Standard',
-              matchedSize: scannedVariant?.Size || scannedVariant?.size || 'Standard',
-              matchedStock: Math.max(0, Number(scannedVariant?.CurrentStock || scannedVariant?.stock || 0)),
-              mrp: resolvedMrp,
-              totalStock: totalStock,
-              hasPendingTags: matchingPendingTags.length > 0,
-              totalPendingTags: matchingPendingTags.length,
-              pendingTagsList: matchingPendingTags.map(t => ({
-                id: t.id,
-                barcode: t.barcode,
-                articleNo: t.articleNo || targetArticle,
-                articleName: t.articleName || itemName,
-                color: t.color,
-                size: t.size,
-                status: t.status,
-                notes: t.notes || '',
-                salesperson: t.salesperson || '',
-                mrp: t.mrp || resolvedMrp,
-                soldPrice: t.soldPrice,
-                createdAt: t.createdAt
-              })),
-              soldToday: soldToday,
-              soldLast7Days: sold7,
-              soldLast30Days: sold30,
-              lastSoldDate: null,
-              scannedBarcode: rawQ,
-              sizes: Object.values(sizeMap),
-              colors: colors,
-              variants: variantsList.map(v => ({
-                barcode: v.SKU || v.barcode || '',
-                articleNo: targetArticle,
-                itemName: itemName,
-                color: v.Color || v.color || 'Standard',
-                size: v.Size || v.size || 'Standard',
-                mrp: Number(v.MRP || v.mrp || resolvedMrp),
-                stock: Math.max(0, Number(v.CurrentStock || v.stock || 0))
-              }))
-            },
-            status: 200,
-            statusText: 'OK'
-          };
-        } else {
-          return {
-            data: { success: false, message: `No item found matching "${rawQ}"` },
-            status: 200,
-            statusText: 'OK'
-          };
-        }
+        return {
+          data: { success: false, message: `No item found matching "${rawQ}"` },
+          status: 200,
+          statusText: 'OK'
+        };
       } catch (quickErr) {
         console.error('[SaaS Interceptor] quick-scan error:', quickErr);
       }
@@ -568,7 +265,7 @@ axios.get = async (url, config) => {
         const targetStore = getActiveStoreId();
         const cleanPhone = (url.split('?')[0].split('/').pop() || '').replace(/[^0-9]/g, '');
 
-        let fitProfile = DEMO_FIT_PROFILES[cleanPhone] || null;
+        let fitProfile = targetStore === 'DEMO_STORE_001' ? (DEMO_FIT_PROFILES[cleanPhone] || null) : null;
         let customerItems = [];
 
         // Check customers_vip_history
@@ -609,7 +306,7 @@ axios.get = async (url, config) => {
           } catch (liveErr) {}
         }
 
-        if (!fitProfile && cleanPhone === '9812044810') {
+        if (!fitProfile && targetStore === 'DEMO_STORE_001' && cleanPhone === '9812044810') {
           fitProfile = DEMO_FIT_PROFILES['9812044810'];
         }
 
@@ -617,7 +314,7 @@ axios.get = async (url, config) => {
           return {
             data: {
               phone: cleanPhone,
-              customerName: cleanPhone === '9812044810' ? 'Vikramjit Singh' : 'Valued Shopper',
+              customerName: (targetStore === 'DEMO_STORE_001' && cleanPhone === '9812044810') ? 'Vikramjit Singh' : 'Valued Shopper',
               fitProfile: fitProfile || {
                 summaryText: 'No previous size history',
                 categories: {},
@@ -632,7 +329,7 @@ axios.get = async (url, config) => {
           return {
             data: {
               phone: cleanPhone,
-              customerName: cleanPhone === '9812044810' ? 'Vikramjit Singh' : 'Loyal VIP Guest',
+              customerName: (targetStore === 'DEMO_STORE_001' && cleanPhone === '9812044810') ? 'Vikramjit Singh' : 'Loyal VIP Guest',
               lifetimeSpend: 28500,
               totalVisits: 6,
               points: 285,
@@ -699,6 +396,14 @@ axios.get = async (url, config) => {
       // Await anonymous authentication before hitting Firestore to satisfy security rules
       if (authPromise) await authPromise;
 
+      // When viewing ALL Chain HQ on cobb-hq.web.app or Electron HQ, aggregate live docs from both stores
+      if (isAllChainMode) {
+        const aggData = await fetchAggregatedChainDoc(db, docName);
+        if (aggData) {
+          return { data: aggData, status: 200, statusText: 'OK' };
+        }
+      }
+
       const targetStore = getActiveStoreId();
       let docRef = doc(db, 'stores', targetStore, 'data', docName);
       let docSnap = await getDoc(docRef);
@@ -745,23 +450,28 @@ axios.get = async (url, config) => {
   return originalAxiosGet(targetUrl, config);
 };
 
-// Local Cache Helpers for Instant 0ms Page Renders (Cache Version v4 - purges stale Sep 27 snapshots)
+// Local Cache Helpers scoped per activeStore so switching stores never flashes stale numbers
 const CACHE_PREFIX = 'cobb_cache_v4_';
-const getLocalCache = (key, fallback) => {
+const getLocalCache = (key, fallback, storeId = getRawSelectedStore()) => {
   try {
     if (localStorage.getItem('cobb_cache_' + key)) {
       localStorage.removeItem('cobb_cache_' + key);
     }
-    const item = localStorage.getItem(CACHE_PREFIX + key);
-    return item ? JSON.parse(item) : fallback;
+    const scopedItem = localStorage.getItem(`${CACHE_PREFIX}${storeId}_${key}`);
+    if (scopedItem) return JSON.parse(scopedItem);
+    if (storeId === 'DEMO_STORE_001') {
+      const legacyItem = localStorage.getItem(CACHE_PREFIX + key);
+      if (legacyItem) return JSON.parse(legacyItem);
+    }
+    return fallback;
   } catch (e) {
     return fallback;
   }
 };
 
-const setLocalCache = (key, val) => {
+const setLocalCache = (key, val, storeId = getRawSelectedStore()) => {
   try {
-    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(val));
+    localStorage.setItem(`${CACHE_PREFIX}${storeId}_${key}`, JSON.stringify(val));
   } catch (e) { }
 };
 
@@ -1344,15 +1054,28 @@ export default function App() {
     };
   }, []);
 
-  // Core dashboard metrics needed on mount for alerts and command center
+  // Core dashboard metrics needed on mount or when switching activeStore in HQ
   // Staggered fetching to prevent flooding the SQL connection pool
   useEffect(() => {
+    setOverviewStats(getLocalCache('overviewStats', {
+      today: { TotalSales: 0, BillCount: 0 },
+      yesterday: { TotalSales: 0, BillCount: 0 },
+      thisWeek: { TotalSales: 0, BillCount: 0 },
+      lastWeek: { TotalSales: 0, BillCount: 0 },
+      thisMonth: { TotalSales: 0, BillCount: 0 },
+      lastMonth: { TotalSales: 0, BillCount: 0 }
+    }, activeStore));
+    setLiveBills([]);
+    setHourlySales(getLocalCache('hourlySales', [], activeStore));
+    setDailySales(getLocalCache('dailySales', [], activeStore));
+    setPnlData(getLocalCache('pnlData', null, activeStore));
+
     // Priority 1: The absolute fastest queries first — fire immediately
     axios.get(`${API_BASE}/api/sales/overview`).then(res => {
       if (res.data && !res?.data?.error) {
         console.log('[RENDERER] Overview Stats loaded:', res.data);
         setOverviewStats(res.data);
-        setLocalCache('overviewStats', res.data);
+        setLocalCache('overviewStats', res.data, activeStore);
       }
     }).catch(err => console.error('[RENDERER] Overview fetch failed:', err));
 
@@ -1376,35 +1099,36 @@ export default function App() {
     axios.get(`${API_BASE}/api/analytics/hourly`).then(res => {
       if (!res?.data?.error) {
         setHourlySales(res.data);
-        setLocalCache('hourlySales', res.data);
+        setLocalCache('hourlySales', res.data, activeStore);
       }
     }).catch(console.error);
 
     // Priority 2: Staggered at 300ms
-    setTimeout(() => {
+    const p2Timer = setTimeout(() => {
       axios.get(`${API_BASE}/api/sales/daily-month`).then(res => {
         if (!res?.data?.error) {
           setDailySales(res.data);
-          setLocalCache('dailySales', res.data);
+          setLocalCache('dailySales', res.data, activeStore);
         }
       }).catch(console.error);
       axios.get(`${API_BASE}/api/reconciliation/latest`).then(res => { if (!res?.data?.error) setReconData(res.data); }).catch(console.error);
       axios.get(`${API_BASE}/api/financials/pnl`).then(res => {
         if (!res?.data?.error && res?.data) {
           setPnlData(res.data);
-          setLocalCache('pnlData', res.data);
+          setLocalCache('pnlData', res.data, activeStore);
         }
       }).catch(console.error);
       axios.get(`${API_BASE}/api/analytics/monthly-products`).then(res => {
         if (!res?.data?.error && Array.isArray(res.data)) {
           setMonthlyProducts(res.data);
-          setLocalCache('monthlyProducts', res.data);
+          setLocalCache('monthlyProducts', res.data, activeStore);
         }
       }).catch(console.error);
 
       // Fetch P&L telemetry & operating expense benchmarks for executive dashboard
       fetchPnl();
     }, 300);
+    return () => clearTimeout(p2Timer);
   }, [activeStore]);
 
   // Lazy load data on-demand strictly when its tab becomes active
@@ -1589,7 +1313,7 @@ export default function App() {
       // 3. Firestore Cloud sync fallback for Phone Link (remote/offline)
       try {
         const { db } = await import('./utils/firebase.js');
-        if (db) {
+        if (db && getRawSelectedStore() !== HQ_STORE_ID) {
           const { doc, getDoc } = await import('firebase/firestore');
           const targetStore = getActiveStoreId();
 
@@ -3181,7 +2905,7 @@ export default function App() {
 
             {/* 12. HOLD & RESERVE DESK */}
             {activeTab === 'hold_desk' && (
-              <HoldDeskTab darkMode={darkMode} />
+              <HoldDeskTab darkMode={darkMode} activeStore={activeStore} />
             )}
 
             {/* 12b. PENDING TAGS DESK (B1G2 SINGLE-PIECE MANAGER) */}
@@ -3223,7 +2947,7 @@ export default function App() {
 
             {/* 20. GOODS IN TRANSIT */}
             {activeTab === 'transit' && (
-              <GoodsInTransitTab darkMode={darkMode} API_BASE={API_BASE} />
+              <GoodsInTransitTab darkMode={darkMode} API_BASE={API_BASE} activeStore={activeStore} />
             )}
 
             {/* 20B. INTER-BRANCH TRANSFERS */}

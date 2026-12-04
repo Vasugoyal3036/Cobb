@@ -61,6 +61,7 @@ import ExecutiveKpiStrip from './ExecutiveKpiStrip';
 import GoodsInTransitDesk from '../GoodsInTransitDesk';
 import QuickToolsWidget from './QuickToolsWidget';
 import MultiStoreFleetMatrix from './MultiStoreFleetMatrix';
+import { isStoreSiteLocked, resolveStoreDocId } from '../../utils/storeTarget';
 
 const AlterationSlipModal = lazy(() => import('../AlterationSlipModal'));
 const MissionControlModal = lazy(() => import('./MissionControlModal'));
@@ -198,8 +199,9 @@ const ExecutiveBentoDashboard = (props) => {
     handlePrintBill
   } = props;
 
-  // Primary Perspective Switcher: 'bento' (Executive Command Center), 'counter' (Counter Operations Cockpit), 'fleet' (Multi-Store Fleet)
-  const [activePerspective, setActivePerspective] = useState('bento');
+  // Primary Perspective Switcher: default to 'fleet' automatically when HQ opens in ALL outlets mode
+  const isStoreLocked = isStoreSiteLocked();
+  const [activePerspective, setActivePerspective] = useState(() => (activeStore === 'ALL' && !isStoreLocked ? 'fleet' : 'bento'));
   const [showMissionControl, setShowMissionControl] = useState(false);
 
   // Global listener for TV Wall trigger & Ctrl+Shift+T
@@ -296,12 +298,14 @@ const ExecutiveBentoDashboard = (props) => {
         const { db } = await import('../../utils/firebase.js');
         if (db) {
           const { doc, getDoc, setDoc } = await import('firebase/firestore');
-          const targetStore = (typeof localStorage !== 'undefined' && localStorage.getItem('cobb_active_store') === 'STORE_02') ? 'STORE_002' : 'DEMO_STORE_001';
+          const targetStore = resolveStoreDocId(activeStore);
           
           // Trigger remote cloud sync if on Phone Link
           setDoc(doc(db, 'stores', targetStore, 'data', 'sync_trigger'), {
             triggeredAt: new Date().toISOString(),
-            source: 'phone_link_dashboard_force_sync'
+            source: 'phone_link_dashboard_force_sync',
+            forceAll: true,
+            deepSync: true
           }, { merge: true }).catch(() => {});
 
           // Fetch overview fallback
@@ -360,10 +364,12 @@ const ExecutiveBentoDashboard = (props) => {
 
   // Event listener to jump to Fleet Benchmark perspective
   useEffect(() => {
-    const handleOpenFleet = () => setActivePerspective('fleet');
+    const handleOpenFleet = () => {
+      if (!isStoreLocked) setActivePerspective('fleet');
+    };
     window.addEventListener('cobb_open_fleet_benchmark', handleOpenFleet);
     return () => window.removeEventListener('cobb_open_fleet_benchmark', handleOpenFleet);
-  }, []);
+  }, [isStoreLocked]);
 
   // Filter today's bills for Live Store Pulse
   const today = useMemo(() => new Date(), []);
@@ -462,7 +468,7 @@ const ExecutiveBentoDashboard = (props) => {
                 <span className="ml-1.5 text-xs text-zinc-300 font-extrabold">Showroom Command Desk</span>
               </h1>
               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full cobb-red-badge">
-                {activeStore ? `SHOWROOM #${activeStore}` : 'PUNDRI SHOWROOM #001'}
+                {activeStore === 'ALL' ? 'CHAIN HQ • ALL' : (activeStore || 'PUNDRI SHOWROOM #001')}
               </span>
             </div>
             <div className="flex items-center gap-2 mt-0.5 text-xs text-zinc-400 font-medium">

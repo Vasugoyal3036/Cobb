@@ -3,9 +3,8 @@ const crypto = require('crypto');
 const path = require('path');
 const net = require('net');
 const os = require('os');
-const { initializeApp, cert } = require('firebase-admin/app');
-const { getFirestore, FieldValue } = require('firebase-admin/firestore');
-const { getMessaging } = require('firebase-admin/messaging');
+const { getFirebaseClient } = require('./firebase_compat');
+const { resolveStoreIdentity } = require('./store_identity');
 const axios = require("axios");
 require('dotenv').config();
 
@@ -82,49 +81,67 @@ function acquireLockAndStart(attempt = 1) {
 
 acquireLockAndStart();
 
-// The user will save their private key to firebase-admin.json locally for maximum security.
-let serviceAccount;
-try {
-  serviceAccount = require('./firebase-admin.json');
-} catch (e) {
-  console.log("Waiting for firebase-admin.json configuration file...");
-}
-
-let app;
 let db = null;
 let messaging = null;
+let FieldValue = null;
+let firebaseMode = 'none';
 
-if (serviceAccount) {
-    try {
-        app = initializeApp({
-            credential: cert(serviceAccount)
-        });
-        db = getFirestore(app);
-        console.log("[SYNC AGENT] Firebase Admin initialized successfully.");
+try {
+    const fb = getFirebaseClient();
+    db = fb.db;
+    messaging = fb.messaging;
+    FieldValue = fb.FieldValue;
+    firebaseMode = fb.mode;
+    console.log(`[SYNC AGENT] Firebase initialized successfully (${firebaseMode.toUpperCase()} mode).`);
+    if (messaging) {
+        console.log("[SYNC AGENT] 📲 Firebase Cloud Messaging (FCM) initialized.");
+    }
+} catch (err) {
+    console.error("[SYNC AGENT] Firebase init error:", err);
+}
+
+const identity = resolveStoreIdentity();
+const STORE_ID = identity.storeId;
+const STORE_NAME = identity.storeName;
+const STORE_LOCATION = identity.storeLocation;
+const STORE_CODE = identity.storeCode;
+const FIRM_BRAND = identity.firmBrand;
+const PHONE_LINK_URL = identity.phoneLinkUrl;
+const LOCAL_API = process.env.LOCAL_API || `http://localhost:${process.env.PORT || 5000}`;
+const TARGET_STORE_IDS = [STORE_ID];
+
+async function writeStoreDoc(data, merge = true) {
+    if (!db) return;
+    for (const sid of TARGET_STORE_IDS) {
         try {
-            messaging = getMessaging(app);
-            console.log("[SYNC AGENT] 📲 Firebase Cloud Messaging (FCM) initialized.");
-        } catch (msgErr) {
-            console.warn("[SYNC AGENT] FCM Messaging initialization warning:", msgErr.message);
+            await db.collection("stores").doc(sid).set(data, { merge });
+        } catch (e) {
+            console.warn(`[SYNC AGENT] writeStoreDoc warning (${sid}):`, e.message);
         }
-    } catch(err) {
-        console.error("[SYNC AGENT] Firebase init error:", err);
     }
 }
-let localStoreConfig = {};
-try {
-    const cfgPath = path.join(__dirname, 'store_config.json');
-    if (fs.existsSync(cfgPath)) {
-        localStoreConfig = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-    }
-} catch (e) {}
 
-const STORE_ID = process.env.STORE_ID || localStoreConfig.storeProfile?.storeId || "DEMO_STORE_001";
-const STORE_NAME = process.env.STORE_NAME || localStoreConfig.storeProfile?.storeName || "Goyal - House Of Fashion (Pundri Flagship)";
-const STORE_LOCATION = process.env.STORE_LOCATION || localStoreConfig.storeProfile?.city || localStoreConfig.storeProfile?.location || "Fatehpur Road, Pundri";
-const STORE_CODE = process.env.STORE_CODE || localStoreConfig.storeProfile?.code || "GHOF01";
-const FIRM_BRAND = process.env.FIRM_BRAND || localStoreConfig.storeProfile?.firmBrand || "Goyal - House Of Fashion";
-const LOCAL_API = process.env.LOCAL_API || `http://localhost:${process.env.PORT || 5000}`;
+async function writeStoreDataDoc(docName, data, merge = true) {
+    if (!db) return;
+    for (const sid of TARGET_STORE_IDS) {
+        try {
+            await db.collection("stores").doc(sid).collection("data").doc(docName).set(data, { merge });
+        } catch (e) {
+            console.warn(`[SYNC AGENT] writeStoreDataDoc warning (${sid}/${docName}):`, e.message);
+        }
+    }
+}
+
+async function writeCheckoutNotification(docId, data) {
+    if (!db) return;
+    for (const sid of TARGET_STORE_IDS) {
+        try {
+            await db.collection("stores").doc(sid).collection("checkout_notifications").doc(docId).set(data);
+        } catch (e) {
+            console.warn(`[SYNC AGENT] writeCheckoutNotification warning (${sid}/${docId}):`, e.message);
+        }
+    }
+}
 
 // --- STORE OWNER WHATSAPP NOTIFICATION CONFIGURATION ---
 const OWNER_WHATSAPP_NUMBERS = (process.env.OWNER_WHATSAPP_NUMBERS
@@ -156,17 +173,21 @@ const operationalEndpoints = [
     { url: "/api/sales/live?days=7", docName: "sales_live" },
     { url: "/api/sales/daily-month", docName: "sales_daily-month", aliasDocs: ["sales_daily_month"] },
     "/api/analytics/hourly",
+    "/api/analytics/today-top-articles",
     "/api/reconciliation/latest",
+    "/api/reconciliation/denomination-data",
     "/api/gateway/status",
     "/api/system/health",
     { url: "/api/sales/cancelled?limit=15", docName: "sales_cancelled" },
     "/api/alterations",
+    "/api/holds",
     "/api/parcels/transit",
     "/api/ratings",
+    "/api/whatsapp/inbound-alerts",
     { url: "/api/config/current", docName: "store_config" },
     { url: "/api/expenses/today", docName: "expenses_today" },
     { url: "/api/financials/dynamic-breakeven", docName: "dynamic_breakeven", aliasDocs: ["financials_dynamic-breakeven"] },
-    { url: "/api/reports/eod-summary", docName: "reports_eod-summary" },
+    { url: "/api/reports/eod-summary", docName: "reports_eod-summary", aliasDocs: ["eod_summary"] },
     { url: "/api/khata/customers", docName: "khata_customers" },
     { url: "/api/khata/summary", docName: "khata_summary" }
 ];
@@ -180,28 +201,39 @@ const standardEndpoints = [
     "/api/automation/status",
     "/api/broadcast/status",
     "/api/crm/anniversaries-today",
+    "/api/staff",
     { url: "/api/staff/leaderboard?period=bundle", docName: "staff_leaderboard" },
     { url: "/api/staff/daily", docName: "staff_daily_history" },
     "/api/staff/config",
     { url: "/api/inventory/broken-sizes", docName: "inventory_broken-sizes" },
+    "/api/inventory/stock-health",
     "/api/customers/vip",
     { url: "/api/loyalty/leaderboard", docName: "loyalty_leaderboard" },
-    { url: "/api/customers/vip-history", docName: "customers_vip_history" }
+    { url: "/api/customers/vip-history", docName: "customers_vip_history" },
+    { url: "/api/damages", docName: "damage_records" },
+    { url: "/api/pending-tags", docName: "pending-tags", aliasDocs: ["pending_tags"] },
+    "/api/pending-tags/combos",
+    "/api/reconciliation/denomination-history",
+    "/api/whatsapp/concierge/reviews/status",
+    { url: "/api/expenses/tea/today", docName: "tea_expenses" },
+    "/api/inventory/reorder-suggestions"
 ];
 
 // Tier 3: Deep Analytics & Heavy Catalog (Every 60 minutes)
 // Heavy tables that place high load on SQL/disk (inventory, taxes, profiles)
 const deepAnalyticsEndpoints = [
     "/api/inventory",
-    "/api/inventory/dead-stock",
+    { url: "/api/inventory/dead-stock", docName: "inventory_dead-stock", aliasDocs: ["inventory_dead_stock"] },
     "/api/inventory/category-report",
     "/api/inventory/size-matrix",
+    "/api/inventory/rack-audit/sections",
     "/api/financials/gst-summary",
     "/api/financials/pnl",
-    "/api/analytics/monthly-products",
+    { url: "/api/analytics/monthly-products", docName: "analytics_monthly-products", aliasDocs: ["analytics_monthly_products"] },
     "/api/customers/dormant",
     "/api/analytics/wardrobe-profiles",
-    "/api/broadcast/group"
+    "/api/broadcast/group",
+    { url: "/api/smart-bundles", docName: "smart-bundles", aliasDocs: ["smart_bundles"] }
 ];
 
 const lastPayloadHash = new Map();
@@ -214,8 +246,7 @@ async function syncEndpointList(items, tierName = 'Sync') {
 
     console.log(`\n[SYNC AGENT] ⚡ Starting [${tierName}] for Store: ${STORE_ID} (${items.length} endpoints) at ${new Date().toLocaleTimeString()}`);
     
-    for (const item of items) {
-        await new Promise(r => setTimeout(r, 150)); // Yield briefly between endpoints to keep SQL/Node CPU smooth
+    const syncSingleItem = async (item) => {
         // Support both string URL and object config
         const url = typeof item === 'string' ? item : item.url;
         const method = (typeof item === 'object' && item.method) ? item.method : 'GET';
@@ -226,27 +257,31 @@ async function syncEndpointList(items, tierName = 'Sync') {
 
         try {
             let response;
-            const axiosConfig = { timeout: 45000 };
+            const axiosConfig = { timeout: 25000 };
             if (method === "GET") {
                 response = await axios.get(`${LOCAL_API}${url}`, axiosConfig);
             } else if (method === "POST") {
                 response = await axios.post(`${LOCAL_API}${url}`, dataConfig, axiosConfig);
             }
 
-            if (response && response.data) {
+            if (response && response.data !== undefined) {
+                const rawData = response.data === null ? { empty: true, record: null } : response.data;
                 // Deduplicate: Fast MD5 hash check to avoid holding multi-MB strings in memory
-                const jsonStr = JSON.stringify(response.data);
+                const jsonStr = JSON.stringify(rawData);
                 const hash = crypto.createHash('md5').update(jsonStr).digest('hex');
                 if (lastPayloadHash.get(docName) === hash) {
-                    continue; // Skip write, saves Firestore quota & network!
+                    return; // Skip write, saves Firestore quota & network!
                 }
 
                 // Ensure data is an object before pushing (if it's an array, wrap it)
-                const payload = Array.isArray(response.data) ? { items: response.data } : response.data;
+                let payload = Array.isArray(rawData) ? { items: rawData } : { ...rawData };
+                if (docName === 'store_config' && payload.config && typeof payload.config === 'object') {
+                    payload = { ...payload.config, ...payload };
+                }
                 payload.lastUpdated = FieldValue.serverTimestamp();
 
                 if (docName === 'sales_overview' && payload.today) {
-                    await db.collection("stores").doc(STORE_ID).set({
+                    await writeStoreDoc({
                         name: STORE_NAME,
                         brand: FIRM_BRAND,
                         location: STORE_LOCATION,
@@ -255,30 +290,31 @@ async function syncEndpointList(items, tierName = 'Sync') {
                         previousRevenue: payload.yesterday?.TotalSales || 0,
                         walkins: payload.today.BillCount || 0,
                         lastUpdated: FieldValue.serverTimestamp()
-                    }, { merge: true });
+                    }, true);
                 }
 
                 if (docName === 'inventory' && Array.isArray(payload.items) && payload.items.length > 3500) {
                     const part1 = payload.items.slice(0, 3500);
                     const part2 = payload.items.slice(3500);
-                    await db.collection("stores").doc(STORE_ID).collection("data").doc("inventory").set({
+                    await writeStoreDataDoc("inventory", {
                         items: part1,
                         totalStoreStockCount: payload.items.length,
                         lastUpdated: FieldValue.serverTimestamp()
-                    }, { merge: true });
-                    await db.collection("stores").doc(STORE_ID).collection("data").doc("inventory_master").set({
+                    }, true);
+                    await writeStoreDataDoc("inventory_master", {
                         items: part2,
                         totalStoreStockCount: payload.items.length,
                         lastUpdated: FieldValue.serverTimestamp()
-                    }, { merge: true });
+                    }, true);
                     lastPayloadHash.set(docName, hash);
-                    continue;
+                    return;
                 }
 
-                await db.collection("stores").doc(STORE_ID).collection("data").doc(docName).set(payload, { merge: true });
+                const replaceCleanDocs = new Set(['sales_overview', 'sales_live', 'reports_eod-summary', 'eod_summary', 'store_config']);
+                await writeStoreDataDoc(docName, payload, !replaceCleanDocs.has(docName));
                 lastPayloadHash.set(docName, hash);
 
-                if (docName === 'ratings') {
+                if (docName === 'ratings' && firebaseMode === 'admin') {
                     const ratingsList = payload.ratings || (Array.isArray(payload.items) ? payload.items : []);
                     if (Array.isArray(ratingsList) && ratingsList.length > 0) {
                         try {
@@ -286,11 +322,13 @@ async function syncEndpointList(items, tierName = 'Sync') {
                             const recent = ratingsList.slice(0, 50);
                             for (const r of recent) {
                                 const rId = String(r.id || r.phone || Date.now());
-                                const rRef = db.collection("stores").doc(STORE_ID).collection("ratings").doc(rId);
-                                batch.set(rRef, {
-                                    ...r,
-                                    lastUpdated: FieldValue.serverTimestamp()
-                                }, { merge: true });
+                                for (const sid of TARGET_STORE_IDS) {
+                                    const rRef = db.collection("stores").doc(sid).collection("ratings").doc(rId);
+                                    batch.set(rRef, {
+                                        ...r,
+                                        lastUpdated: FieldValue.serverTimestamp()
+                                    }, { merge: true });
+                                }
                             }
                             await batch.commit();
                         } catch (batchErr) {
@@ -302,7 +340,7 @@ async function syncEndpointList(items, tierName = 'Sync') {
                 // If endpoint has alias docs (e.g. legacy/alternative doc naming), sync them without extra fetch
                 if (Array.isArray(item.aliasDocs)) {
                     for (const alias of item.aliasDocs) {
-                        await db.collection("stores").doc(STORE_ID).collection("data").doc(alias).set(payload, { merge: true });
+                        await writeStoreDataDoc(alias, payload, !(replaceCleanDocs.has(alias) || replaceCleanDocs.has(docName)));
                         lastPayloadHash.set(alias, hash);
                     }
                 }
@@ -312,9 +350,12 @@ async function syncEndpointList(items, tierName = 'Sync') {
         } catch (err) {
             console.error(`[SYNC AGENT] ❌ [${tierName}] Failed to sync ${docName}: ${err.message}`);
         }
+    };
 
-        // Lightweight throttle between endpoints to prevent SQL pool starvation
-        await new Promise(resolve => setTimeout(resolve, 120));
+    const CONCURRENCY = 4;
+    for (let i = 0; i < items.length; i += CONCURRENCY) {
+        const chunk = items.slice(i, i + CONCURRENCY);
+        await Promise.allSettled(chunk.map(syncSingleItem));
     }
 }
 
@@ -493,7 +534,10 @@ async function checkAndDispatchCheckoutAlerts() {
             };
 
             // 1. Write to Firestore checkout_notifications (triggers real-time onSnapshot in cobb-ui)
-            await db.collection("stores").doc(STORE_ID).collection("checkout_notifications").doc(String(bill.BillId || billNo)).set(notificationPayload);
+            await writeCheckoutNotification(String(bill.BillId || billNo), notificationPayload);
+            // 1b. Immediately resolve billed pending tags & push operational dashboard metrics to Firestore
+            axios.post(`${LOCAL_API}/api/pending-tags/sync-pos`, {}, { timeout: 8000 }).catch(() => {});
+            syncEndpointList(operationalEndpoints, 'Checkout Instant Sync').catch(() => {});
             console.log(`[SYNC AGENT] 📢 New Checkout Alert written to Firestore [${alertType}]: ${title}`);
 
             // 2. Dispatch FCM Web Push to registered devices
@@ -655,7 +699,7 @@ async function checkAndDispatchCheckoutAlerts() {
                     `${purchasedArticlesText}\n\n` +
                     `──────────────────────\n` +
                     (todayTillLine ? `${todayTillLine}` : '') +
-                    `👉 *View Live Bill:* https://cobb-store.web.app/?tab=livebills`;
+                    `👉 *View Live Bill:* ${PHONE_LINK_URL}/?tab=livebills`;
             } else {
                 waCheckoutText = 
                     `🧾 *NEW SALE: ₹${amount.toLocaleString('en-IN')}*\n` +
@@ -675,7 +719,7 @@ async function checkAndDispatchCheckoutAlerts() {
                     `${purchasedArticlesText}\n\n` +
                     `──────────────────────\n` +
                     (todayTillLine ? `${todayTillLine}` : '') +
-                    `👉 *View Live Bill:* https://cobb-store.web.app/?tab=livebills`;
+                    `👉 *View Live Bill:* ${PHONE_LINK_URL}/?tab=livebills`;
             }
 
             sendWhatsAppToOwners(waCheckoutText, `Checkout #${billNo}`).catch(() => {});
@@ -751,7 +795,7 @@ async function checkAndDispatchCancelledBillAlerts() {
                 timestamp: FieldValue.serverTimestamp()
             };
 
-            await db.collection("stores").doc(STORE_ID).collection("checkout_notifications").doc(alertId).set(payload);
+            await writeCheckoutNotification(alertId, payload);
             console.log(`[SYNC AGENT] 📢 Cancelled Bill Alert written to Firestore: ${title}`);
 
             if (messaging && fcmTokens.length > 0) {
@@ -1025,30 +1069,34 @@ function listenForForceSyncTriggers() {
 
     console.log("[SYNC AGENT] 👂 Listening for manual Force Sync triggers from Dashboard/Phone Link...");
 
-    db.collection("stores").doc(STORE_ID).collection("data").doc("sync_trigger")
-        .onSnapshot(async (snapshot) => {
-            if (!snapshot || !snapshot.exists) return;
-            if (!isSeeded) {
-                isSeeded = true;
-                return; // Ignore initial snapshot on startup
-            }
-            const data = snapshot.data();
-            if (!data || !data.triggeredAt) return;
-            const trigMs = new Date(data.triggeredAt).getTime();
-            if (trigMs <= lastHandledTrigger) return;
-            if (Date.now() - trigMs > 30000) return; // Ignore stale triggers older than 30s
+    for (const sid of TARGET_STORE_IDS) {
+        db.collection("stores").doc(sid).collection("data").doc("sync_trigger")
+            .onSnapshot(async (snapshot) => {
+                if (!snapshot || !snapshot.exists) return;
+                if (!isSeeded) {
+                    isSeeded = true;
+                    return; // Ignore initial snapshot on startup
+                }
+                const data = snapshot.data();
+                if (!data || !data.triggeredAt) return;
+                const trigMs = new Date(data.triggeredAt).getTime();
+                if (trigMs <= lastHandledTrigger) return;
+                if (Date.now() - trigMs > 30000) return; // Ignore stale triggers older than 30s
 
-            lastHandledTrigger = trigMs;
-            console.log(`[SYNC AGENT] ⚡ Manual Force Sync triggered from ${data.source || 'Dashboard'}! Syncing operational tier now...`);
-            try {
-                await syncEndpointList(operationalEndpoints, 'Force Sync Trigger');
-                console.log(`[SYNC AGENT] ✅ Manual Force Sync completed successfully.`);
-            } catch (err) {
-                console.warn('[SYNC AGENT] Manual Force Sync notice:', err.message);
-            }
-        }, (err) => {
-            console.warn('[SYNC AGENT] sync_trigger listener warning:', err.message);
-        });
+                lastHandledTrigger = trigMs;
+                console.log(`[SYNC AGENT] ⚡ Manual Force Sync triggered from ${data.source || 'Dashboard'} (${sid})! Syncing whole app (all 3 tiers)...`);
+                try {
+                    await syncEndpointList(operationalEndpoints, 'Force Sync Operational');
+                    await syncEndpointList(standardEndpoints, 'Force Sync Standard');
+                    await syncEndpointList(deepAnalyticsEndpoints, 'Force Sync Deep Analytics');
+                    console.log(`[SYNC AGENT] ✅ Manual Force Sync completed successfully (all tiers).`);
+                } catch (err) {
+                    console.warn('[SYNC AGENT] Manual Force Sync notice:', err.message);
+                }
+            }, (err) => {
+                console.warn(`[SYNC AGENT] sync_trigger listener warning (${sid}):`, err.message);
+            });
+    }
 }
 
 // Real-time listener for UI-triggered test alerts written to Firestore
@@ -1125,7 +1173,7 @@ function listenForTestAlertsAndDispatchFcm() {
 
                         // Also dispatch test to WhatsApp if requested (or to test number)
                         const testPhone = data.testPhone || '8708788707';
-                        const waTestMsg = `🔔 *${STORE_NAME} POS Alert Test*\n──────────────────────\n📌 *Title:* ${title}\n💬 *Details:* ${body}\n🔗 *Link:* https://cobb-store.web.app${url}\n🕒 *Time:* ${formatTimeAMPM(new Date())}`;
+                        const waTestMsg = `🔔 *${STORE_NAME} POS Alert Test*\n──────────────────────\n📌 *Title:* ${title}\n💬 *Details:* ${body}\n🔗 *Link:* ${PHONE_LINK_URL}${url}\n🕒 *Time:* ${formatTimeAMPM(new Date())}`;
                         sendWhatsAppToOwners(waTestMsg, 'TEST', [testPhone]).catch(() => {});
 
                         await docSnap.ref.update({ fcmDispatched: true }).catch(() => {});
@@ -1554,21 +1602,26 @@ async function checkAndDispatchPcBootAlert() {
 function startSyncAgent() {
     console.log("[SYNC AGENT] Process started. Waiting to begin initial sync...");
     // Start immediately, then loop
-    if (serviceAccount) {
+    if (db) {
         // 1. Check if the PC physically booted up recently before dispatching alert
         checkAndDispatchPcBootAlert();
 
-        // 2. Staggered baseline sync (Operational at +3s, Standard at +45s; skip heavy deep-analytics on boot)
+        // 2. Fast staggered baseline sync (Operational at +1s, Standard at +4s, Deep Analytics at +10s)
         setTimeout(() => {
             syncEndpointList(operationalEndpoints, 'Operational Tier').catch(err => {
                 console.warn('[SYNC AGENT] Initial operational sync notice:', err.message);
             });
-        }, 3000);
+        }, 1000);
         setTimeout(() => {
             syncEndpointList(standardEndpoints, 'Standard Tier').catch(err => {
                 console.warn('[SYNC AGENT] Initial standard sync notice:', err.message);
             });
-        }, 45000);
+        }, 4000);
+        setTimeout(() => {
+            syncEndpointList(deepAnalyticsEndpoints, 'Deep Analytics Tier').catch(err => {
+                console.warn('[SYNC AGENT] Initial deep analytics sync notice:', err.message);
+            });
+        }, 10000);
 
         // 3. Start balanced tiered intervals & remote test listeners
         checkAndDispatchCheckoutAlerts();

@@ -1,0 +1,32 @@
+{
+  "configured": true,
+  "presetId": "goyal",
+  "firmBrand": "Cobb",
+  "storeProfile": {
+    "storeId": "DEMO_STORE_001",
+    "storeName": "Cobb Showroom",
+    "branch": "Main Branch",
+    "code": "COBB01",
+    "location": "Main Market",
+    "ownerPhones": [],
+    "helplinePhone": "",
+    "currency": "₹"
+  },
+  "operatingExpenses": {
+    "rent": 0,
+    "staffSalaries": 0,
+    "electricity": 0,
+    "miscExpenses": 0,
+    "franchiseRoyalty": 0,
+    "totalExpenses": 0,
+    "dailyExpense": 0,
+    "dailyOpEx": 0,
+    "dailyAmortizedExpense": 0,
+    "targetMarginPct": 25,
+    "dailyTargetSales": 50000,
+    "monthlyTargetSales": 1200000,
+    "dailyBreakEvenSales": 0,
+    "monthlyBreakEvenSales": 0,
+    "salesmanSalaries": []
+  }
+}

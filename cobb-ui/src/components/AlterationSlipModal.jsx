@@ -3,13 +3,14 @@ import axios from 'axios';
 import { X, Printer, Scissors, Calendar, User, Phone, Save } from 'lucide-react';
 import { collection, doc, setDoc, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../utils/firebase';
+import { getStoreMeta, resolveStoreDocId } from '../utils/storeTarget';
 
 export default function AlterationSlipModal({
   isOpen,
   onClose,
   initialData = null,
   darkMode = true,
-  storeId = 'DEMO_STORE_001',
+  storeId = resolveStoreDocId(),
   API_BASE = 'http://localhost:5000',
   onSlipCreated,
   showToast
@@ -19,7 +20,7 @@ export default function AlterationSlipModal({
   const [category, setCategory] = useState(initialData?.Category || 'Trouser');
   const [quantity, setQuantity] = useState(initialData?.Quantity || '1');
   const [instructions, setInstructions] = useState('');
-  const [tailorName, setTailorName] = useState('Akshat Goyal');
+  const [tailorName, setTailorName] = useState('Master Tailor');
   const [expectedDate, setExpectedDate] = useState(
     new Date(Date.now() + 86400000).toISOString().split('T')[0]
   );
@@ -29,11 +30,15 @@ export default function AlterationSlipModal({
 
   if (!isOpen) return null;
 
+  const resolvedStoreId = resolveStoreDocId(storeId);
+  const storeMeta = getStoreMeta(resolvedStoreId);
+  const storeDisplay = resolvedStoreId === 'DEMO_STORE_001' ? 'Cobb Garments Pundri' : 'Cobb Garments Nigdhu';
+
   const handlePrintAndSave = async (onlySave = false) => {
     // 1. Save to local database & cloud
     try {
       setIsSaving(true);
-      const targetStore = (!storeId || storeId === 'ALL' || storeId === 'STORE_01') ? 'DEMO_STORE_001' : storeId;
+      const targetStore = resolvedStoreId;
       
       const payload = {
         customerName: customerName || 'Walk-in Customer',
@@ -44,7 +49,7 @@ export default function AlterationSlipModal({
         tailorName,
         expectedDate,
         storeId: targetStore,
-        storeName: 'Cobb Garments Pundri'
+        storeName: storeDisplay
       };
 
       // Primary: Post to local Node API for persistence
@@ -128,7 +133,7 @@ export default function AlterationSlipModal({
         </head>
         <body>
           <div class="header">
-            <h1 class="title">COBB GARMENTS PUNDRI</h1>
+            <h1 class="title">${storeDisplay.toUpperCase()}</h1>
             <p class="subtitle">ALTERATION SLIP</p>
           </div>
           
@@ -212,7 +217,7 @@ export default function AlterationSlipModal({
             <Printer className={`w-5 h-5 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`} />
             <div>
               <p className={`text-xs font-bold uppercase tracking-wider ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>Printing Location</p>
-              <p className={`text-sm font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>Cobb Garments Pundri</p>
+              <p className={`text-sm font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>{storeDisplay}</p>
             </div>
           </div>
 

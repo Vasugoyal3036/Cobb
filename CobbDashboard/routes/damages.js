@@ -45,17 +45,12 @@ function requireAdminRole(req, res, next) {
     });
 }
 
+const { resolveStoreIdentity } = require('../store_identity');
+
 // --- Firestore Cloud Sync Initialization (for Phone Link) ---
 let firestoreDb = null;
 try {
-    const serviceAccountPath = path.join(__dirname, '..', 'firebase-admin.json');
-    if (fs.existsSync(serviceAccountPath)) {
-        const { initializeApp, getApps, cert } = require('firebase-admin/app');
-        const { getFirestore } = require('firebase-admin/firestore');
-        const serviceAccount = require(serviceAccountPath);
-        const fbApp = getApps().length ? getApps()[0] : initializeApp({ credential: cert(serviceAccount) });
-        firestoreDb = getFirestore(fbApp);
-    }
+    firestoreDb = require('../firebase_compat').getFirebaseClient().db;
 } catch (e) {
     console.warn('[DAMAGES] Firestore init warning:', e.message);
 }
@@ -80,7 +75,8 @@ function writeDamages(damages) {
         // Sync to Cloud Firestore for Phone Link
         if (firestoreDb) {
             try {
-                firestoreDb.collection('stores').doc('DEMO_STORE_001').collection('data').doc('damage_records').set({
+                const activeStoreId = resolveStoreIdentity().storeId;
+                firestoreDb.collection('stores').doc(activeStoreId).collection('data').doc('damage_records').set({
                     damages: damages.slice(-500),
                     quarantinedCount: damages.filter(d => d.status === 'quarantine').length,
                     lastUpdated: new Date().toISOString()

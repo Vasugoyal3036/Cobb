@@ -41,7 +41,9 @@ import {
   FileCheck,
   Briefcase,
   RotateCcw,
-  ArrowLeftRight
+  ArrowLeftRight,
+  Pencil,
+  MessageCircle
 } from 'lucide-react';
 const ThermalTagModal = React.lazy(() => import('../ThermalTagModal'));
 import PaginationControls, { usePagination } from '../PaginationControls';
@@ -49,6 +51,7 @@ const ReportDefectModal = React.lazy(() => import('../ReportDefectModal'));
 import { db } from '../../utils/firebase';
 import { doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
+import { resolveStoreDocId } from '../../utils/storeTarget';
 import { triggerDamageSlipPrint, triggerCustomerHoldBagPrint, renderCustomerHoldBagSlipHtml, DEFECT_TYPES } from '../../utils/thermalTagPrinter';
 
 const API_BASE = window.location.protocol === 'app:' || window.location.hostname === 'localhost'
@@ -171,23 +174,43 @@ async function assertApiSuccess(res) {
   return res;
 }
 
+const cloudCatalogCache = new Map();
+const CLOUD_CATALOG_CACHE_TTL_MS = 2 * 60 * 1000;
+
+async function getCachedCloudCatalog(storeId) {
+  const cached = cloudCatalogCache.get(storeId);
+  if (cached && (Date.now() - cached.ts) < CLOUD_CATALOG_CACHE_TTL_MS) {
+    return cached;
+  }
+  const [invSnap, masterSnap, parcelSnap] = await Promise.allSettled([
+    getDoc(doc(db, 'stores', storeId, 'data', 'inventory')),
+    getDoc(doc(db, 'stores', storeId, 'data', 'inventory_master')),
+    getDoc(doc(db, 'stores', storeId, 'data', 'parcels_transit'))
+  ]);
+  let allItems = [];
+  if (invSnap.status === 'fulfilled' && invSnap.value.exists()) {
+    const d = invSnap.value.data();
+    allItems = allItems.concat(Array.isArray(d) ? d : (d.items || []));
+  }
+  if (masterSnap.status === 'fulfilled' && masterSnap.value.exists()) {
+    const d = masterSnap.value.data();
+    allItems = allItems.concat(Array.isArray(d) ? d : (d.items || []));
+  }
+  let parcels = [];
+  if (parcelSnap.status === 'fulfilled' && parcelSnap.value.exists()) {
+    const pData = parcelSnap.value.data() || {};
+    parcels = Array.isArray(pData.allParcels) ? pData.allParcels : (Array.isArray(pData.activeInTransit) ? pData.activeInTransit : []);
+  }
+  const entry = { ts: Date.now(), allItems, parcels };
+  cloudCatalogCache.set(storeId, entry);
+  return entry;
+}
+
 async function lookupBarcodeInCloudFallback(q, activeStore) {
   if (!db || !q) return null;
   try {
-    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
-    const [invSnap, masterSnap] = await Promise.allSettled([
-      getDoc(doc(db, 'stores', storeId, 'data', 'inventory')),
-      getDoc(doc(db, 'stores', storeId, 'data', 'inventory_master'))
-    ]);
-    let allItems = [];
-    if (invSnap.status === 'fulfilled' && invSnap.value.exists()) {
-      const d = invSnap.value.data();
-      allItems = allItems.concat(Array.isArray(d) ? d : (d.items || []));
-    }
-    if (masterSnap.status === 'fulfilled' && masterSnap.value.exists()) {
-      const d = masterSnap.value.data();
-      allItems = allItems.concat(Array.isArray(d) ? d : (d.items || []));
-    }
+    const storeId = resolveStoreDocId(activeStore);
+    const { allItems, parcels } = await getCachedCloudCatalog(storeId);
     const qLower = q.trim().toLowerCase();
     const match = allItems.find(it => {
       const sku = String(it.SKU || it.barcode || '').trim();
@@ -207,30 +230,23 @@ async function lookupBarcodeInCloudFallback(q, activeStore) {
     }
 
     // Fallback to Goods-In-Transit Challan items (parcels_transit) before MRR syncs to catalog
-    try {
-      const parcelSnap = await getDoc(doc(db, 'stores', storeId, 'data', 'parcels_transit'));
-      if (parcelSnap.exists()) {
-        const pData = parcelSnap.data() || {};
-        const parcels = Array.isArray(pData.allParcels) ? pData.allParcels : (Array.isArray(pData.activeInTransit) ? pData.activeInTransit : []);
-        for (const p of parcels) {
-          for (const it of (p.items || [])) {
-            const code = String(it.code || '').trim();
-            const art = String(it.article || '').trim().toLowerCase();
-            if (isBarcodeDuplicate(code, q) || (art && art === qLower)) {
-              return {
-                barcode: code || q,
-                articleNo: it.article || '',
-                itemName: it.desc || 'Apparel (Inbound GIT)',
-                size: it.p2 || 'Free',
-                color: it.p1 || 'Standard',
-                sectionName: 'Apparel',
-                mrp: Number(it.mrp || 0)
-              };
-            }
-          }
+    for (const p of parcels) {
+      for (const it of (p.items || [])) {
+        const code = String(it.code || '').trim();
+        const art = String(it.article || '').trim().toLowerCase();
+        if (isBarcodeDuplicate(code, q) || (art && art === qLower)) {
+          return {
+            barcode: code || q,
+            articleNo: it.article || '',
+            itemName: it.desc || 'Apparel (Inbound GIT)',
+            size: it.p2 || 'Free',
+            color: it.p1 || 'Standard',
+            sectionName: 'Apparel',
+            mrp: Number(it.mrp || 0)
+          };
         }
       }
-    } catch (parcelErr) {}
+    }
 
     return null;
   } catch (e) {
@@ -238,7 +254,7 @@ async function lookupBarcodeInCloudFallback(q, activeStore) {
   }
 }
 
-export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001', setActiveTab, onOpenSpeedBilling, initialSubDesk = 'tags' }) {
+export default function PendingTagsTab({ darkMode, activeStore = resolveStoreDocId(), setActiveTab, onOpenSpeedBilling, initialSubDesk = 'tags' }) {
   const [tags, setTags] = useState([]);
   const [selectedTagIds, setSelectedTagIds] = useState([]);
   const [summary, setSummary] = useState({
@@ -287,9 +303,13 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
   const [showBatchDiscountModal, setShowBatchDiscountModal] = useState(false);
   const [batchNewDiscount, setBatchNewDiscount] = useState(60);
 
-  // --- Customer Hold Bag History State ---
+  // --- Customer Hold Bag History State (persisted for released bags + derived for billed bags) ---
   const [holdBagHistory, setHoldBagHistory] = useState([]);
   const [showHoldHistory, setShowHoldHistory] = useState(false);
+  const [editingHoldBag, setEditingHoldBag] = useState(null);
+  const [editHoldForm, setEditHoldForm] = useState({ customerName: '', customerPhone: '', bagNo: '', notes: '' });
+  const [savingEditBag, setSavingEditBag] = useState(false);
+  const [bagPrintPaperSize, setBagPrintPaperSize] = useState('58mm');
 
   // --- Photo Viewer State (Damage Desk) ---
   const [fullScreenPhoto, setFullScreenPhoto] = useState(null); // { url, item }
@@ -366,6 +386,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
   const [newBagScanQuery, setNewBagScanQuery] = useState('');
   const [newBagScanLoading, setNewBagScanLoading] = useState(false);
   const [newBagScanError, setNewBagScanError] = useState('');
+  const [savingNewBag, setSavingNewBag] = useState(false);
 
   // --- Add/Remove Items for Existing Customer Hold Bag ---
   const [bagToAddItemTo, setBagToAddItemTo] = useState(null); // When opening "+ Add Item" modal for an existing bag
@@ -425,6 +446,26 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
     return tags.filter(t => t.status === 'active' && t.holdForCustomer === true).length;
   }, [tags]);
 
+  const liveBagToAddItemTo = useMemo(() => {
+    if (!bagToAddItemTo) return null;
+    return customerHolds.find(b => b.batchId === bagToAddItemTo.batchId) || bagToAddItemTo;
+  }, [bagToAddItemTo, customerHolds]);
+
+  const openNewHoldBagModal = useCallback(() => {
+    setNewBagForm({
+      customerName: '',
+      customerPhone: '',
+      bagNo: `BAG-${customerHolds.length + 1}`,
+      notes: ''
+    });
+    setNewBagScannedItems([]);
+    setNewBagScanQuery('');
+    setNewBagScanError('');
+    setStagedBagItem(null);
+    setSavingNewBag(false);
+    setShowNewBagModal(true);
+  }, [customerHolds.length]);
+
   // --- Admin Damage & Defect Desk State ---
   const [subDesk, setSubDesk] = useState(initialSubDesk || 'tags'); // 'tags' | 'damages'
   useEffect(() => {
@@ -451,18 +492,74 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
   // Authenticated Role (Admin, Owner, Manager have mutation rights)
   let currentRole = 'owner';
   let currentUser = null;
+  let storeMeta = null;
   try {
     const auth = useAuth();
     if (auth) {
       currentRole = auth.role || auth.user?.role || 'owner';
       currentUser = auth.user;
+      const list = Array.isArray(auth.storesList) ? auth.storesList : [];
+      storeMeta = list.find(s => s.id === (activeStore === 'ALL' || activeStore === 'STORE_01' ? 'DEMO_STORE_001' : activeStore)) || null;
     }
   } catch (e) {}
 
+  const targetStoreId = resolveStoreDocId(activeStore);
 
-  const targetStoreId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01')
-    ? 'DEMO_STORE_001'
-    : activeStore;
+  const activeStoreBrand = storeMeta?.brand || 'GOYAL - HOUSE OF FASHION';
+  const activeStoreDisplay = storeMeta?.shortName ? `COBB • ${storeMeta.shortName.toUpperCase()}` : 'COBB STORE';
+
+  // Load persisted released Hold Bag History for this store
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(`cobb_hold_bag_history_${targetStoreId}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) setHoldBagHistory(parsed);
+      }
+    } catch (e) {}
+  }, [targetStoreId]);
+
+  const appendHoldBagHistory = useCallback((entry) => {
+    setHoldBagHistory(prev => {
+      const next = [entry, ...prev].slice(0, 50);
+      try {
+        localStorage.setItem(`cobb_hold_bag_history_${targetStoreId}`, JSON.stringify(next));
+      } catch (e) {}
+      return next;
+    });
+  }, [targetStoreId]);
+
+  // Combine persisted released/manual history with billed customer bags derived from live tags
+  const combinedHoldBagHistory = useMemo(() => {
+    const billedMap = {};
+    tags.filter(t => t.status === 'billed' && t.holdForCustomer === true).forEach(t => {
+      const key = t.holdBatchId || ('billed_' + (t.holdBagNo || t.holdCustomerName || t.id));
+      if (!billedMap[key]) {
+        billedMap[key] = {
+          batchId: key,
+          bagNo: t.holdBagNo || 'BAG',
+          customerName: t.holdCustomerName || t.customerName || 'Valued Customer',
+          customerPhone: t.holdCustomerPhone || t.customerPhone || '',
+          count: 0,
+          totalMrp: 0,
+          billedAt: t.billedAt || t.resolvedAt || t.updatedAt || t.createdAt,
+          billNo: t.billedInBillNo || '',
+          action: 'billed'
+        };
+      }
+      billedMap[key].count += 1;
+      billedMap[key].totalMrp += (Number(t.mrp) || 0);
+    });
+    const derivedBilled = Object.values(billedMap);
+    const seenKeys = new Set(derivedBilled.map(b => `${b.batchId}|billed`));
+    const merged = [
+      ...derivedBilled,
+      ...holdBagHistory.filter(h => !seenKeys.has(`${h.batchId}|${h.action}`))
+    ];
+    return merged
+      .sort((a, b) => new Date(b.billedAt || b.releasedAt || 0) - new Date(a.billedAt || a.releasedAt || 0))
+      .slice(0, 50);
+  }, [tags, holdBagHistory]);
 
   const showToastMsg = (msg, type = 'success') => {
     setToast({ msg, type });
@@ -470,7 +567,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
   };
 
   // --- 1-Click Fast Transfer to Zero-Mouse Speed Billing POS ---
-  const handleBillInSpeedBilling = (itemsToBill, promo = 'b1g2') => {
+  const handleBillInSpeedBilling = (itemsToBill, promo = 'b1g2', customerOverride = null) => {
     if (!itemsToBill || itemsToBill.length === 0) return;
 
     const cartItems = itemsToBill.map(t => ({
@@ -491,8 +588,8 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
     const payload = {
       items: cartItems,
       promo,
-      customerName: itemsToBill[0]?.customerName || 'Walk-in Guest',
-      customerPhone: itemsToBill[0]?.customerPhone || ''
+      customerName: customerOverride?.name || itemsToBill[0]?.holdCustomerName || itemsToBill[0]?.customerName || 'Walk-in Guest',
+      customerPhone: customerOverride?.phone || itemsToBill[0]?.holdCustomerPhone || itemsToBill[0]?.customerPhone || ''
     };
 
     // 1. Dispatch custom event for active SpeedBillingModal listeners
@@ -645,8 +742,8 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
   };
 
   // --- Release Customer Hold back to General Rack ---
-  const handleReleaseCustomerHold = async (batchId, customerName) => {
-    if (!window.confirm(`Release hold for ${customerName || 'this customer'}? All garments will return to the general pending rack.`)) return;
+  const handleReleaseCustomerHold = async (batchId, customerName, batchSnapshot = null) => {
+    if (!window.confirm(`Release hold for ${customerName || 'this customer'}? All garments will return to the general pending rack.`)) return false;
 
     try {
       try {
@@ -679,23 +776,124 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         }
       }
 
+      if (batchSnapshot) {
+        appendHoldBagHistory({
+          ...batchSnapshot,
+          releasedAt: new Date().toISOString(),
+          action: 'released'
+        });
+      }
       showToastMsg('Customer hold released. Garments returned to general rack.', 'success');
       if (activeCustomerHoldFilter === batchId) setActiveCustomerHoldFilter(null);
+      return true;
     } catch (err) {
       showToastMsg('Failed to release hold: ' + err.message, 'error');
+      return false;
     }
+  };
+
+  // --- Edit Customer Hold Bag Details ---
+  const openEditHoldBagModal = (bag) => {
+    if (!bag) return;
+    setEditingHoldBag(bag);
+    setEditHoldForm({
+      customerName: bag.customerName || '',
+      customerPhone: bag.customerPhone || '',
+      bagNo: bag.bagNo || '',
+      notes: bag.notes || ''
+    });
+  };
+
+  const handleUpdateCustomerHold = async (e) => {
+    if (e) e.preventDefault();
+    if (!editingHoldBag || savingEditBag) return;
+    if (!editHoldForm.customerName.trim()) {
+      showToastMsg('Customer Name is required', 'error');
+      return;
+    }
+
+    setSavingEditBag(true);
+    const now = new Date().toISOString();
+    const cleanName = editHoldForm.customerName.trim();
+    const cleanPhone = editHoldForm.customerPhone.replace(/[^0-9]/g, '').slice(-10);
+    const cleanBagNo = editHoldForm.bagNo.trim();
+    const cleanNotes = editHoldForm.notes.trim();
+
+    try {
+      try {
+        const res = await axios.post(`${API_BASE}/api/pending-tags/update-customer-hold`, {
+          holdBatchId: editingHoldBag.batchId,
+          customerName: cleanName,
+          customerPhone: cleanPhone,
+          bagNo: cleanBagNo,
+          notes: cleanNotes
+        });
+        await assertApiSuccess(res);
+        await fetchTags();
+      } catch (apiErr) {
+        if (db) {
+          const docRef = doc(db, 'stores', targetStoreId, 'data', 'pending_tags');
+          const snap = await getDoc(docRef);
+          if (snap.exists()) {
+            const list = snap.data().tags || [];
+            const updated = list.map(t => (t.holdBatchId === editingHoldBag.batchId && t.status === 'active') ? {
+              ...t,
+              holdForCustomer: true,
+              holdCustomerName: cleanName,
+              holdCustomerPhone: cleanPhone,
+              holdBagNo: cleanBagNo,
+              holdNotes: cleanNotes,
+              customerName: cleanName,
+              customerPhone: cleanPhone,
+              notes: cleanNotes,
+              updatedAt: now
+            } : t);
+            await setDoc(docRef, { tags: updated, activeCount: updated.filter(x => x.status === 'active').length, lastUpdated: now }, { merge: true });
+            setTags(updated);
+          }
+        } else {
+          throw apiErr;
+        }
+      }
+
+      showToastMsg(`Updated ${cleanBagNo || 'Hold Bag'} for ${cleanName}!`, 'success');
+      setEditingHoldBag(null);
+    } catch (err) {
+      showToastMsg('Failed to update hold bag: ' + (err.response?.data?.error || err.message), 'error');
+    } finally {
+      setSavingEditBag(false);
+    }
+  };
+
+  // --- Send Polite Customer Hold WhatsApp Reminder / Bag Summary ---
+  const handleWhatsAppHoldCustomer = (bag) => {
+    const cleanPhone = String(bag?.customerPhone || '').replace(/[^0-9]/g, '').slice(-10);
+    if (cleanPhone.length !== 10) {
+      showToastMsg('Please add a valid 10-digit customer mobile number first (use Edit Bag).', 'error');
+      return;
+    }
+    const itemsText = (bag.tags || [])
+      .map((t, i) => `${i + 1}. *${t.articleName || t.articleNo}* (Size ${t.size || 'Free'}) — MRP ₹${Number(t.mrp || 0).toLocaleString('en-IN')}`)
+      .join('\n');
+    const message =
+      `Hello *${bag.customerName || 'Valued Guest'}*! 👋\n\n` +
+      `Your *${bag.bagNo ? `Bag #${bag.bagNo}` : 'Customer Hold Bag'}* (${bag.count} garment${bag.count > 1 ? 's' : ''}) is safely reserved at *${activeStoreDisplay}*:\n\n` +
+      `${itemsText}\n\n` +
+      `💰 *Total MRP:* ₹${Number(bag.totalMrp || 0).toLocaleString('en-IN')}\n` +
+      `Let us know whenever you're ready for checkout or trial! 😊`;
+
+    try {
+      navigator.clipboard?.writeText(message).catch(() => {});
+    } catch (e) {}
+    try {
+      window.open(`https://wa.me/91${cleanPhone}?text=${encodeURIComponent(message)}`, '_blank');
+    } catch (e) {}
+    showToastMsg(`Opened WhatsApp for ${bag.customerName} (${cleanPhone}) & copied summary!`, 'success');
   };
 
   // --- Bill All Tags in Customer Hold ---
   const handleBillCustomerHold = async (batch, mode = 'speed_billing') => {
     if (!batch || !batch.tags || batch.tags.length === 0) return;
-
-    // Track in local hold bag history
-    setHoldBagHistory(prev => [{
-      ...batch,
-      billedAt: new Date().toISOString(),
-      action: 'billed'
-    }, ...prev].slice(0, 50));
 
     if (mode === 'speed_billing') {
       handleBillInSpeedBilling(batch.tags, 'b1g2', {
@@ -705,14 +903,14 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
       return;
     }
 
-    const billNo = window.prompt(`Enter Bill No for ${batch.customerName}'s hold:`, 'HOLD-' + (batch.bagNo || 'COMBO'));
-    if (billNo === null) return;
+    const billNo = window.prompt(`Enter RPD / POS Bill No for ${batch.customerName}'s hold:`, 'HOLD-' + (batch.bagNo || 'COMBO'));
+    if (billNo === null || !billNo.trim()) return;
 
     try {
       try {
         const res = await axios.post(`${API_BASE}/api/pending-tags/bill-customer-hold`, {
           holdBatchId: batch.batchId,
-          billNo
+          billNo: billNo.trim()
         });
         await assertApiSuccess(res);
         fetchTags();
@@ -726,7 +924,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
             const updated = list.map(t => (t.holdBatchId === batch.batchId && t.status === 'active') ? {
               ...t,
               status: 'billed',
-              billedInBillNo: billNo,
+              billedInBillNo: billNo.trim(),
               billedAt: now,
               autoResolved: false,
               resolvedAt: now,
@@ -740,7 +938,13 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         }
       }
 
-      showToastMsg(`Marked ${batch.tags.length} tag(s) as billed in ${billNo}!`, 'success');
+      appendHoldBagHistory({
+        ...batch,
+        billNo: billNo.trim(),
+        billedAt: new Date().toISOString(),
+        action: 'billed'
+      });
+      showToastMsg(`Marked ${batch.tags.length} tag(s) as billed in ${billNo.trim()}!`, 'success');
     } catch (err) {
       showToastMsg('Failed to bill hold: ' + err.message, 'error');
     }
@@ -759,7 +963,35 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
 
     const activeExisting = tags.find(t => t.status === 'active' && isBarcodeDuplicate(t.barcode, candidate));
     if (activeExisting) {
-      setNewBagScanError(`Active Duplicate: Barcode "${candidate}" is already active on the rack (Tag #${activeExisting.id}, ${activeExisting.articleName})!`);
+      if (activeExisting.holdForCustomer) {
+        const holder = activeExisting.holdCustomerName || 'another customer';
+        const bagLabel = activeExisting.holdBagNo ? `Bag #${activeExisting.holdBagNo}` : 'another hold bag';
+        setNewBagScanError(`Already Held: Barcode "${candidate}" is currently in ${bagLabel} (${holder})!`);
+        return;
+      }
+
+      // Existing general counter rack tag: auto-pull straight into this new customer hold bag
+      const rackBagItem = {
+        id: 'rack_' + activeExisting.id,
+        existingRackTagId: activeExisting.id,
+        fromRack: true,
+        barcode: activeExisting.barcode || candidate,
+        articleNo: activeExisting.articleNo || candidate,
+        articleName: activeExisting.articleName || 'Cobb Apparel Item',
+        size: activeExisting.size || 'Free',
+        color: activeExisting.color || 'Standard',
+        section: activeExisting.section || 'Men Apparel',
+        mrp: Number(activeExisting.mrp) || 0,
+        discountPercent: Number(activeExisting.discountPercent) || 60,
+        soldPrice: Number(activeExisting.soldPrice) || 0,
+        salesperson: activeExisting.salesperson || 'Floor Staff',
+        fromDb: true
+      };
+      setNewBagScannedItems(prev => [rackBagItem, ...prev]);
+      setStagedBagItem(null);
+      setNewBagScanQuery('');
+      setNewBagScanError('');
+      showToastMsg(`Pulled rack garment "${rackBagItem.articleName}" (${rackBagItem.size}) into bag!`, 'success');
       return;
     }
     const unreturnedBilled = tags.find(t => t.status === 'billed' && !t.returnedToStock && isBarcodeDuplicate(t.barcode, candidate));
@@ -817,11 +1049,17 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         fromDb: !!matchedData
       };
 
-      setStagedBagItem(staged);
       if (matchedData) {
-        showToastMsg(`Found details for ${staged.articleName} (MRP ₹${mrpVal}). Review and add to bag.`, 'success');
+        // Auto-add verified DB item directly to the bag for fast 1-step scanning
+        setNewBagScannedItems(prev => [staged, ...prev]);
+        setStagedBagItem(null);
+        setNewBagScanQuery('');
+        setNewBagScanError('');
+        showToastMsg(`Added ${staged.articleName} (${staged.size}) • ₹${mrpVal} to bag!`, 'success');
       } else {
-        setNewBagScanError(`Notice: Item not found in catalog for "${candidate}". Details estimated below. Click "+ Add to Customer Bag" to proceed.`);
+        // Unknown barcode: pause on review card so staff can verify before adding
+        setStagedBagItem(staged);
+        setNewBagScanError(`Notice: Item not found in catalog for "${candidate}". Verify details below and click "+ Add to Customer Bag".`);
       }
     } catch (err) {
       setNewBagScanError('Error searching database: ' + err.message);
@@ -847,85 +1085,117 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
     setNewBagScannedItems(prev => prev.filter(it => it.id !== id));
   };
 
-  // --- Save All Scanned Items as Customer Hold Bag ---
+  // --- Save All Scanned Items as Customer Hold Bag (Atomic Batch) ---
   const handleSaveNewCustomerBag = async () => {
+    if (savingNewBag) return;
     if (!newBagForm.customerName.trim()) {
-      setNewBagScanError('Customer Name is required!');
+      setNewBagScanError('Customer Name is required! Please enter the customer name above.');
       return;
     }
     if (newBagScannedItems.length === 0) {
       setNewBagScanError('Please scan at least one garment into the bag!');
       return;
     }
+    if (stagedBagItem) {
+      setNewBagScanError(`You have an unconfirmed item (${stagedBagItem.barcode}) below. Click "+ Add to Customer Bag" or "Cancel" before saving.`);
+      return;
+    }
 
     const batchId = 'hold_batch_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
     const bagNo = newBagForm.bagNo.trim() || `BAG-${customerHolds.length + 1}`;
+    const cleanPhone = newBagForm.customerPhone.replace(/[^0-9]/g, '').slice(-10);
     const now = new Date().toISOString();
 
-    try {
-      for (const item of newBagScannedItems) {
-        const payload = {
-          barcode: item.barcode,
-          articleNo: item.articleNo,
-          articleName: item.articleName,
-          size: item.size,
-          color: item.color,
-          section: item.section,
-          mrp: item.mrp,
-          discountPercent: item.discountPercent,
-          soldPrice: item.soldPrice,
-          customerName: newBagForm.customerName.trim(),
-          customerPhone: newBagForm.customerPhone.trim(),
-          salesperson: 'Floor Staff',
-          notes: newBagForm.notes.trim(),
-          holdForCustomer: true,
-          holdBatchId: batchId,
-          holdCustomerName: newBagForm.customerName.trim(),
-          holdCustomerPhone: newBagForm.customerPhone.trim(),
-          holdBagNo: bagNo,
-          holdNotes: newBagForm.notes.trim(),
-          holdCreatedAt: now
-        };
+    const sharedHoldMeta = {
+      customerName: newBagForm.customerName.trim(),
+      customerPhone: cleanPhone,
+      salesperson: 'Floor Staff',
+      notes: newBagForm.notes.trim(),
+      holdForCustomer: true,
+      holdBatchId: batchId,
+      holdCustomerName: newBagForm.customerName.trim(),
+      holdCustomerPhone: cleanPhone,
+      holdBagNo: bagNo,
+      holdNotes: newBagForm.notes.trim(),
+      holdCreatedAt: now
+    };
 
-        try {
-          const res = await axios.post(`${API_BASE}/api/pending-tags/add`, payload);
-          await assertApiSuccess(res);
-        } catch (apiErr) {
-          if (apiErr.response?.status === 409 || apiErr.response?.data?.duplicate || apiErr.response?.data?.billed) {
-            throw apiErr;
-          }
-          if (db) {
-            const docRef = doc(db, 'stores', targetStoreId, 'data', 'pending_tags');
-            const snap = await getDoc(docRef);
-            const curTags = snap.exists() ? (snap.data().tags || []) : [];
-            const newEntry = {
-              id: 'ptag_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
-              ...payload,
-              status: 'active',
-              createdAt: now,
-              updatedAt: now,
-              date: now.split('T')[0]
-            };
-            const updated = [...curTags, newEntry];
-            await setDoc(docRef, {
-              tags: updated,
-              activeCount: updated.filter(t => t.status === 'active').length,
-              lastUpdated: now
-            }, { merge: true });
-          } else {
-            throw apiErr;
-          }
+    const existingRackTagIds = newBagScannedItems
+      .filter(it => it.existingRackTagId)
+      .map(it => it.existingRackTagId);
+    const newItemsToCreate = newBagScannedItems
+      .filter(it => !it.existingRackTagId)
+      .map(item => ({
+        barcode: item.barcode,
+        articleNo: item.articleNo,
+        articleName: item.articleName,
+        size: item.size,
+        color: item.color,
+        section: item.section,
+        mrp: item.mrp,
+        discountPercent: item.discountPercent,
+        soldPrice: item.soldPrice
+      }));
+
+    setSavingNewBag(true);
+    setNewBagScanError('');
+
+    try {
+      try {
+        const res = await axios.post(`${API_BASE}/api/pending-tags/batch-add`, {
+          items: newItemsToCreate,
+          existingRackTagIds,
+          shared: sharedHoldMeta
+        });
+        await assertApiSuccess(res);
+      } catch (apiErr) {
+        if (apiErr.response?.status === 409 || apiErr.response?.data?.duplicate || apiErr.response?.data?.billed) {
+          throw apiErr;
+        }
+        if (db) {
+          const docRef = doc(db, 'stores', targetStoreId, 'data', 'pending_tags');
+          const snap = await getDoc(docRef);
+          const curTags = snap.exists() ? (snap.data().tags || []) : [];
+          let updated = curTags.map(t => existingRackTagIds.includes(t.id) ? {
+            ...t,
+            ...sharedHoldMeta,
+            updatedAt: now
+          } : t);
+
+          const addedEntries = newItemsToCreate.map(item => ({
+            id: 'ptag_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+            ...item,
+            ...sharedHoldMeta,
+            status: 'active',
+            createdAt: now,
+            updatedAt: now,
+            date: now.split('T')[0]
+          }));
+          updated = [...addedEntries, ...updated];
+
+          await setDoc(docRef, {
+            tags: updated,
+            activeCount: updated.filter(t => t.status === 'active').length,
+            lastUpdated: now
+          }, { merge: true });
+          setTags(updated);
+        } else {
+          throw apiErr;
         }
       }
 
-      fetchTags();
-      showToastMsg(`Created Bag ${bagNo} for ${newBagForm.customerName} with ${newBagScannedItems.length} garments!`, 'success');
+      await fetchTags();
+      showToastMsg(`Created ${bagNo} for ${newBagForm.customerName.trim()} with ${newBagScannedItems.length} garment(s)!`, 'success');
       setShowNewBagModal(false);
       setNewBagScannedItems([]);
+      setStagedBagItem(null);
+      setNewBagScanQuery('');
       setNewBagForm({ customerName: '', customerPhone: '', bagNo: '', notes: '' });
       setStatusFilter('holds');
     } catch (err) {
-      setNewBagScanError('Failed to save bag: ' + err.message);
+      setNewBagScanError('Failed to save bag: ' + (err.response?.data?.error || err.message));
+    } finally {
+      setSavingNewBag(false);
     }
   };
 
@@ -997,125 +1267,42 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
     }
   };
 
-  // --- Scan New Garment for an Existing Customer Bag ---
-  const handleScanItemForExistingBag = async (e) => {
-    if (e) e.preventDefault();
-    if (!bagToAddItemTo) return;
-    const candidate = addBagScanQuery.trim();
-    if (!candidate) return;
-
-    if (bagToAddItemTo.tags.some(it => isBarcodeDuplicate(it.barcode, candidate))) {
-      setAddBagScanError(`This barcode (${candidate}) is already in this customer bag!`);
-      return;
-    }
-
-    const activeExisting = tags.find(t => t.status === 'active' && isBarcodeDuplicate(t.barcode, candidate));
-    if (activeExisting) {
-      if (activeExisting.holdForCustomer && activeExisting.holdBatchId !== bagToAddItemTo.batchId) {
-        setAddBagScanError(`Already in Another Bag: Barcode "${candidate}" is held in another customer's bag!`);
-        return;
-      }
-      if (!activeExisting.holdForCustomer) {
-        setAddBagStagedItem({
-          ...activeExisting,
-          existingRackTagId: activeExisting.id
-        });
-        showToastMsg(`Found existing rack tag for "${candidate}". Click "+ Confirm & Add" to move into bag.`, 'success');
-        setAddBagScanLoading(false);
-        return;
-      }
-    }
-
-    setAddBagScanLoading(true);
-    setAddBagScanError('');
-    setAddBagStagedItem(null);
-
-    try {
-      let matchedData = null;
-      try {
-        const res = await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(candidate)}&mode=single`, { timeout: 12000 });
-        if (res.data?.isBilled || res.data?.variants?.[0]?.isBilled) {
-          const bInfo = res.data?.billedInfo || res.data?.variants?.[0]?.billedInfo;
-          setAddBagScanError(`Already Billed in POS: Barcode "${candidate}" was billed in Bill #${bInfo?.billNo || 'POS-BILL'}! Cannot add an already billed garment.`);
-          return;
-        }
-        if (res.data?.success && res.data.variants && res.data.variants.length > 0) {
-          matchedData = res.data.variants.find(v => isBarcodeDuplicate(v.barcode, candidate)) || res.data.variants[0];
-        } else if (res.data?.success && res.data.data) {
-          matchedData = res.data.data;
-        }
-      } catch (err) {
-        matchedData = await lookupBarcodeInCloudFallback(candidate, activeStore);
-      }
-
-      const mrpVal = Number(matchedData?.mrp || 2999);
-      const discVal = 60;
-      const soldVal = Math.round(mrpVal * (1 - discVal / 100));
-
-      const staged = {
-        barcode: matchedData?.barcode || candidate,
-        articleNo: matchedData?.articleNo || candidate,
-        articleName: matchedData?.itemName || 'Cobb Apparel Item',
-        size: matchedData?.size || 'Free',
-        color: matchedData?.color || 'Standard',
-        section: matchedData?.sectionName || matchedData?.subSectionName || 'Men Apparel',
-        mrp: mrpVal,
-        discountPercent: discVal,
-        soldPrice: soldVal,
-        salesperson: 'Floor Staff',
-        fromDb: !!matchedData
-      };
-
-      setAddBagStagedItem(staged);
-      if (matchedData) {
-        showToastMsg(`Found "${staged.articleName}" (MRP ₹${mrpVal}). Review and confirm below.`, 'success');
-      } else {
-        setAddBagScanError(`Notice: Item not in catalog for "${candidate}". Details estimated below. Click "+ Confirm & Add" to proceed.`);
-      }
-    } catch (err) {
-      setAddBagScanError('Error searching inventory: ' + err.message);
-    } finally {
-      setAddBagScanLoading(false);
-    }
-  };
-
-  // --- Add Staged Scanned Item to Existing Customer Bag ---
-  const handleAddStagedItemToExistingBag = async () => {
-    if (!addBagStagedItem || !bagToAddItemTo) return;
+  // --- Shared helper: commit a scanned/staged garment into an existing Customer Hold Bag ---
+  const commitItemToExistingBag = async (itemData, targetBag) => {
+    if (!itemData || !targetBag) return;
     setBagMutationLoading(true);
     setAddBagScanError('');
     const now = new Date().toISOString();
 
     try {
-      if (addBagStagedItem.existingRackTagId) {
-        await handleAssignRackTagToExistingBag(addBagStagedItem, bagToAddItemTo);
+      if (itemData.existingRackTagId) {
+        await handleAssignRackTagToExistingBag(itemData, targetBag);
         setAddBagStagedItem(null);
         setAddBagScanQuery('');
-        setBagMutationLoading(false);
         return;
       }
 
       const payload = {
-        barcode: addBagStagedItem.barcode,
-        articleNo: addBagStagedItem.articleNo,
-        articleName: addBagStagedItem.articleName,
-        size: addBagStagedItem.size,
-        color: addBagStagedItem.color,
-        section: addBagStagedItem.section,
-        mrp: addBagStagedItem.mrp,
-        discountPercent: addBagStagedItem.discountPercent,
-        soldPrice: addBagStagedItem.soldPrice,
-        customerName: bagToAddItemTo.customerName,
-        customerPhone: bagToAddItemTo.customerPhone,
+        barcode: itemData.barcode,
+        articleNo: itemData.articleNo,
+        articleName: itemData.articleName,
+        size: itemData.size,
+        color: itemData.color,
+        section: itemData.section,
+        mrp: itemData.mrp,
+        discountPercent: itemData.discountPercent,
+        soldPrice: itemData.soldPrice,
+        customerName: targetBag.customerName,
+        customerPhone: targetBag.customerPhone,
         salesperson: 'Floor Staff',
-        notes: bagToAddItemTo.notes,
+        notes: targetBag.notes,
         holdForCustomer: true,
-        holdBatchId: bagToAddItemTo.batchId,
-        holdCustomerName: bagToAddItemTo.customerName,
-        holdCustomerPhone: bagToAddItemTo.customerPhone,
-        holdBagNo: bagToAddItemTo.bagNo,
-        holdNotes: bagToAddItemTo.notes,
-        holdCreatedAt: bagToAddItemTo.createdAt || now
+        holdBatchId: targetBag.batchId,
+        holdCustomerName: targetBag.customerName,
+        holdCustomerPhone: targetBag.customerPhone,
+        holdBagNo: targetBag.bagNo,
+        holdNotes: targetBag.notes,
+        holdCreatedAt: targetBag.createdAt || now
       };
 
       try {
@@ -1149,15 +1336,103 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         }
       }
 
-      fetchTags();
-      showToastMsg(`Added "${addBagStagedItem.articleName}" to ${bagToAddItemTo.customerName}'s bag!`, 'success');
+      await fetchTags();
+      showToastMsg(`Added "${itemData.articleName}" to ${targetBag.customerName}'s bag!`, 'success');
       setAddBagStagedItem(null);
       setAddBagScanQuery('');
     } catch (err) {
-      setAddBagScanError('Failed to add garment: ' + err.message);
+      setAddBagScanError('Failed to add garment: ' + (err.response?.data?.error || err.message));
     } finally {
       setBagMutationLoading(false);
     }
+  };
+
+  // --- Scan New Garment for an Existing Customer Bag ---
+  const handleScanItemForExistingBag = async (e) => {
+    if (e) e.preventDefault();
+    const targetBag = liveBagToAddItemTo;
+    if (!targetBag) return;
+    const candidate = addBagScanQuery.trim();
+    if (!candidate) return;
+
+    if (targetBag.tags.some(it => isBarcodeDuplicate(it.barcode, candidate))) {
+      setAddBagScanError(`This barcode (${candidate}) is already in this customer bag!`);
+      return;
+    }
+
+    const activeExisting = tags.find(t => t.status === 'active' && isBarcodeDuplicate(t.barcode, candidate));
+    if (activeExisting) {
+      if (activeExisting.holdForCustomer && activeExisting.holdBatchId !== targetBag.batchId) {
+        const holder = activeExisting.holdCustomerName || 'another customer';
+        const bagLabel = activeExisting.holdBagNo ? `Bag #${activeExisting.holdBagNo}` : 'another hold bag';
+        setAddBagScanError(`Already Held: Barcode "${candidate}" is currently in ${bagLabel} (${holder})!`);
+        return;
+      }
+      if (!activeExisting.holdForCustomer) {
+        await commitItemToExistingBag({ ...activeExisting, existingRackTagId: activeExisting.id }, targetBag);
+        return;
+      }
+    }
+
+    setAddBagScanLoading(true);
+    setAddBagScanError('');
+    setAddBagStagedItem(null);
+
+    try {
+      let matchedData = null;
+      try {
+        const res = await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(candidate)}&mode=single`, { timeout: 12000 });
+        if (res.data?.isBilled || res.data?.variants?.[0]?.isBilled) {
+          const bInfo = res.data?.billedInfo || res.data?.variants?.[0]?.billedInfo;
+          setAddBagScanError(`Already Billed in POS: Barcode "${candidate}" was billed in Bill #${bInfo?.billNo || 'POS-BILL'}! Cannot add an already billed garment.`);
+          return;
+        }
+        if (res.data?.success && res.data.variants && res.data.variants.length > 0) {
+          matchedData = res.data.variants.find(v => isBarcodeDuplicate(v.barcode, candidate)) || res.data.variants[0];
+        } else if (res.data?.success && res.data.data) {
+          matchedData = res.data.data;
+        }
+      } catch (err) {
+        matchedData = await lookupBarcodeInCloudFallback(candidate, activeStore);
+      }
+      if (!matchedData) {
+        matchedData = await lookupBarcodeInCloudFallback(candidate, activeStore);
+      }
+
+      const mrpVal = Number(matchedData?.mrp || 2999);
+      const discVal = 60;
+      const soldVal = Math.round(mrpVal * (1 - discVal / 100));
+
+      const staged = {
+        barcode: matchedData?.barcode || candidate,
+        articleNo: matchedData?.articleNo || candidate,
+        articleName: matchedData?.itemName || 'Cobb Apparel Item',
+        size: matchedData?.size || 'Free',
+        color: matchedData?.color || 'Standard',
+        section: matchedData?.sectionName || matchedData?.subSectionName || 'Men Apparel',
+        mrp: mrpVal,
+        discountPercent: discVal,
+        soldPrice: soldVal,
+        salesperson: 'Floor Staff',
+        fromDb: !!matchedData
+      };
+
+      if (matchedData) {
+        await commitItemToExistingBag(staged, targetBag);
+      } else {
+        setAddBagStagedItem(staged);
+        setAddBagScanError(`Notice: Item not in catalog for "${candidate}". Details estimated below. Click "+ Confirm & Add" to proceed.`);
+      }
+    } catch (err) {
+      setAddBagScanError('Error searching inventory: ' + err.message);
+    } finally {
+      setAddBagScanLoading(false);
+    }
+  };
+
+  // --- Add Staged Scanned Item to Existing Customer Bag ---
+  const handleAddStagedItemToExistingBag = async () => {
+    await commitItemToExistingBag(addBagStagedItem, liveBagToAddItemTo);
   };
 
   // --- Assign Existing Rack Tag into Customer Bag ---
@@ -2307,18 +2582,10 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
     showToastMsg(`Updated discount to ${numDisc}% for ${count} tag(s)`, 'success');
   };
 
-  // --- Hold Bag History: Track released bags ---
+  // --- Hold Bag History: Track released bags (only after confirmation succeeds) ---
   const handleReleaseCustomerHoldWithHistory = async (batchId, customerName) => {
-    // Find bag data before releasing for history
-    const bag = customerHolds.find(b => b.batchId === batchId);
-    if (bag) {
-      setHoldBagHistory(prev => [{
-        ...bag,
-        releasedAt: new Date().toISOString(),
-        action: 'released'
-      }, ...prev].slice(0, 50)); // Keep last 50
-    }
-    await handleReleaseCustomerHold(batchId, customerName);
+    const bag = customerHolds.find(b => b.batchId === batchId) || null;
+    await handleReleaseCustomerHold(batchId, customerName, bag);
   };
 
   // --- Mark Tag as Billed (Manual Settlement) ---
@@ -2781,18 +3048,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
 
               <button
                 type="button"
-                onClick={() => {
-                  setNewBagForm({
-                    customerName: '',
-                    customerPhone: '',
-                    bagNo: `BAG-${customerHolds.length + 1}`,
-                    notes: ''
-                  });
-                  setNewBagScannedItems([]);
-                  setNewBagScanQuery('');
-                  setNewBagScanError('');
-                  setShowNewBagModal(true);
-                }}
+                onClick={openNewHoldBagModal}
                 className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white text-xs font-bold shadow-lg shadow-purple-500/25 transition-all active:scale-95"
                 title="Create a dedicated hold bag and scan multiple tags directly for a specific customer"
               >
@@ -3246,23 +3502,12 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                 title="View log of past released or billed customer hold bags"
               >
                 <Clock className="w-3.5 h-3.5" />
-                <span>Bag History {holdBagHistory.length > 0 ? `(${holdBagHistory.length})` : ''}</span>
+                <span>Bag History {combinedHoldBagHistory.length > 0 ? `(${combinedHoldBagHistory.length})` : ''}</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  setNewBagForm({
-                    customerName: '',
-                    customerPhone: '',
-                    bagNo: `BAG-${customerHolds.length + 1}`,
-                    notes: ''
-                  });
-                  setNewBagScannedItems([]);
-                  setNewBagScanQuery('');
-                  setNewBagScanError('');
-                  setShowNewBagModal(true);
-                }}
+                onClick={openNewHoldBagModal}
                 className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-purple-500/20 active:scale-95 transition-all shrink-0"
               >
                 <Plus className="w-4 h-4" />
@@ -3278,7 +3523,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                 <div className="flex items-center gap-2">
                   <Clock className="w-4 h-4 text-purple-400" />
                   <span className="text-xs font-bold text-purple-200 uppercase tracking-wide">
-                    Recent Customer Hold Bag History ({holdBagHistory.length})
+                    Recent Customer Hold Bag History ({combinedHoldBagHistory.length})
                   </span>
                 </div>
                 <button
@@ -3290,24 +3535,24 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                 </button>
               </div>
 
-              {holdBagHistory.length === 0 ? (
+              {combinedHoldBagHistory.length === 0 ? (
                 <div className="py-6 text-center text-xs text-slate-500">
-                  No completed or released bags in this session yet. Released or billed bags will be archived here.
+                  No completed or released bags yet. Released or billed bags will be archived here.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {holdBagHistory.map((hb, idx) => (
-                    <div key={idx} className="p-3 rounded-xl bg-slate-800/80 border border-slate-700/80 text-xs space-y-2">
+                  {combinedHoldBagHistory.map((hb, idx) => (
+                    <div key={hb.batchId + '_' + idx} className="p-3 rounded-xl bg-slate-800/80 border border-slate-700/80 text-xs space-y-2">
                       <div className="flex items-start justify-between">
                         <div>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-bold text-white">{hb.bagNo || 'BAG'}</span>
                             <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
                               hb.action === 'billed'
                                 ? 'bg-emerald-500/20 text-emerald-300'
                                 : 'bg-slate-700 text-slate-300'
                             }`}>
-                              {hb.action === 'billed' ? '✅ Billed in POS' : '↩️ Released to Rack'}
+                              {hb.action === 'billed' ? `✅ Billed${hb.billNo ? ` (${hb.billNo})` : ''}` : '↩️ Released to Rack'}
                             </span>
                           </div>
                           <div className="text-slate-300 font-semibold mt-0.5">{hb.customerName}</div>
@@ -3319,7 +3564,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                         </div>
                       </div>
                       <div className="text-[10px] text-slate-500 border-t border-slate-700/60 pt-1">
-                        Archived: {new Date(hb.billedAt || hb.releasedAt || Date.now()).toLocaleTimeString('en-IN')}
+                        Archived: {new Date(hb.billedAt || hb.releasedAt || Date.now()).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}
                       </div>
                     </div>
                   ))}
@@ -3339,18 +3584,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
               </p>
               <button
                 type="button"
-                onClick={() => {
-                  setNewBagForm({
-                    customerName: '',
-                    customerPhone: '',
-                    bagNo: 'BAG-1',
-                    notes: ''
-                  });
-                  setNewBagScannedItems([]);
-                  setNewBagScanQuery('');
-                  setNewBagScanError('');
-                  setShowNewBagModal(true);
-                }}
+                onClick={openNewHoldBagModal}
                 className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition-all shadow-md"
               >
                 + Create First Customer Hold Bag
@@ -3358,7 +3592,9 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {customerHolds.map((bag) => (
+              {customerHolds.map((bag) => {
+                const aging = getAgingInfo(bag.createdAt);
+                return (
                 <div
                   key={bag.batchId}
                   className="p-5 rounded-2xl border border-red-500/25 bg-[#0D0E12] shadow-xl hover:border-red-500/40 transition-all flex flex-col justify-between space-y-4"
@@ -3367,18 +3603,33 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                     {/* Header */}
                     <div className="flex items-start justify-between gap-2 border-b border-white/8 pb-3">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="px-2.5 py-0.5 rounded-md text-xs font-black bg-red-600 text-white shadow-xs">
                             {bag.bagNo ? `BAG #${bag.bagNo}` : 'HOLD BAG'}
                           </span>
+                          {aging.label && (
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${aging.colorClass}`}>
+                              {aging.label}
+                            </span>
+                          )}
                           <span className="text-xs font-semibold text-slate-400">
                             {new Date(bag.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
                           </span>
                         </div>
-                        <h4 className="text-base font-extrabold text-white mt-1.5 flex items-center gap-1.5">
-                          <User className="w-4 h-4 text-red-500" />
-                          <span>{bag.customerName}</span>
-                        </h4>
+                        <div className="flex items-center gap-1.5 mt-1.5">
+                          <h4 className="text-base font-extrabold text-white flex items-center gap-1.5">
+                            <User className="w-4 h-4 text-red-500" />
+                            <span>{bag.customerName}</span>
+                          </h4>
+                          <button
+                            type="button"
+                            onClick={() => openEditHoldBagModal(bag)}
+                            className="p-1 rounded-lg text-slate-500 hover:text-amber-400 hover:bg-white/5 transition-colors"
+                            title="Edit customer name, phone, bag #, or notes"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                         {bag.customerPhone && (
                           <div className="text-xs text-slate-400 flex items-center gap-1 mt-0.5">
                             <Phone className="w-3 h-3 text-slate-400" />
@@ -3473,15 +3724,24 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                   </div>
 
                   {/* Actions Footer */}
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => handleBillCustomerHold(bag, 'speed_billing')}
-                      className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 active:scale-95 transition-all"
+                      className="flex-1 min-w-[115px] py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 active:scale-95 transition-all"
                       title="Send all garments of this customer directly to Speed Billing POS under B1G2"
                     >
                       <Zap className="w-3.5 h-3.5 fill-current" />
                       <span>Bill This Bag</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleBillCustomerHold(bag, 'manual')}
+                      className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-emerald-500/20 hover:text-emerald-400 text-slate-700 dark:text-slate-200 transition-colors"
+                      title="Mark bag as already billed in RPD / POS (enter Bill No)"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
                     </button>
 
                     <button
@@ -3493,11 +3753,22 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                       <Printer className="w-4 h-4" />
                     </button>
 
+                    {bag.customerPhone && (
+                      <button
+                        type="button"
+                        onClick={() => handleWhatsAppHoldCustomer(bag)}
+                        className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-emerald-500/20 hover:text-emerald-400 text-emerald-500 transition-colors"
+                        title={`Send polite hold reminder to customer on WhatsApp (${bag.customerPhone})`}
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => handleCopyAllWhatsApp(bag.tags)}
-                      className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-emerald-500/20 hover:text-emerald-500 text-slate-700 dark:text-slate-200 transition-colors"
-                      title="Copy WhatsApp brief for this customer bag (8708788707)"
+                      className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-500/20 hover:text-blue-400 text-slate-700 dark:text-slate-200 transition-colors"
+                      title="Copy WhatsApp brief for internal store group (8708788707)"
                     >
                       <Copy className="w-4 h-4" />
                     </button>
@@ -3512,14 +3783,16 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
       )}
 
-      {/* Main Tags List */}
-      {/* Main Tags List */}
+      {/* Main Tags List (hidden in Customer Hold Bags vault view to prevent duplicate listing) */}
+      {statusFilter !== 'holds' && (
+      <>
       {loading ? (
         <div className="py-20 text-center text-slate-400 text-sm">
           <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-rose-500" />
@@ -4064,6 +4337,8 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         itemLabel="tags"
         className="mt-4"
       />
+      </>
+      )}
 
       {/* Floating Bottom Action Dock for Multi-Tag Speed Billing */}
       {selectedTagIds.length > 0 && (
@@ -6279,7 +6554,10 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                     required
                     placeholder="e.g. Amit Singla"
                     value={newBagForm.customerName}
-                    onChange={(e) => setNewBagForm({ ...newBagForm, customerName: e.target.value })}
+                    onChange={(e) => {
+                      setNewBagForm({ ...newBagForm, customerName: e.target.value });
+                      if (newBagScanError) setNewBagScanError('');
+                    }}
                     className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
                   />
                 </div>
@@ -6309,11 +6587,11 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                 </div>
               </div>
 
-              {/* Barcode Scanner Input with Two-Step DB Verification */}
+              {/* Barcode Scanner Input with Instant DB & Rack Verification */}
               <form onSubmit={handleFetchItemForNewBag} className="space-y-2 pt-1">
-                <label className="text-xs font-bold text-purple-700 dark:text-purple-300 flex items-center justify-between">
-                  <span>Enter Barcode Number to Add Garment:</span>
-                  <span className="text-[10px] text-slate-400">Step 1: Enter Barcode &gt; Step 2: Get DB Details &gt; Step 3: Add to Bag</span>
+                <label className="text-xs font-bold text-purple-700 dark:text-purple-300 flex items-center justify-between flex-wrap gap-1">
+                  <span>Scan / Enter Barcode to Add Garment:</span>
+                  <span className="text-[10px] text-slate-400">Verified DB &amp; counter rack garments auto-add on Enter</span>
                 </label>
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1">
@@ -6335,10 +6613,10 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                     type="submit"
                     disabled={newBagScanLoading || !newBagScanQuery.trim()}
                     className="px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold text-xs flex items-center gap-1.5 active:scale-95 transition-all shadow-md shadow-purple-500/20 shrink-0"
-                    title="Get Garment Details from Database"
+                    title="Lookup Barcode & Add to Bag"
                   >
                     {newBagScanLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                    <span>Get Item Details from Database</span>
+                    <span>Scan &amp; Add</span>
                   </button>
                 </div>
                 {newBagScanError && (
@@ -6430,8 +6708,13 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                             {idx + 1}
                           </span>
                           <div>
-                            <div className="font-bold text-slate-900 dark:text-white">
-                              {item.articleName} ({item.articleNo})
+                            <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 flex-wrap">
+                              <span>{item.articleName} ({item.articleNo})</span>
+                              {item.fromRack && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-600 dark:text-amber-300 text-[9px] font-black uppercase">
+                                  From Rack
+                                </span>
+                              )}
                             </div>
                             <div className="text-[10px] text-slate-400 font-mono">
                               Barcode: {item.barcode} • Size: {item.size} • Color: {item.color}
@@ -6480,10 +6763,11 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                 <button
                   type="button"
                   onClick={handleSaveNewCustomerBag}
-                  disabled={newBagScannedItems.length === 0}
-                  className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-purple-500/25 active:scale-95 transition-all"
+                  disabled={newBagScannedItems.length === 0 || savingNewBag}
+                  className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-purple-500/25 active:scale-95 transition-all flex items-center gap-1.5"
                 >
-                  Save & Hold Bag ({newBagScannedItems.length})
+                  {savingNewBag && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{savingNewBag ? 'Saving Bag...' : `Save & Hold Bag (${newBagScannedItems.length})`}</span>
                 </button>
               </div>
             </div>
@@ -6568,7 +6852,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
       )}
 
       {/* --- ADD ITEMS TO CUSTOMER BAG MODAL --- */}
-      {bagToAddItemTo && (
+      {liveBagToAddItemTo && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
           <div className="w-full max-w-2xl bg-[#0D0E12] border border-red-500/30 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
             {/* Header */}
@@ -6579,10 +6863,10 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                 </div>
                 <div>
                   <h3 className="font-black text-base text-white">
-                    Add Garments to Bag #{bagToAddItemTo.bagNo || 'HOLD'}
+                    Add Garments to Bag #{liveBagToAddItemTo.bagNo || 'HOLD'}
                   </h3>
                   <p className="text-xs text-red-400 font-semibold mt-0.5">
-                    Customer: {bagToAddItemTo.customerName} {bagToAddItemTo.customerPhone ? `(${bagToAddItemTo.customerPhone})` : ''} • Currently {bagToAddItemTo.tags.length} garments
+                    Customer: {liveBagToAddItemTo.customerName} {liveBagToAddItemTo.customerPhone ? `(${liveBagToAddItemTo.customerPhone})` : ''} • Currently {liveBagToAddItemTo.tags.length} garments
                   </p>
                 </div>
               </div>
@@ -6688,7 +6972,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                         className="w-full py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-extrabold text-xs flex items-center justify-center gap-2 shadow-lg shadow-red-600/30 transition-all active:scale-98"
                       >
                         {bagMutationLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                        <span>+ Confirm & Add into Bag #{bagToAddItemTo.bagNo}</span>
+                        <span>+ Confirm & Add into Bag #{liveBagToAddItemTo.bagNo}</span>
                       </button>
                     </div>
                   )}
@@ -6732,7 +7016,7 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
                           <button
                             type="button"
                             disabled={bagMutationLoading}
-                            onClick={() => handleAssignRackTagToExistingBag(tag, bagToAddItemTo)}
+                            onClick={() => handleAssignRackTagToExistingBag(tag, liveBagToAddItemTo)}
                             className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold flex items-center gap-1 shrink-0 transition-all active:scale-95 shadow-sm"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -6760,6 +7044,89 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
         </div>
       )}
 
+      {/* --- EDIT CUSTOMER HOLD BAG MODAL --- */}
+      {editingHoldBag && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-amber-500/30 rounded-3xl shadow-2xl overflow-hidden">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-amber-500" />
+                <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                  Edit Customer Hold Bag ({editingHoldBag.count} pcs)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingHoldBag(null)}
+                className="p-1 rounded-full text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateCustomerHold} className="p-5 space-y-3.5">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Customer Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={editHoldForm.customerName}
+                  onChange={(e) => setEditHoldForm(f => ({ ...f, customerName: e.target.value }))}
+                  className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Mobile Number</label>
+                  <input
+                    type="tel"
+                    placeholder="10-digit mobile"
+                    value={editHoldForm.customerPhone}
+                    onChange={(e) => setEditHoldForm(f => ({ ...f, customerPhone: e.target.value }))}
+                    className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Bag / Token #</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. BAG-1"
+                    value={editHoldForm.bagNo}
+                    onChange={(e) => setEditHoldForm(f => ({ ...f, bagNo: e.target.value }))}
+                    className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Notes</label>
+                <input
+                  type="text"
+                  placeholder="Optional hold note"
+                  value={editHoldForm.notes}
+                  onChange={(e) => setEditHoldForm(f => ({ ...f, notes: e.target.value }))}
+                  className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingHoldBag(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEditBag}
+                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 font-black text-xs shadow-md active:scale-95 transition-all"
+                >
+                  {savingEditBag ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* --- CUSTOMER HOLD BAG THERMAL PRINT SLIP MODAL --- */}
       {customerBagModalData && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -6783,8 +7150,8 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
             <div className="p-4 overflow-y-auto flex-1 bg-slate-50 dark:bg-slate-950">
               <div className="p-4 rounded-xl bg-white text-black font-mono text-xs border border-slate-300 shadow-sm space-y-2">
                 <div className="text-center border-b border-black pb-2">
-                  <div className="font-black text-sm">COBB STORE • PUNDRI</div>
-                  <div className="text-[10px]">GOYAL - HOUSE OF FASHION</div>
+                  <div className="font-black text-sm">{activeStoreDisplay}</div>
+                  <div className="text-[10px]">{activeStoreBrand.toUpperCase()}</div>
                   <div className="font-black mt-1 text-xs uppercase">💼 CUSTOMER HOLD BAG SLIP</div>
                   <div className="text-sm font-black mt-1">
                     {customerBagModalData.bagNo ? `BAG #${customerBagModalData.bagNo}` : 'CUSTOMER HOLD'}
@@ -6837,25 +7204,47 @@ export default function PendingTagsTab({ darkMode, activeStore = 'DEMO_STORE_001
               </div>
             </div>
 
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 bg-white dark:bg-slate-900">
-              <button
-                type="button"
-                onClick={() => setCustomerBagModalData(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerCustomerHoldBagPrint(customerBagModalData);
-                  showToastMsg('Printed customer hold slip!', 'success');
-                }}
-                className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-purple-500/25 active:scale-95 transition-all"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Print Slip (58mm/80mm)</span>
-              </button>
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-white dark:bg-slate-900 flex-wrap">
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-[11px] font-bold">
+                {['58mm', '80mm'].map(sz => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setBagPrintPaperSize(sz)}
+                    className={`px-2.5 py-1 rounded-lg transition-all ${
+                      bagPrintPaperSize === sz
+                        ? 'bg-purple-600 text-white shadow-xs'
+                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCustomerBagModalData(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerCustomerHoldBagPrint(customerBagModalData, {
+                      paperSize: bagPrintPaperSize,
+                      storeName: activeStoreBrand,
+                      storeBranch: activeStoreDisplay
+                    });
+                    showToastMsg(`Printed ${bagPrintPaperSize} customer hold slip!`, 'success');
+                  }}
+                  className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-purple-500/25 active:scale-95 transition-all"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Print Slip ({bagPrintPaperSize})</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

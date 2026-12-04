@@ -419,7 +419,9 @@ describe('PendingTagsTab - Duplicate Barcode Prevention', () => {
       });
     });
 
-    it('fetches item details from database and allows adding to bag in Customer Hold Bag modal', async () => {
+    it('auto-adds DB-verified & counter rack items into Customer Hold Bag and saves atomically via batch-add', async () => {
+      axios.post.mockResolvedValue({ data: { success: true } });
+
       render(<PendingTagsTab />);
 
       await waitFor(() => {
@@ -433,28 +435,143 @@ describe('PendingTagsTab - Duplicate Barcode Prevention', () => {
         expect(screen.getByText(/Create Customer Hold Bag \(Direct Scan\)/i)).toBeDefined();
       });
 
-      // Enter barcode in new bag scanner input
+      // Fill customer name
+      const custInput = screen.getByPlaceholderText(/e\.g\. Amit Singla/i);
+      fireEvent.change(custInput, { target: { value: 'Rohan Mehta' } });
+
+      // 1. Scan verified DB barcode -> should auto-add directly to bag
       const scanInput = screen.getByPlaceholderText(/Scan barcode or type article \/ SKU/i);
       fireEvent.change(scanInput, { target: { value: '8901234000' } });
 
-      // Click Get Item Details from Database button
-      const getDbDetailsBtn = screen.getByRole('button', { name: /Get Item Details from Database/i });
-      fireEvent.click(getDbDetailsBtn);
+      const scanBtn = screen.getByRole('button', { name: /Scan & Add/i });
+      fireEvent.click(scanBtn);
 
-      // Verify staged item review card appears
-      await waitFor(() => {
-        expect(screen.getByText(/Item Details Retrieved from Database/i)).toBeDefined();
-        expect(screen.getByText(/\+ Add This Verified Item to Customer Bag/i)).toBeDefined();
-      });
-
-      // Click "+ Add This Verified Item to Customer Bag"
-      const addVerifiedBtn = screen.getByRole('button', { name: /\+ Add This Verified Item to Customer Bag/i });
-      fireEvent.click(addVerifiedBtn);
-
-      // Item should be moved into bag garments table
       await waitFor(() => {
         expect(screen.getByText(/Garments in this Bag \(1\)/i)).toBeDefined();
+        expect(screen.getByText(/Cobb Premium Cotton Shirt \(CFS-7788\)/i)).toBeDefined();
       });
+
+      // 2. Scan existing counter rack barcode ('0080727340') -> should auto-pull with "From Rack" badge
+      fireEvent.change(scanInput, { target: { value: '0080727340' } });
+      fireEvent.click(scanBtn);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Garments in this Bag \(2\)/i)).toBeDefined();
+        expect(screen.getByText(/From Rack/i)).toBeDefined();
+      });
+
+      // 3. Save bag -> should send one atomic batch-add call with new item + existingRackTagIds
+      const saveBtn = screen.getByRole('button', { name: /Save & Hold Bag \(2\)/i });
+      fireEvent.click(saveBtn);
+
+      await waitFor(() => {
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining('/api/pending-tags/batch-add'),
+          expect.objectContaining({
+            existingRackTagIds: ['ptag_001'],
+            items: expect.arrayContaining([
+              expect.objectContaining({ barcode: '8901234000' })
+            ]),
+            shared: expect.objectContaining({
+              holdForCustomer: true,
+              holdCustomerName: 'Rohan Mehta'
+            })
+          })
+        );
+      });
+    });
+
+    it('hides duplicate main pending tags table when Customer Hold Vault view is active', async () => {
+      render(<PendingTagsTab />);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Customer Hold Bags/i)).toBeDefined();
+      });
+
+      // Switch to Customer Hold Bags view
+      fireEvent.click(screen.getByText(/Customer Hold Bags/i));
+
+      await waitFor(() => {
+        expect(screen.getByText(/Customer Hold Vault/i)).toBeDefined();
+      });
+
+      // Generic table header "TAG MRP" should not render redundantly below hold cards
+      expect(screen.queryByText('TAG MRP')).toBeNull();
+    });
+
+    it('passes bag customerName and customerPhone to Speed Billing and supports Edit Bag + Mark Billed without false history on release cancel', async () => {
+      axios.post.mockResolvedValue({ data: { success: true } });
+      const onOpenSpeedBilling = vi.fn();
+      const confirmMock = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const promptMock = vi.spyOn(window, 'prompt').mockReturnValue('RPD-9012');
+
+      render(<PendingTagsTab onOpenSpeedBilling={onOpenSpeedBilling} />);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Customer Hold Bags/i)).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByText(/Customer Hold Bags/i));
+
+      await waitFor(() => {
+        expect(screen.getByText('Rajesh Sharma')).toBeDefined();
+      });
+
+      // 1. Cancel Release -> Bag History should stay 0 (no false entry)
+      const releaseBtn = screen.getByTitle(/Release tags back to general pending rack/i);
+      fireEvent.click(releaseBtn);
+      expect(confirmMock).toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: /^Bag History$/i })).toBeDefined();
+
+      // 2. Bill This Bag -> Speed Billing receives hold customer name & phone
+      const billBagBtn = screen.getByRole('button', { name: /Bill This Bag/i });
+      fireEvent.click(billBagBtn);
+      expect(onOpenSpeedBilling).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customerName: 'Rajesh Sharma',
+          customerPhone: '9876543210'
+        })
+      );
+
+      // 3. Edit Bag Details -> calls /api/pending-tags/update-customer-hold
+      const editBtn = screen.getByTitle(/Edit customer name, phone, bag #, or notes/i);
+      fireEvent.click(editBtn);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Edit Customer Hold Bag/i)).toBeDefined();
+      });
+
+      const bagInput = screen.getByDisplayValue('BAG-1');
+      fireEvent.change(bagInput, { target: { value: 'BAG-99' } });
+      fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+
+      await waitFor(() => {
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining('/api/pending-tags/update-customer-hold'),
+          expect.objectContaining({
+            holdBatchId: 'batch_test_1',
+            customerName: 'Rajesh Sharma',
+            bagNo: 'BAG-99'
+          })
+        );
+      });
+
+      // 4. Mark Billed -> calls /api/pending-tags/bill-customer-hold with entered bill no
+      const markBilledBtn = screen.getByTitle(/Mark bag as already billed in RPD \/ POS/i);
+      fireEvent.click(markBilledBtn);
+
+      await waitFor(() => {
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining('/api/pending-tags/bill-customer-hold'),
+          expect.objectContaining({
+            holdBatchId: 'batch_test_1',
+            billNo: 'RPD-9012'
+          })
+        );
+      });
+
+      confirmMock.mockRestore();
+      promptMock.mockRestore();
     });
 
     it('renders Copy All (WhatsApp) button and opens preview modal with formatted brief for 8708788707', async () => {

@@ -3,6 +3,7 @@ const router = express.Router();
 const fs = require('fs');
 const path = require('path');
 const { sql } = require('../db');
+const { resolveStoreIdentity } = require('../store_identity');
 
 const CONFIG_FILE = path.join(__dirname, '..', 'staff_config.json');
 const DAILY_DATA_FILE = path.join(__dirname, '..', 'staff_daily_history.json');
@@ -27,7 +28,7 @@ function loadStaffConfig() {
                 printerConfig: {
                     paperWidth: "80mm",
                     storeName: "COBB APPARELS",
-                    address: "Fatehpur Road, Pundri",
+                    address: resolveStoreIdentity().storeLocation,
                     phone: "+91 91381 22820",
                     gstin: "06AABCC1234F1Z5",
                     footerNote: "Thank you for shopping at Cobb! Exchanges accepted within 7 days with tag intact."
@@ -807,6 +808,67 @@ router.get('/leaderboard', async (req, res) => {
     } catch (err) {
         console.error('[StaffRoute] Leaderboard error:', err);
         res.status(500).json({ error: err.message });
+    }
+});
+
+// GET /api/staff - Active showroom salespersons list (for billing counter & cloud sync)
+router.get('/', async (req, res) => {
+    try {
+        const config = loadStaffConfig();
+        const overrides = config.staffOverrides || {};
+        const staffMap = new Map();
+
+        Object.entries(overrides).forEach(([code, ov]) => {
+            if (!ov || ov.isInactive) return;
+            const cleanCode = String(code).trim();
+            staffMap.set(cleanCode, {
+                id: cleanCode,
+                code: cleanCode,
+                name: String(ov.name || `Staff ${cleanCode}`).trim(),
+                role: cleanCode === '0000000' ? 'Billing Counter' : 'Sales Associate',
+                target: Number(ov.target) || Number(config.staffTarget) || DEFAULT_STAFF_TARGET
+            });
+        });
+
+        try {
+            const dbRes = await sql.query(`
+                SELECT RTRIM(EMP_CODE) AS EMP_CODE, RTRIM(EMP_NAME) AS EMP_NAME, ISNULL(INACTIVE, 0) AS INACTIVE
+                FROM EMPLOYEE WITH (NOLOCK)
+            `);
+            for (const row of (dbRes.recordset || [])) {
+                const code = String(row.EMP_CODE || '').trim();
+                const sqlName = String(row.EMP_NAME || '').trim();
+                if (!code || row.INACTIVE) continue;
+                const ov = overrides[code];
+                if (ov && ov.isInactive) continue;
+                if (!staffMap.has(code)) {
+                    staffMap.set(code, {
+                        id: code,
+                        code,
+                        name: (ov && ov.name) || sqlName || (code === '0000000' ? 'Store Direct Billing' : `Staff ${code}`),
+                        role: code === '0000000' ? 'Billing Counter' : 'Sales Associate',
+                        target: Number(ov?.target) || Number(config.staffTarget) || DEFAULT_STAFF_TARGET
+                    });
+                }
+            }
+        } catch (sqlErr) {
+            console.warn('[StaffRoute] SQL EMPLOYEE read note:', sqlErr.message);
+        }
+
+        if (staffMap.size === 0) {
+            staffMap.set('0000000', {
+                id: '0000000',
+                code: '0000000',
+                name: 'Store Direct Billing',
+                role: 'Billing Counter',
+                target: Number(config.staffTarget) || DEFAULT_STAFF_TARGET
+            });
+        }
+
+        res.json({ success: true, staff: Array.from(staffMap.values()) });
+    } catch (err) {
+        console.error('[StaffRoute] GET / error:', err);
+        res.status(500).json({ success: false, error: err.message });
     }
 });
 

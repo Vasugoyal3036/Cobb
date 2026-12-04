@@ -2,8 +2,20 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs');
 const path = require('path');
+const { loadConfig } = require('../config_manager');
 
 const HOLDS_FILE = path.join(__dirname, '..', 'holds.json');
+
+function getStoreLabel() {
+    try {
+        const cfg = loadConfig();
+        const brand = process.env.STORE_NAME || cfg?.firmBrand || cfg?.storeProfile?.storeName || 'Goyal - House Of Fashion';
+        const branch = cfg?.storeProfile?.branch || process.env.STORE_CODE || '';
+        return branch ? `${brand}, ${branch}` : brand;
+    } catch (e) {
+        return process.env.STORE_NAME || 'Goyal - House Of Fashion';
+    }
+}
 
 // --- Atomic read/write helpers ---
 function readHolds() {
@@ -56,7 +68,9 @@ setInterval(() => {
                 hold.reminderSent = true;
                 changed = true;
                 if (sendWhatsApp) {
-                    const msg = `Hello ${hold.customerName}! 👋\n\nYour reserved *${hold.articleName}* (Size ${hold.size}) at Cobb Store is being held until *${expiresAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}* today.\n\nLet us know if you need more time — we'd be happy to assist! 😊\n\n– *Cobb Italy, Pundri*`;
+                    const sizePart = hold.size ? ` (Size ${hold.size})` : '';
+                    const storeLabel = getStoreLabel();
+                    const msg = `Hello ${hold.customerName}! 👋\n\nYour reserved *${hold.articleName}*${sizePart} at ${storeLabel} is being held until *${expiresAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}* today.\n\nLet us know if you need more time — we'd be happy to assist! 😊\n\n– *${storeLabel}*`;
                     sendWhatsApp(hold.customerPhone, msg);
                     console.log(`[HoldDesk] Sent courtesy ping to ${hold.customerPhone}`);
                 }

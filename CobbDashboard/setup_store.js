@@ -57,7 +57,32 @@ GEMINI_MODEL=gemini-3.6-flash
     const envPath = path.join(__dirname, '.env');
     fs.writeFileSync(envPath, envContent, 'utf8');
 
-    console.log('\n✅ Configuration saved to CobbDashboard/.env');
+    const cfgPath = path.join(__dirname, 'store_config.json');
+    let existingCfg = {};
+    if (fs.existsSync(cfgPath)) {
+        try {
+            existingCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+        } catch (e) {}
+    } else {
+        const tmplPath = path.join(__dirname, 'store_config.template.json');
+        if (fs.existsSync(tmplPath)) {
+            try {
+                existingCfg = JSON.parse(fs.readFileSync(tmplPath, 'utf8'));
+            } catch (e) {}
+        }
+    }
+    existingCfg.storeProfile = {
+        ...(existingCfg.storeProfile || {}),
+        storeId,
+        storeName,
+        branch: storeCity,
+        city: storeCity,
+        code: storeCode,
+        location: storeLocation,
+    };
+    fs.writeFileSync(cfgPath, JSON.stringify(existingCfg, null, 2), 'utf8');
+
+    console.log('\n✅ Configuration saved to CobbDashboard/.env and store_config.json');
     console.log(`\nStore Details:`);
     console.log(`- ID: ${storeId}`);
     console.log(`- Name: ${storeName}`);

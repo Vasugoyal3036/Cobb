@@ -2,14 +2,15 @@ import React, { createContext, useContext, useState, useCallback, useEffect } fr
 import { logAuthEvent } from '../utils/auditLogger';
 import { db } from '../utils/firebase';
 import { doc, getDoc, setDoc, updateDoc, collection, onSnapshot } from 'firebase/firestore';
+import { resolveStoreTarget, resolveStoreDocId, HQ_STORE_ID } from '../utils/storeTarget';
 
 export const FIRM_NAME = 'Goyal - House Of Fashion';
 
 export const DEFAULT_STORES = [
   { 
     id: 'DEMO_STORE_001', 
-    name: 'Goyal - House Of Fashion (Pundri Flagship)', 
-    shortName: 'Goyal Pundri', 
+    name: 'Cobb Pundri (Flagship)', 
+    shortName: 'Cobb Pundri', 
     code: 'GHOF-01', 
     brand: 'Goyal - House Of Fashion',
     location: 'Fatehpur Road, Pundri', 
@@ -17,19 +18,19 @@ export const DEFAULT_STORES = [
   },
   { 
     id: 'STORE_NIGDHU_002', 
-    name: 'Goyal - House Of Fashion (Nigdhu Branch)', 
-    shortName: 'Goyal Nigdhu', 
-    code: 'GHOF-02', 
-    brand: 'Goyal - House Of Fashion',
-    location: 'Main Market, Nigdhu', 
+    name: 'Cobb Nigdhu', 
+    shortName: 'Cobb Nigdhu', 
+    code: 'NIGDHU', 
+    brand: 'Cobb',
+    location: 'Opp Gurudwara, Nigdhu', 
     coordinates: { lat: 29.8500, lng: 76.9200 } 
   },
   { 
     id: 'ALL', 
-    name: 'All Stores (Goyal Chain HQ)', 
-    shortName: 'All Goyal Outlets', 
-    code: 'GHOF-ALL', 
-    brand: 'Goyal - House Of Fashion',
+    name: 'All Stores (Cobb Chain HQ)', 
+    shortName: 'All Cobb Outlets', 
+    code: 'COBB-ALL', 
+    brand: FIRM_NAME,
     location: 'Consolidated Chain Telemetry', 
     coordinates: null 
   }
@@ -90,10 +91,20 @@ export const AuthProvider = ({ children }) => {
     } catch (e) {}
   }, []);
 
+  const storeTarget = resolveStoreTarget();
+  const isStoreLocked = storeTarget.isLocked;
+  const isHq = storeTarget.isHq;
   const [storesList, setStoresList] = useState(DEFAULT_STORES);
   const [activeStore, setActiveStore] = useState(() => {
+    if (isStoreLocked) {
+      return storeTarget.storeId;
+    }
     const s = localStorage.getItem('cobb_active_store');
-    if (!s || s === 'STORE_01') return 'DEMO_STORE_001';
+    if (isHq) {
+      return s || HQ_STORE_ID;
+    }
+    if (!s || s === 'STORE_01') return storeTarget.storeId;
+    if (s === 'STORE_02') return 'STORE_NIGDHU_002';
     return s;
   });
 
@@ -164,7 +175,7 @@ export const AuthProvider = ({ children }) => {
     // Security: Automatically lock non-owners out of 'ALL' (Consolidated Multi-Store HQ) view
     if (newRole !== 'owner') {
       setActiveStore(prev => {
-        const locked = (!prev || prev === 'ALL') ? 'DEMO_STORE_001' : prev;
+        const locked = resolveStoreDocId(prev);
         try { localStorage.setItem('cobb_active_store', locked); } catch {}
         return locked;
       });
@@ -181,6 +192,10 @@ export const AuthProvider = ({ children }) => {
   };
 
   const switchStore = (storeId) => {
+    if (isStoreLocked) {
+      console.warn(`[AuthContext] Branch switch disabled: Store is locked to '${storeTarget.storeId}'.`);
+      return false;
+    }
     if (user?.role !== 'owner') {
       console.warn(`[AuthContext] Branch switch blocked: User role '${user?.role}' is restricted to their assigned branch.`);
       return false;
@@ -200,7 +215,7 @@ export const AuthProvider = ({ children }) => {
     if (targetRole === 'owner' || targetRole === 'manager') {
       let customUsers = [];
       try {
-        const accountsRef = doc(db, 'stores', activeStore, 'data', 'accounts');
+        const accountsRef = doc(db, 'stores', resolveStoreDocId(activeStore), 'data', 'accounts');
         const snap = await getDoc(accountsRef);
         if (snap.exists()) {
           customUsers = snap.data().customUsers || [];
@@ -252,7 +267,7 @@ export const AuthProvider = ({ children }) => {
     // Security: Automatically lock non-owners out of 'ALL' view
     if (targetRole !== 'owner') {
       setActiveStore(prev => {
-        const locked = (!prev || prev === 'ALL') ? 'DEMO_STORE_001' : prev;
+        const locked = resolveStoreDocId(prev);
         try { localStorage.setItem('cobb_active_store', locked); } catch {}
         return locked;
       });
@@ -274,7 +289,7 @@ export const AuthProvider = ({ children }) => {
   const loginWithBiometrics = async (username) => {
     let customUsers = [];
     try {
-      const accountsRef = doc(db, 'stores', activeStore, 'data', 'accounts');
+      const accountsRef = doc(db, 'stores', resolveStoreDocId(activeStore), 'data', 'accounts');
       const snap = await getDoc(accountsRef);
       if (snap.exists()) {
         customUsers = snap.data().customUsers || [];
@@ -308,7 +323,7 @@ export const AuthProvider = ({ children }) => {
 
     if (loggedUser.role !== 'owner') {
       setActiveStore(prev => {
-        const locked = (!prev || prev === 'ALL') ? 'DEMO_STORE_001' : prev;
+        const locked = resolveStoreDocId(prev);
         try { localStorage.setItem('cobb_active_store', locked); } catch {}
         return locked;
       });
@@ -349,7 +364,7 @@ export const AuthProvider = ({ children }) => {
 
   const requestAccount = async (accountData) => {
     try {
-      const accountsRef = doc(db, 'stores', activeStore, 'data', 'accounts');
+      const accountsRef = doc(db, 'stores', resolveStoreDocId(activeStore), 'data', 'accounts');
       const snap = await getDoc(accountsRef);
       const pendingUsers = snap.exists() ? (snap.data().pendingUsers || []) : [];
       
@@ -378,6 +393,8 @@ export const AuthProvider = ({ children }) => {
       role: user?.role || 'owner',
       switchRole,
       activeStore,
+      isStoreLocked,
+      isHq,
       switchStore,
       AVAILABLE_STORES: storesList,
       storesList,

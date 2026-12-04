@@ -9,6 +9,7 @@ const net = require('net');
 const { checkPort } = require('./scanner');
 const compression = require('compression');
 const axios = require('axios');
+const { resolveStoreIdentity } = require('./store_identity');
 require('dotenv').config();
 
 const app = express();
@@ -1824,7 +1825,7 @@ async function startGatewayHelper(forceRestart = false) {
     } catch (e) { }
 
     pushGatewayLog(`[${new Date().toLocaleTimeString()}] Auto-spawning WhatsApp Gateway process...`);
-    gatewayProcess = spawn('node', ['server.js'], {
+    gatewayProcess = spawn(process.execPath, ['server.js'], {
         cwd: gatewayDir,
         shell: false, 
         windowsHide: true,
@@ -1921,7 +1922,7 @@ async function restartPosListenerHelper() {
         pythonProcess = null;
     }
     try {
-        execSync('powershell -WindowStyle Hidden -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match \'cobb_pos_listener\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', { windowsHide: true, timeout: 5000 });
+        execSync('powershell -WindowStyle Hidden -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match \'cobb_pos_listener|pos_listener\\.js\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', { windowsHide: true, timeout: 5000 });
     } catch (e) {}
     await new Promise(r => setTimeout(r, 600));
     await startAutomationHelper();
@@ -1949,15 +1950,58 @@ async function restartCloudSyncHelper() {
     return true;
 }
 
+function startNodePosListenerFallback() {
+    const nodeListenerPath = path.join(__dirname, 'pos_listener.js');
+    if (!fs.existsSync(nodeListenerPath)) return false;
+    pushPythonLog(`[${new Date().toLocaleTimeString()}] Starting built-in Node.js POS Receipt Auto-Listener...`);
+    pythonProcess = spawn(process.execPath, [nodeListenerPath], {
+        shell: false,
+        windowsHide: true,
+        cwd: __dirname,
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe']
+    });
+    pythonProcess.stdout.on('data', (d) => {
+        d.toString().split('\n').map(l => l.trim()).filter(Boolean).forEach(l => pushPythonLog(l));
+    });
+    pythonProcess.stderr.on('data', (d) => {
+        d.toString().split('\n').map(l => l.trim()).filter(Boolean).forEach(l => pushPythonLog(`[ERROR] ${l}`));
+    });
+    pythonProcess.on('error', (err) => {
+        pushPythonLog(`[${new Date().toLocaleTimeString()}] Node POS Listener error: ${err.message}`);
+        pythonProcess = null;
+    });
+    pythonProcess.on('close', (code) => {
+        pushPythonLog(`[${new Date().toLocaleTimeString()}] Node POS Listener closed with code ${code}`);
+        pythonProcess = null;
+    });
+    return true;
+}
+
 async function startAutomationHelper() {
     if (pythonProcess && pythonProcess.exitCode === null) return true;
     const isRunning = await isPosListenerRunning();
     if (isRunning) return true;
 
+    const pyExe = getPythonwExecutable();
+    let pythonAvailable = path.isAbsolute(pyExe) ? fs.existsSync(pyExe) : false;
+    if (!pythonAvailable) {
+        try {
+            execSync(`where ${pyExe}`, { stdio: 'ignore', windowsHide: true, timeout: 2000 });
+            pythonAvailable = true;
+        } catch (_) {
+            pythonAvailable = false;
+        }
+    }
+
+    if (!pythonAvailable) {
+        return startNodePosListenerFallback();
+    }
+
     const { scriptPath, cwd } = getListenerScriptPath();
     pushPythonLog(`[${new Date().toLocaleTimeString()}] Auto-spawning Automation Engine Listener silently...`);
     // Use pythonw with stdio: 'ignore' so Windows never creates any console window or pipe EOF
-    pythonProcess = spawn(getPythonwExecutable(), ['-u', scriptPath], {
+    pythonProcess = spawn(pyExe, ['-u', scriptPath], {
         shell: false, 
         windowsHide: true, 
         cwd: cwd,
@@ -1966,6 +2010,7 @@ async function startAutomationHelper() {
     pythonProcess.on('error', (err) => {
         pushPythonLog(`[${new Date().toLocaleTimeString()}] Listener failed to start: ${err.message}`);
         pythonProcess = null;
+        startNodePosListenerFallback();
     });
     pythonProcess.on('close', (code) => {
         pushPythonLog(`[${new Date().toLocaleTimeString()}] Listener closed with code ${code}`);
@@ -2258,7 +2303,10 @@ app.post('/api/automation/send-test', async (req, res) => {
     if (!formattedPhone || formattedPhone.length < 10) {
         return res.status(400).json({ error: 'Invalid phone number format.' });
     }
-    const messageText = `Hello *${customerName || 'Test Customer'}*! 👋\n\nThank you for shopping at *Cobb Pundri* today. We hope you loved our latest collection and had a wonderful experience with us! ✨\n\n-----------------------------------\n📍 *Store Location:*\nhttps://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac\n\n⭐ *Leave us a review:*\nhttps://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew\n-----------------------------------\n\nStay connected with our latest drops:\n📸 *Instagram:* https://www.instagram.com/cobbpundri\n👍 *Facebook:* https://www.facebook.com/share/14ra4KrNJa3/\n\nWarm Regards,\n*Parbhat Goyal*\nCobb Pundri`;
+    const storeIdObj = resolveStoreIdentity();
+    const messageText = storeIdObj.isNigdhu
+        ? `✨ *COBB APPARELS — NIGDHU SHOWROOM* ✨\n━━━━━━━━━━━━━━━━━━━━━━━━\nHello *${customerName || 'Test Customer'}* Ji 🙏\nThank you for visiting *${storeIdObj.storeName}*!\n\n📍 *Showroom:* ${storeIdObj.storeLocation}\n📞 *Store Helpline:* +91 91381 22820\n\nLooking forward to styling you again soon! 👔\nWarm Regards,\n*${storeIdObj.managerName}*`
+        : `Hello *${customerName || 'Test Customer'}*! 👋\n\nThank you for shopping at *${storeIdObj.storeName}* today. We hope you loved our latest collection and had a wonderful experience with us! ✨\n\n-----------------------------------\n📍 *Store Location:*\nhttps://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac\n\n⭐ *Leave us a review:*\n${storeIdObj.googleReviewLink || 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew'}\n-----------------------------------\n\nStay connected with our latest drops:\n📸 *Instagram:* https://www.instagram.com/cobbpundri\n👍 *Facebook:* https://www.facebook.com/share/14ra4KrNJa3/\n\nWarm Regards,\n*${storeIdObj.managerName}*\n${storeIdObj.storeName}`;
 
     try {
         const response = await fetch('http://localhost:3000/send', {
@@ -3040,7 +3088,7 @@ app.get('/api/customers/wardrobe-passport', async (req, res) => {
             `👔 *Closet Collection:* ${purchaseItems.length} curated pieces registered\n` +
             `🎨 *Core Colors:* ${colorSpectrum.slice(0, 3).map(c => c.color).join(', ')}\n\n` +
             `✨ *Stylist Note:* Based on your current wardrobe, pair your Navy Blazer with our new pastel linen collection in Size ${inferredShirtSize}. Visit us to try them on!\n` +
-            `— Cobb Italy Store (Pundri)`;
+            `— ${resolveStoreIdentity().storeName}`;
 
         res.json({
             customer: {
@@ -3309,7 +3357,7 @@ app.get('/api/financials/pnl', async (req, res) => {
             // POS Verified Match Summary
             posReconciliation: {
                 user: 'BILLING_COBB',
-                location: 'ST-COBB APPARELS PVT LTD-PUNDRI',
+                location: `ST-COBB APPARELS PVT LTD-${String(resolveStoreIdentity().storeCode || 'PUNDRI').toUpperCase()}`,
                 totalSale: ltSales,
                 totalSaleWithoutRoundOff: ltSales,
                 totalBills: ltBills,

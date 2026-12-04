@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import axios from 'axios';
+import { resolveStoreDocId } from '../utils/storeTarget';
 import {
   AlertTriangle,
   Plus,
@@ -110,7 +111,7 @@ const sortSizesNaturally = (sizesList) => {
 export default function StaffStockCheckerPage({
   onClose,
   API_BASE = '',
-  activeStore = 'DEMO_STORE_001',
+  activeStore = resolveStoreDocId(),
   darkMode = true
 }) {
   // --- SWISS MINIMALIST BOUTIQUE THEME STATE (Obsidian Black vs Ceramic White) ---
@@ -367,7 +368,7 @@ export default function StaffStockCheckerPage({
         const { db } = await import('../utils/firebase');
         if (db && isMounted) {
           const { doc, onSnapshot } = await import('firebase/firestore');
-          const dRef = doc(db, 'stores', activeStore || 'DEMO_STORE_001', 'data', 'damage_records');
+          const dRef = doc(db, 'stores', resolveStoreDocId(activeStore), 'data', 'damage_records');
           unsub = onSnapshot(dRef, snap => {
             if (snap.exists() && isMounted) {
               const dl = snap.data()?.damages || [];
@@ -404,7 +405,7 @@ export default function StaffStockCheckerPage({
         const { db } = await import('../utils/firebase');
         if (db) {
           const { doc, getDoc } = await import('firebase/firestore');
-          const dRef = doc(db, 'stores', activeStore || 'DEMO_STORE_001', 'data', 'damage_records');
+          const dRef = doc(db, 'stores', resolveStoreDocId(activeStore), 'data', 'damage_records');
           const dSnap = await getDoc(dRef);
           if (dSnap.exists()) {
             const dl = dSnap.data()?.damages || [];
@@ -453,7 +454,7 @@ export default function StaffStockCheckerPage({
         ? `${API_BASE}/api/staff/stock-check?q=${encodeURIComponent(q)}`
         : `/api/staff/stock-check?q=${encodeURIComponent(q)}`;
 
-      const res = await axios.get(endpoint, { timeout: 6000 });
+      const res = await axios.get(endpoint, { timeout: 10000 });
       if (!isJsonObject(res?.data)) {
         throw new Error('Backend returned non-JSON response');
       }
@@ -461,22 +462,33 @@ export default function StaffStockCheckerPage({
       if (res.data.success) {
         applyStockLookupResult(res.data, q);
       } else {
+        // Check cloud cache once in case item is in transit / recently synced on Phone Link
+        try {
+          const cloudData = await lookupStockInCloudFallback(q, activeStore);
+          if (cloudData?.success) {
+            applyStockLookupResult(cloudData, q);
+            return;
+          }
+        } catch { }
         setErrorMsg(res.data.message || `No Cobb article found matching "${q}"`);
         setStockData(null);
         try { playSound('error'); } catch { }
       }
     } catch (err) {
       console.error('[StaffStockCheck Error]', err);
-      try {
-        const fallbackEndpoint = API_BASE
-          ? `${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(q)}`
-          : `/api/inventory/quick-scan?q=${encodeURIComponent(q)}`;
-        const fallbackRes = await axios.get(fallbackEndpoint, { timeout: 6000 });
-        if (isJsonObject(fallbackRes?.data) && fallbackRes.data.success) {
-          applyStockLookupResult(fallbackRes.data, q);
-          return;
-        }
-      } catch { }
+      const isNetworkOrTimeout = !err.response || err.code === 'ECONNABORTED' || err.message === 'Backend returned non-JSON response';
+      if (!isNetworkOrTimeout) {
+        try {
+          const fallbackEndpoint = API_BASE
+            ? `${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(q)}`
+            : `/api/inventory/quick-scan?q=${encodeURIComponent(q)}`;
+          const fallbackRes = await axios.get(fallbackEndpoint, { timeout: 8000 });
+          if (isJsonObject(fallbackRes?.data) && fallbackRes.data.success) {
+            applyStockLookupResult(fallbackRes.data, q);
+            return;
+          }
+        } catch { }
+      }
 
       try {
         const cloudData = await lookupStockInCloudFallback(q, activeStore);
@@ -485,6 +497,19 @@ export default function StaffStockCheckerPage({
           return;
         }
       } catch { }
+
+      if (isNetworkOrTimeout) {
+        try {
+          const fallbackEndpoint = API_BASE
+            ? `${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(q)}`
+            : `/api/inventory/quick-scan?q=${encodeURIComponent(q)}`;
+          const fallbackRes = await axios.get(fallbackEndpoint, { timeout: 6000 });
+          if (isJsonObject(fallbackRes?.data) && fallbackRes.data.success) {
+            applyStockLookupResult(fallbackRes.data, q);
+            return;
+          }
+        } catch { }
+      }
 
       setErrorMsg(err.response?.data?.message || 'Network error looking up barcode. Check connection.');
       setStockData(null);
@@ -555,11 +580,9 @@ export default function StaffStockCheckerPage({
       };
 
       const endpoint = API_BASE ? `${API_BASE}/api/pending-tags/add` : '/api/pending-tags/add';
-      let addedLocally = false;
       try {
         const res = await axios.post(endpoint, payload, { timeout: 5000 });
         if (res.data && typeof res.data === 'object' && res.data.success) {
-          addedLocally = true;
           setShowAddPendingModal(false);
           setPendingSuccessMsg(`Pending tag logged for ${payload.articleNo} (${payload.size})`);
           setTimeout(() => setPendingSuccessMsg(''), 4000);
@@ -567,8 +590,10 @@ export default function StaffStockCheckerPage({
           handleLookup(stockData.articleNo);
           return;
         }
+        throw new Error(res.data?.error || 'Local backend returned unexpected response');
       } catch (localApiErr) {
         console.warn('[StaffStockChecker] Local API fallback to Firestore:', localApiErr.message);
+        throw localApiErr;
       }
     } catch (err) {
       // If backend rejected as duplicate (409) or billed, alert user and do NOT bypass into Firestore
@@ -583,7 +608,7 @@ export default function StaffStockCheckerPage({
         const { db } = await import('../utils/firebase');
         if (db) {
           const { doc, getDoc, setDoc } = await import('firebase/firestore');
-          const ptagRef = doc(db, 'stores', activeStore || 'DEMO_STORE_001', 'data', 'pending_tags');
+          const ptagRef = doc(db, 'stores', resolveStoreDocId(activeStore), 'data', 'pending_tags');
           const ptagSnap = await getDoc(ptagRef);
           let currentTags = [];
           if (ptagSnap.exists()) {
@@ -658,11 +683,12 @@ export default function StaffStockCheckerPage({
       setThermalTagData({ isQuickCategoryMrp: true });
       return;
     }
-    const targetSize = sizeVal || selectedSizeFilter || 'Standard';
-    const targetColor = colorVal || activeColor || 'Standard';
+    const targetSize = sizeVal || (selectedSizeFilter !== 'ALL' ? selectedSizeFilter : (stockData.matchedSize || 'Standard'));
+    const fallbackColor = selectedColorFilter !== 'ALL' ? selectedColorFilter : (stockData.matchedColor || stockData.colors?.[0]?.color || 'Standard');
+    const targetColor = colorVal || fallbackColor;
 
-    let targetBarcode = stockData.scannedBarcode || stockData.articleNo;
-    const colorGrp = (stockData.colorGroups || []).find(cg => cg.color === targetColor);
+    let targetBarcode = stockData.scannedBarcode || stockData.matchedBarcode || stockData.articleNo;
+    const colorGrp = (stockData.colors || []).find(cg => cg.color === targetColor);
     if (colorGrp) {
       const szObj = (colorGrp.sizes || []).find(s => s.size === targetSize);
       if (szObj?.barcode) targetBarcode = szObj.barcode;
@@ -687,11 +713,12 @@ export default function StaffStockCheckerPage({
       setDefectModalData({ barcode: query || '' });
       return;
     }
-    const targetSize = sizeVal || selectedSizeFilter || 'Standard';
-    const targetColor = colorVal || activeColor || 'Standard';
+    const targetSize = sizeVal || (selectedSizeFilter !== 'ALL' ? selectedSizeFilter : (stockData.matchedSize || 'Standard'));
+    const fallbackColor = selectedColorFilter !== 'ALL' ? selectedColorFilter : (stockData.matchedColor || stockData.colors?.[0]?.color || 'Standard');
+    const targetColor = colorVal || fallbackColor;
 
-    let targetBarcode = stockData.scannedBarcode || stockData.articleNo;
-    const colorGrp = (stockData.colorGroups || []).find(cg => cg.color === targetColor);
+    let targetBarcode = stockData.scannedBarcode || stockData.matchedBarcode || stockData.articleNo;
+    const colorGrp = (stockData.colors || []).find(cg => cg.color === targetColor);
     if (colorGrp) {
       const szObj = (colorGrp.sizes || []).find(s => s.size === targetSize);
       if (szObj?.barcode) targetBarcode = szObj.barcode;
@@ -805,7 +832,7 @@ export default function StaffStockCheckerPage({
       setDetectedBadge(null);
       isCodeResolvedRef.current = false;
     }, 1500);
-  }, [stopCamera, handleLookup, scannerMode]);
+  }, [stopCamera, handleLookup, scannerMode, stockData]);
 
   // Instant Manual Trigger for Number OCR
   const handleTriggerOcrCapture = useCallback(async () => {
@@ -1573,7 +1600,7 @@ export default function StaffStockCheckerPage({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setThermalTagModalData({ isQuickCategoryMrp: true })}
+                  onClick={() => setThermalTagData({ isQuickCategoryMrp: true })}
                   className={`px-2.5 py-1 rounded-xl border font-black text-[11px] flex items-center gap-1.5 shadow-xs active:scale-95 transition-all cursor-pointer ${isObsidian
                       ? 'bg-neutral-900 border-neutral-800 text-amber-400 hover:bg-neutral-800'
                       : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
@@ -1628,7 +1655,7 @@ export default function StaffStockCheckerPage({
                   <div className="mt-2.5 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setThermalTagModalData({ isQuickCategoryMrp: true, barcode: query })}
+                      onClick={() => setThermalTagData({ isQuickCategoryMrp: true, barcode: query })}
                       className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all"
                     >
                       <Printer className="w-3.5 h-3.5" />

@@ -35,14 +35,15 @@ import {
 import { db } from '../../utils/firebase';
 import { doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import { useToast } from '../../context/ToastContext';
-import { triggerThermalPrint, DEFAULT_STORE_INFO } from '../../utils/thermalReceipt';
+import { triggerThermalPrint, DEFAULT_STORE_INFO, getStoreReceiptInfo } from '../../utils/thermalReceipt';
+import { getStoreMeta, resolveStoreDocId } from '../../utils/storeTarget';
 
 export default function CustomerKhataLedger({
   API_BASE = 'http://localhost:5000',
-  activeStore = 'DEMO_STORE_001',
+  activeStore = resolveStoreDocId(),
   darkMode = true,
   formatCurrency = (v) => `₹${Number(v || 0).toLocaleString('en-IN')}`,
-  storeInfo = DEFAULT_STORE_INFO
+  storeInfo = getStoreReceiptInfo(resolveStoreDocId(activeStore))
 }) {
   let showToast = (msg) => console.log(msg);
   try {
@@ -95,7 +96,9 @@ export default function CustomerKhataLedger({
   // New customer form state
   const [newCustName, setNewCustName] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
-  const [newCustCity, setNewCustCity] = useState('Pundri');
+  const resolvedStoreId = resolveStoreDocId(activeStore);
+  const resolvedStoreMeta = getStoreMeta(resolvedStoreId);
+  const [newCustCity, setNewCustCity] = useState(resolvedStoreMeta.city || 'Pundri');
   const [newCustLimit, setNewCustLimit] = useState(25000);
   const [newCustNotes, setNewCustNotes] = useState('');
   const [submittingCust, setSubmittingCust] = useState(false);
@@ -104,7 +107,7 @@ export default function CustomerKhataLedger({
   const fetchKhata = useCallback(async () => {
     setLoading(true);
     let loadedFromApi = false;
-    const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : 'DEMO_STORE_001';
+    const storeDocId = resolveStoreDocId(activeStore);
 
     try {
       const res = await axios.get(`${API_BASE}/api/khata/customers?storeId=${storeDocId}`, { timeout: 3500 });
@@ -140,7 +143,7 @@ export default function CustomerKhataLedger({
   useEffect(() => {
     fetchKhata();
 
-    const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : 'DEMO_STORE_001';
+    const storeDocId = resolveStoreDocId(activeStore);
     let unsubCust = null;
     let unsubSum = null;
 
@@ -288,7 +291,7 @@ export default function CustomerKhataLedger({
     const message = 
 `Namaste ${target.name} Ji 🙏,
 
-This is a gentle payment reminder from COBB APPARELS, Pundri.
+This is a gentle payment reminder from ${storeInfo?.firmName || 'COBB APPARELS'}, ${resolvedStoreMeta.city}.
 
 📋 *Your Account Balance Summary:*
 • Outstanding Dues: *${bal}*
@@ -300,7 +303,7 @@ ${upiLink}
 UPI ID: ${storeUpiVpa}
 
 Thank you for being a valued Cobb patron!
-📍 Cobb Apparels, Fatehpur Road, Pundri
+📍 ${storeInfo?.address || resolvedStoreMeta.address}
 📞 Phone: ${storeInfo?.phone || '+91 91381 22820'}`;
 
     const waUrl = `https://wa.me/91${phone}?text=${encodeURIComponent(message)}`;
@@ -332,11 +335,11 @@ Thank you for being a valued Cobb patron!
 
     try {
       setSubmittingCust(true);
-      const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : 'DEMO_STORE_001';
+      const storeDocId = resolveStoreDocId(activeStore);
       const custPayload = {
         name: newCustName.trim(),
         phone: cleanPhone,
-        city: newCustCity.trim() || 'Pundri',
+        city: newCustCity.trim() || resolvedStoreMeta.city || 'Pundri',
         creditLimit: Number(newCustLimit) || 20000,
         notes: newCustNotes.trim(),
         trustRating: 'TRUSTED',
@@ -409,7 +412,7 @@ Thank you for being a valued Cobb patron!
 
     try {
       setSubmittingTxn(true);
-      const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : 'DEMO_STORE_001';
+      const storeDocId = resolveStoreDocId(activeStore);
       const txnPayload = {
         customerId: activeCustomer.id,
         type: txnType,
@@ -488,7 +491,7 @@ Thank you for being a valued Cobb patron!
   const handleVoidTxn = async (txnId) => {
     if (!window.confirm('Are you sure you want to void this transaction? This will reverse the balance.')) return;
     try {
-      const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : 'DEMO_STORE_001';
+      const storeDocId = resolveStoreDocId(activeStore);
       const res = await axios.delete(`${API_BASE}/api/khata/transaction/${txnId}?storeId=${storeDocId}`);
       if (res.data?.success) {
         showToast('Transaction voided successfully', 'info');
