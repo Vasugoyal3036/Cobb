@@ -50,4 +50,18 @@ describe('ibtHelpers', () => {
     expect(html).toContain('Cobb Nigdhu');
     expect(html).toContain('3 Pcs');
   });
+
+  it('reads Firestore CurrentStock field across both branches', () => {
+    const grouped = searchCrossStoreInventory('PONF2104', {
+      [PUNDRI_STORE_ID]: [
+        { SKU: '0028533871', ArticleNo: 'PONF2104', ItemName: 'WOOLEN F/S', Color: 'RED', Size: '44', MRP: 2499, CurrentStock: 3 },
+      ],
+      [NIGDHU_STORE_ID]: [
+        { SKU: '0028533872', ArticleNo: 'PONF2104', ItemName: 'WOOLEN F/S', Color: 'RED', Size: '44', MRP: 2499, CurrentStock: 2 },
+      ],
+    });
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].totalPundri).toBe(3);
+    expect(grouped[0].totalNigdhu).toBe(2);
+  });
 });

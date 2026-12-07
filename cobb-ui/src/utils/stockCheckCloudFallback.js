@@ -1,5 +1,5 @@
 import { isBarcodeDuplicate } from '../components/tabs/PendingTagsTab';
-import { resolveStoreDocId } from './storeTarget';
+import { resolveStoreDocId, extractItemStock } from './storeTarget';
 
 const canonicalBarcode = (code) => {
   const s = String(code || '').trim().toUpperCase();
@@ -23,7 +23,7 @@ function normalizeCatalogItem(it, defaultStock = 0) {
   const color = String(it.Color || it.color || it.p1 || 'Standard').trim() || 'Standard';
   const size = String(it.Size || it.size || it.p2 || 'Standard').trim() || 'Standard';
   const mrp = Number(it.MRP ?? it.mrp ?? 0) || 0;
-  const stock = Math.max(0, Number(it.Stock ?? it.stock ?? it.quantity ?? defaultStock) || 0);
+  const stock = extractItemStock(it, defaultStock);
   return {
     barcode,
     articleNo,

@@ -1,4 +1,4 @@
-import { PUNDRI_STORE_ID, NIGDHU_STORE_ID, getStoreMeta } from './storeTarget';
+import { PUNDRI_STORE_ID, NIGDHU_STORE_ID, getStoreMeta, extractItemStock } from './storeTarget';
 
 function canonBarcode(code) {
   const s = String(code || '').trim().toUpperCase();
@@ -38,7 +38,7 @@ export function searchCrossStoreInventory(queryStr, storeInventories = {}) {
       const size = String(item.Size || item.size || 'FREE').trim().toUpperCase();
       const category = String(item.ProductType || item.Category || item.sectionName || 'Apparel').trim();
       const mrp = Number(item.MRP || item.mrp || 0);
-      const qty = Math.max(0, Number(item.StockQty ?? item.Qty ?? item.ClosingStock ?? item.stock ?? item.InStock ?? 0));
+      const qty = extractItemStock(item, 0);
 
       const matched =
         title.toLowerCase().includes(qLower) ||

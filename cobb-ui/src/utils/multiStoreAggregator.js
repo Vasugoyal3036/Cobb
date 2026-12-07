@@ -1,5 +1,5 @@
 import { doc, getDoc } from 'firebase/firestore';
-import { PUNDRI_STORE_ID, NIGDHU_STORE_ID, getStoreMeta } from './storeTarget';
+import { PUNDRI_STORE_ID, NIGDHU_STORE_ID, getStoreMeta, extractItemStock } from './storeTarget';
 
 export const ALL_CHAIN_STORE_IDS = [PUNDRI_STORE_ID, NIGDHU_STORE_ID];
 
@@ -203,7 +203,7 @@ function indexInventoryByArticleSize(items = []) {
   const map = new Map();
   for (const it of items || []) {
     if (!it || typeof it !== 'object') continue;
-    const stock = Number(it.StockQty ?? it.Qty ?? it.ClosingStock ?? it.stock ?? it.InStock ?? 0);
+    const stock = extractItemStock(it, 0);
     const article = String(it.ArticleNo || it.articleNo || it.ArticleName || '').trim();
     const itemName = String(it.ItemName || it.itemName || it.Description || article || '').trim();
     const size = String(it.Size || it.size || 'FREE').trim().toUpperCase();

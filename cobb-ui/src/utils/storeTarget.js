@@ -139,3 +139,23 @@ export function getPhoneLinkUrl(storeId, options = {}) {
 export function getPhoneLinkHost(storeId, options = {}) {
   return getPhoneLinkUrl(storeId, options).replace(/^https?:\/\//i, '');
 }
+
+/**
+ * Extracts non-negative numeric stock across backend SQL, Cloud Sync (`CurrentStock`),
+ * and inbound transit field conventions.
+ */
+export function extractItemStock(item, defaultStock = 0) {
+  if (!item || typeof item !== 'object') return Math.max(0, Number(defaultStock) || 0);
+  const raw =
+    item.CurrentStock ??
+    item.StockQty ??
+    item.Stock ??
+    item.Qty ??
+    item.ClosingStock ??
+    item.InStock ??
+    item.stock ??
+    item.quantity ??
+    item.qty ??
+    defaultStock;
+  return Math.max(0, Number(raw) || 0);
+}

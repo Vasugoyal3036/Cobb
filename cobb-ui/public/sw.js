@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cobb-pos-cache-20261120-v17';
+const CACHE_NAME = 'cobb-pos-cache-20261207-v18';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
