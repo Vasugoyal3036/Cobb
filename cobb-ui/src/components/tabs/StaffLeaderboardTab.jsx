@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { resolveStoreDocId } from '../../utils/storeTarget';
 import {
   Trophy,
   Award,
@@ -124,7 +125,7 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
         if (res.data.dailyHistory) {
           setDailyHistory(res.data.dailyHistory);
           try {
-            localStorage.setItem('cobb_staff_daily_history_cache', JSON.stringify(res.data.dailyHistory));
+            localStorage.setItem(`cobb_staff_daily_history_cache_${resolveStoreDocId(activeStore)}`, JSON.stringify(res.data.dailyHistory));
           } catch (e) {}
         }
         try {
@@ -141,7 +142,7 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
       // 2. Cloud Fallback to Firebase Firestore (for phone link)
       if (hasConfig && db) {
         try {
-          const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+          const storeId = resolveStoreDocId(activeStore);
           const { doc, getDoc } = await import('firebase/firestore');
           const snap = await getDoc(doc(db, 'stores', storeId, 'data', 'staff_leaderboard'));
           if (snap.exists()) {
@@ -182,13 +183,13 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
       if (res.data && res.data.dailyHistory) {
         setDailyHistory(res.data.dailyHistory);
         try {
-          localStorage.setItem('cobb_staff_daily_history_cache', JSON.stringify(res.data.dailyHistory));
+          localStorage.setItem(`cobb_staff_daily_history_cache_${resolveStoreDocId(activeStore)}`, JSON.stringify(res.data.dailyHistory));
         } catch (e) {}
       }
     } catch (err) {
       if (hasConfig && db) {
         try {
-          const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+          const storeId = resolveStoreDocId(activeStore);
           const { doc, getDoc } = await import('firebase/firestore');
           const snap = await getDoc(doc(db, 'stores', storeId, 'data', 'staff_daily_history'));
           if (snap.exists() && snap.data().dailyHistory) {
@@ -203,7 +204,7 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
 
   const fetchConfig = async () => {
     try {
-      const cached = localStorage.getItem('cobb_staff_config_cache');
+      const cached = localStorage.getItem(`cobb_staff_config_cache_${resolveStoreDocId(activeStore)}`);
       if (cached) setConfigForm(JSON.parse(cached));
     } catch (e) {}
 
@@ -212,13 +213,13 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
       if (res.data) {
         setConfigForm(res.data);
         try {
-          localStorage.setItem('cobb_staff_config_cache', JSON.stringify(res.data));
+          localStorage.setItem(`cobb_staff_config_cache_${resolveStoreDocId(activeStore)}`, JSON.stringify(res.data));
         } catch (e) {}
       }
     } catch (err) {
       if (hasConfig && db) {
         try {
-          const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+          const storeId = resolveStoreDocId(activeStore);
           const { doc, getDoc } = await import('firebase/firestore');
           const snap = await getDoc(doc(db, 'stores', storeId, 'data', 'staff_config'));
           if (snap.exists()) {
@@ -252,7 +253,7 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
               if (configData) {
                 setConfigForm(prev => ({ ...prev, ...configData }));
                 try {
-                  localStorage.setItem('cobb_staff_config_cache', JSON.stringify(configData));
+                  localStorage.setItem(`cobb_staff_config_cache_${resolveStoreDocId(activeStore)}`, JSON.stringify(configData));
                 } catch (e) {}
               }
             }
@@ -280,7 +281,7 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
       // Backup config to Firestore if available
       if (hasConfig && db) {
         try {
-          const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+          const storeId = resolveStoreDocId(activeStore);
           const { doc, setDoc } = await import('firebase/firestore');
           await setDoc(doc(db, 'stores', storeId, 'data', 'staff_config'), configForm, { merge: true });
         } catch (fsErr) {
@@ -307,13 +308,13 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
       
       // 2. Also save into local storage
       try {
-        localStorage.setItem('cobb_staff_daily_history_cache', JSON.stringify(dailyHistory));
+        localStorage.setItem(`cobb_staff_daily_history_cache_${resolveStoreDocId(activeStore)}`, JSON.stringify(dailyHistory));
       } catch (e) {}
 
       // 3. Backup to Firebase Firestore for phone link
       if (hasConfig && db) {
         try {
-          const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+          const storeId = resolveStoreDocId(activeStore);
           const { doc, setDoc } = await import('firebase/firestore');
           await setDoc(doc(db, 'stores', storeId, 'data', 'staff_daily_history'), {
             totalDays: dailyHistory.length,
@@ -384,7 +385,7 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
       const updatedConfig = { ...configForm, staffOverrides: updatedOverrides };
       setConfigForm(updatedConfig);
       try {
-        localStorage.setItem('cobb_staff_config_cache', JSON.stringify(updatedConfig));
+        localStorage.setItem(`cobb_staff_config_cache_${resolveStoreDocId(activeStore)}`, JSON.stringify(updatedConfig));
       } catch (e) {}
 
       // 2. Immediately patch in-memory active leaderboard data
@@ -418,14 +419,14 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
         updatedBundle = { ...rawBundle, periods: updatedPeriods };
         setRawBundle(updatedBundle);
         try {
-          localStorage.setItem('cobb_staff_leaderboard_cache', JSON.stringify(updatedBundle));
+          localStorage.setItem(`cobb_staff_leaderboard_cache_${resolveStoreDocId(activeStore)}`, JSON.stringify(updatedBundle));
         } catch (e) {}
       }
 
       // 3. Save to Firebase Firestore (Primary Cloud Database for Phone Link)
       if (hasConfig && db) {
         try {
-          const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+          const storeId = resolveStoreDocId(activeStore);
           const { doc, setDoc } = await import('firebase/firestore');
           
           await setDoc(doc(db, 'stores', storeId, 'data', 'staff_config'), updatedConfig, { merge: true });
@@ -475,12 +476,12 @@ export default function StaffLeaderboardTab({ API_BASE = 'http://localhost:5000'
       const updatedConfig = { ...configForm, staffOverrides: updatedOverrides };
       setConfigForm(updatedConfig);
       try {
-        localStorage.setItem('cobb_staff_config_cache', JSON.stringify(updatedConfig));
+        localStorage.setItem(`cobb_staff_config_cache_${resolveStoreDocId(activeStore)}`, JSON.stringify(updatedConfig));
       } catch (e) {}
 
       if (hasConfig && db) {
         try {
-          const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+          const storeId = resolveStoreDocId(activeStore);
           const { doc, setDoc } = await import('firebase/firestore');
           await setDoc(doc(db, 'stores', storeId, 'data', 'staff_config'), updatedConfig, { merge: true });
         } catch (fsErr) {}

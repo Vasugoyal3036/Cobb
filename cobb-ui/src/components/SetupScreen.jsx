@@ -29,9 +29,9 @@ export default function SetupScreen({ onComplete }) {
     try {
       const configObj = {
         storeProfile: {
-          storeName: storeName || 'Goyal - House Of Fashion (Pundri Flagship)',
-          firmBrand: 'Goyal - House Of Fashion',
-          storeId: storeId || 'DEMO_STORE_001'
+          storeName: storeName || 'Cobb Nigdhu',
+          firmBrand: 'Cobb',
+          storeId: storeId || 'STORE_NIGDHU_002'
         },
         operatingExpenses: {
           rent: Number(rent) || 40000,
@@ -67,7 +67,7 @@ export default function SetupScreen({ onComplete }) {
           <h1 className="text-2xl sm:text-3xl font-black bg-clip-text text-transparent bg-gradient-to-r from-amber-400 via-rose-400 to-indigo-400">
             Welcome to Cobb CRM
           </h1>
-          <p className="text-slate-400 mt-2 font-medium">Goyal - House Of Fashion • Setup your fashion store in a few simple steps.</p>
+          <p className="text-slate-400 mt-2 font-medium">Cobb Nigdhu • Setup your fashion store in a few simple steps.</p>
         </div>
 
         <div className="flex justify-between mb-8 relative">
@@ -92,7 +92,7 @@ export default function SetupScreen({ onComplete }) {
               <p className="text-sm text-slate-400 mb-4">Your database configuration has been detected from your <code>.env</code> file. Do you want to test the connection?</p>
               <div className="bg-slate-950 p-4 rounded-lg border border-slate-800 font-mono text-sm text-emerald-400">
                 DB_SERVER: localhost<br/>
-                DB_NAME: RPD_AVATAR01_NEW_ST_POS
+                DB_NAME: RPD_AVATAR01_NEW_TS_POS
               </div>
             </div>
           )}

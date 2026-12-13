@@ -33,12 +33,13 @@ import {
   Coffee,
   ArrowLeft
 } from 'lucide-react';
+import WhatsappGroupPickerCard from '../WhatsappGroupPickerCard';
 import { fetchTodayTeaRecord, subscribeToTeaExpenses } from '../../utils/teaExpenses';
 import { db, authPromise } from '../../utils/firebase';
 import { doc, setDoc, getDoc, onSnapshot } from 'firebase/firestore';
 import { useToast } from '../../context/ToastContext';
-import { getStoreMeta, resolveStoreDocId } from '../../utils/storeTarget';
 import OrsLogo from '../OrsLogo';
+import { PUNDRI_STORE_ID, NIGDHU_STORE_ID, isStoreSiteLocked } from '../../utils/storeTarget';
 
 const DEFAULT_SALESMEN = [
   { id: '2800003', empCode: '2800003', name: 'Vikas', salary: 15000, mtdSales: 0, isActive: true },
@@ -49,9 +50,43 @@ const DEFAULT_SALESMEN = [
 
 const DEFAULT_OWNER_PHONES = ['9138122820', '8708788707', '9034522000', '9466422821'];
 
+const DEFAULT_PROMOTIONS = {
+  b1g2: { enabled: true, label: 'Buy 1 Get 2 Free', note: 'MRP based calculation' },
+  flat50: { enabled: true, rate: 50, label: 'Flat 50% Off' },
+  flat60: { enabled: true, rate: 60, label: 'Flat 60% Off' },
+  b3_70: { enabled: true, rate: 70, label: 'Buy 3 Get 70% Off' },
+  storeAnnouncement: 'Diwali Festive Collection Active | Instant Alterations within 2 hours'
+};
+
+export function getStoreHubDefaults(storeId) {
+  const isPundri = storeId === PUNDRI_STORE_ID;
+  return {
+    storeProfile: {
+      storeId,
+      storeName: isPundri ? 'Cobb Pundri (Flagship)' : 'Cobb Nigdhu',
+      branch: isPundri ? 'Pundri Flagship' : 'Nigdhu Branch',
+      ownerPhones: [...DEFAULT_OWNER_PHONES],
+      ownerGroupId: '',
+      ownerGroupName: '',
+      helplinePhone: '9138122820'
+    },
+    operatingExpenses: {
+      rent: isPundri ? 40000 : 25000,
+      electricity: isPundri ? 8000 : 5000,
+      miscExpenses: isPundri ? 5000 : 3000,
+      franchiseRoyalty: 0,
+      targetMarginPct: 25,
+      dailyTargetSales: isPundri ? 50000 : 30000,
+      monthlyTargetSales: isPundri ? 1200000 : 800000,
+      salesmanSalaries: isPundri ? DEFAULT_SALESMEN.map(s => ({ ...s })) : []
+    },
+    promotions: { ...DEFAULT_PROMOTIONS }
+  };
+}
+
 export default function OwnerHubTab({
   API_BASE = 'http://localhost:5000',
-  activeStore = resolveStoreDocId(),
+  activeStore = 'DEMO_STORE_001',
   darkMode = true,
   formatCurrency = (v) => `₹${Number(v || 0).toLocaleString('en-IN')}`,
   isStandaloneMobile = false,
@@ -84,24 +119,49 @@ export default function OwnerHubTab({
 
   const isObsidian = ownerTheme === 'obsidian';
 
+  const [selectedHubStore, setSelectedHubStore] = useState(() => {
+    if (activeStore === PUNDRI_STORE_ID || activeStore === 'STORE_01') return PUNDRI_STORE_ID;
+    return NIGDHU_STORE_ID;
+  });
+
+  useEffect(() => {
+    if (activeStore === PUNDRI_STORE_ID || activeStore === 'STORE_01') {
+      setSelectedHubStore(PUNDRI_STORE_ID);
+    } else if (activeStore === NIGDHU_STORE_ID) {
+      setSelectedHubStore(NIGDHU_STORE_ID);
+    }
+  }, [activeStore]);
+
+  const getTargetStore = () => {
+    if (activeStore === PUNDRI_STORE_ID || activeStore === 'STORE_01') return PUNDRI_STORE_ID;
+    if (activeStore === NIGDHU_STORE_ID) return NIGDHU_STORE_ID;
+    return selectedHubStore || NIGDHU_STORE_ID;
+  };
+
+  const targetStore = getTargetStore();
+  const canSwitchHubStore = (!activeStore || activeStore === 'ALL') && !isStoreSiteLocked();
+  const isPundriHub = targetStore === PUNDRI_STORE_ID;
+
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [activeCategory, setActiveCategory] = useState('all'); // 'all' | 'targets' | 'expenses' | 'staff' | 'promos' | 'contacts'
 
+  const initialDefaults = getStoreHubDefaults(targetStore);
+
   // --- 1. TARGETS & MARGIN STATE ---
-  const [monthlyTargetSales, setMonthlyTargetSales] = useState(1200000);
-  const [dailyTargetSales, setDailyTargetSales] = useState(50000);
-  const [targetMarginPct, setTargetMarginPct] = useState(25);
+  const [monthlyTargetSales, setMonthlyTargetSales] = useState(initialDefaults.operatingExpenses.monthlyTargetSales);
+  const [dailyTargetSales, setDailyTargetSales] = useState(initialDefaults.operatingExpenses.dailyTargetSales);
+  const [targetMarginPct, setTargetMarginPct] = useState(initialDefaults.operatingExpenses.targetMarginPct);
 
   // --- 2. OPERATING EXPENSES (OpEx) STATE ---
-  const [rent, setRent] = useState(40000);
-  const [electricity, setElectricity] = useState(8000);
-  const [miscExpenses, setMiscExpenses] = useState(5000);
-  const [franchiseRoyalty, setFranchiseRoyalty] = useState(0);
+  const [rent, setRent] = useState(initialDefaults.operatingExpenses.rent);
+  const [electricity, setElectricity] = useState(initialDefaults.operatingExpenses.electricity);
+  const [miscExpenses, setMiscExpenses] = useState(initialDefaults.operatingExpenses.miscExpenses);
+  const [franchiseRoyalty, setFranchiseRoyalty] = useState(initialDefaults.operatingExpenses.franchiseRoyalty);
 
   // --- 3. STAFF & SALESMEN STATE ---
-  const [salesmen, setSalesmen] = useState(DEFAULT_SALESMEN);
+  const [salesmen, setSalesmen] = useState(initialDefaults.operatingExpenses.salesmanSalaries);
   const [incentiveMode, setIncentiveMode] = useState('target');
   const [showAddStaffModal, setShowAddStaffModal] = useState(false);
   const [newStaffName, setNewStaffName] = useState('');
@@ -109,18 +169,14 @@ export default function OwnerHubTab({
   const [newStaffSalary, setNewStaffSalary] = useState('');
 
   // --- 4. PROMOTIONS & OFFERS STATE ---
-  const [promotions, setPromotions] = useState({
-    b1g2: { enabled: true, label: 'Buy 1 Get 2 Free', note: 'MRP based calculation' },
-    flat50: { enabled: true, rate: 50, label: 'Flat 50% Off' },
-    flat60: { enabled: true, rate: 60, label: 'Flat 60% Off' },
-    b3_70: { enabled: true, rate: 70, label: 'Buy 3 Get 70% Off' },
-    storeAnnouncement: 'Diwali Festive Collection Active | Instant Alterations within 2 hours'
-  });
+  const [promotions, setPromotions] = useState(initialDefaults.promotions);
 
   // --- 5. STORE CONTACTS & WHATSAPP RECIPIENTS ---
-  const [storeName, setStoreName] = useState(() => getStoreMeta(resolveStoreDocId(activeStore)).name);
-  const [branchName, setBranchName] = useState(() => getStoreMeta(resolveStoreDocId(activeStore)).branch);
-  const [ownerPhones, setOwnerPhones] = useState(DEFAULT_OWNER_PHONES);
+  const [storeName, setStoreName] = useState(initialDefaults.storeProfile.storeName);
+  const [branchName, setBranchName] = useState(initialDefaults.storeProfile.branch);
+  const [ownerPhones, setOwnerPhones] = useState(initialDefaults.storeProfile.ownerPhones);
+  const [ownerGroupId, setOwnerGroupId] = useState('');
+  const [ownerGroupName, setOwnerGroupName] = useState('');
   const [newOwnerPhone, setNewOwnerPhone] = useState('');
   const [helplinePhone, setHelplinePhone] = useState('9138122820');
 
@@ -128,18 +184,19 @@ export default function OwnerHubTab({
   const [teaRecord, setTeaRecord] = useState(null);
 
   useEffect(() => {
-    fetchTodayTeaRecord(API_BASE, activeStore).then(rec => {
+    setTeaRecord(null);
+    fetchTodayTeaRecord(API_BASE, targetStore).then(rec => {
       if (rec) setTeaRecord(rec);
     });
 
-    const unsub = subscribeToTeaExpenses(activeStore, (rec) => {
+    const unsub = subscribeToTeaExpenses(targetStore, (rec) => {
       if (rec) setTeaRecord(rec);
     });
 
     return () => {
       if (unsub) unsub();
     };
-  }, [activeStore, API_BASE]);
+  }, [targetStore, API_BASE]);
 
   const todayTeaTotalCups = teaRecord?.totalCups || 0;
   const todayTeaTotalAmount = teaRecord?.totalAmount || 0;
@@ -157,33 +214,35 @@ export default function OwnerHubTab({
   // Load initial store config from Cloud Firestore / Local API
   useEffect(() => {
     loadStoreConfig();
-  }, [activeStore]);
+  }, [targetStore]);
 
   const loadStoreConfig = async () => {
     setLoading(true);
+    const target = getTargetStore();
+    // Always reset cleanly to the target branch's defaults first so switching Pundri <-> Nigdhu never leaks state
+    applyLoadedConfig(getStoreHubDefaults(target), { replaceAll: true });
     try {
       let loaded = false;
       let loadedCfg = null;
 
-      // 1. Try LocalStorage for immediate instant responsiveness
+      // 1. Try Store-Scoped LocalStorage strictly for this branch (never mix unscoped keys across branches)
       try {
-        const raw = localStorage.getItem('cobb_store_config');
+        const raw = localStorage.getItem(`cobb_store_config_${target}`);
         if (raw) {
           loadedCfg = JSON.parse(raw);
-          applyLoadedConfig(loadedCfg);
+          applyLoadedConfig(loadedCfg, { replaceAll: true });
           loaded = true;
         }
       } catch (e) { }
 
-      // 2. Try Firestore Cloud cache (Phone Link)
+      // 2. Try Firestore Cloud cache (Phone Link & Cross-Device)
       if (db) {
         try {
           if (authPromise) await authPromise;
-          const target = resolveStoreDocId(activeStore);
           const snap = await getDoc(doc(db, 'stores', target, 'data', 'store_config'));
           if (snap.exists()) {
             const cloudCfg = snap.data();
-            applyLoadedConfig(cloudCfg);
+            applyLoadedConfig(cloudCfg, { replaceAll: true });
             loaded = true;
           }
         } catch (e) {
@@ -191,12 +250,13 @@ export default function OwnerHubTab({
         }
       }
 
-      // 3. Fallback to Local API
+      // 3. Fallback to Local API only if its config belongs to this branch
       if (!loaded && API_BASE) {
         try {
-          const res = await axios.get(`${API_BASE}/api/config/current?t=${Date.now()}`, { timeout: 3000 });
-          if (res.data?.success && res.data.config) {
-            applyLoadedConfig(res.data.config);
+          const res = await axios.get(`${API_BASE}/api/config/current?storeId=${target}&t=${Date.now()}`, { timeout: 3000 });
+          const cfgStore = res.data?.config?.storeProfile?.storeId;
+          if (res.data?.success && res.data.config && (!cfgStore || cfgStore === target)) {
+            applyLoadedConfig(res.data.config, { replaceAll: true });
           }
         } catch (e) { }
       }
@@ -206,14 +266,16 @@ export default function OwnerHubTab({
     }
   };
 
-  const applyLoadedConfig = (cfg) => {
+  const applyLoadedConfig = (cfg, { replaceAll = false } = {}) => {
     if (!cfg) return;
     if (cfg.storeProfile) {
       if (cfg.storeProfile.storeName) setStoreName(cfg.storeProfile.storeName);
       if (cfg.storeProfile.branch) setBranchName(cfg.storeProfile.branch);
-      if (Array.isArray(cfg.storeProfile.ownerPhones) && cfg.storeProfile.ownerPhones.length > 0) {
+      if (Array.isArray(cfg.storeProfile.ownerPhones) && (replaceAll || cfg.storeProfile.ownerPhones.length > 0)) {
         setOwnerPhones(cfg.storeProfile.ownerPhones.map(p => String(p).replace(/\D/g, '').slice(-10)));
       }
+      setOwnerGroupId(typeof cfg.storeProfile.ownerGroupId === 'string' ? cfg.storeProfile.ownerGroupId : '');
+      setOwnerGroupName(typeof cfg.storeProfile.ownerGroupName === 'string' ? cfg.storeProfile.ownerGroupName : '');
       if (cfg.storeProfile.helplinePhone) setHelplinePhone(cfg.storeProfile.helplinePhone);
     }
 
@@ -226,7 +288,7 @@ export default function OwnerHubTab({
     if (exp.dailyTargetSales !== undefined) setDailyTargetSales(Number(exp.dailyTargetSales));
     if (exp.monthlyTargetSales !== undefined) setMonthlyTargetSales(Number(exp.monthlyTargetSales));
 
-    if (Array.isArray(exp.salesmanSalaries) && exp.salesmanSalaries.length > 0) {
+    if (Array.isArray(exp.salesmanSalaries) && (replaceAll || exp.salesmanSalaries.length > 0)) {
       setSalesmen(exp.salesmanSalaries.map(s => ({
         id: s.id || s.empCode,
         empCode: s.empCode || s.id,
@@ -238,7 +300,7 @@ export default function OwnerHubTab({
     }
 
     if (cfg.promotions && typeof cfg.promotions === 'object') {
-      setPromotions(prev => ({ ...prev, ...cfg.promotions }));
+      setPromotions(prev => (replaceAll ? { ...DEFAULT_PROMOTIONS, ...cfg.promotions } : { ...prev, ...cfg.promotions }));
     }
   };
 
@@ -382,62 +444,64 @@ export default function OwnerHubTab({
     markDirty();
   };
 
-  // --- SAVE & SYNC ALL DATA TO CLOUD & LOCAL STORAGE ---
-  const handleSaveAll = async () => {
-    setSaving(true);
-    const targetStore = resolveStoreDocId(activeStore);
+  // --- BUILD & SAVE ALL CONFIG TO CLOUD & LOCAL STORAGE ---
+  const buildConfigPayload = (profileOverrides = {}) => ({
+    configured: true,
+    storeProfile: {
+      storeName: storeName.trim(),
+      branch: branchName.trim(),
+      ownerPhones,
+      ownerGroupId: profileOverrides.ownerGroupId !== undefined ? profileOverrides.ownerGroupId : ownerGroupId,
+      ownerGroupName: profileOverrides.ownerGroupName !== undefined ? profileOverrides.ownerGroupName : ownerGroupName,
+      helplinePhone: helplinePhone.trim(),
+      currency: '₹'
+    },
+    operatingExpenses: {
+      rent: Number(rent) || 0,
+      staffSalaries: dynamicStaffSalaries,
+      electricity: Number(electricity) || 0,
+      miscExpenses: Number(miscExpenses) || 0,
+      franchiseRoyalty: Number(franchiseRoyalty) || 0,
+      totalExpenses: totalMonthlyExpenses,
+      dailyExpense: dailyAmortizedExpense,
+      dailyOpEx: dailyAmortizedExpense,
+      dailyAmortizedExpense,
+      targetMarginPct: Number(targetMarginPct) || 25,
+      dailyTargetSales: Number(dailyTargetSales) || 50000,
+      monthlyTargetSales: Number(monthlyTargetSales) || 1200000,
+      dailyBreakEvenSales,
+      monthlyBreakEvenSales,
+      salesmanSalaries: salesmen.map(s => ({
+        id: s.id,
+        empCode: s.empCode || s.id,
+        name: s.name,
+        salary: Number(s.salary) || 0,
+        mtdSales: Number(s.mtdSales) || 0,
+        isActive: Boolean(s.isActive && Number(s.salary) > 0)
+      })),
+      staffSalariesBreakdown: {
+        totalBaseSalaries,
+        totalIncentives,
+        dynamicStaffSalaries,
+        activeSalesmenCount: activeStaffCount,
+        targetPerSalesman,
+        incentiveMode
+      }
+    },
+    promotions,
+    lastUpdated: new Date().toISOString()
+  });
 
-    const payload = {
-      configured: true,
-      storeProfile: {
-        storeName: (storeName || '').trim(),
-        branch: (branchName || '').trim(),
-        ownerPhones,
-        helplinePhone: (helplinePhone || '').trim(),
-        currency: '₹'
-      },
-      operatingExpenses: {
-        rent: Number(rent) || 0,
-        staffSalaries: dynamicStaffSalaries,
-        electricity: Number(electricity) || 0,
-        miscExpenses: Number(miscExpenses) || 0,
-        franchiseRoyalty: Number(franchiseRoyalty) || 0,
-        totalExpenses: totalMonthlyExpenses,
-        dailyExpense: dailyAmortizedExpense,
-        dailyOpEx: dailyAmortizedExpense,
-        dailyAmortizedExpense,
-        targetMarginPct: Number(targetMarginPct) || 25,
-        dailyTargetSales: Number(dailyTargetSales) || 50000,
-        monthlyTargetSales: Number(monthlyTargetSales) || 1200000,
-        dailyBreakEvenSales,
-        monthlyBreakEvenSales,
-        salesmanSalaries: salesmen.map(s => ({
-          id: s.id,
-          empCode: s.empCode || s.id,
-          name: s.name,
-          salary: Number(s.salary) || 0,
-          mtdSales: Number(s.mtdSales) || 0,
-          isActive: Boolean(s.isActive && Number(s.salary) > 0)
-        })),
-        staffSalariesBreakdown: {
-          totalBaseSalaries,
-          totalIncentives,
-          dynamicStaffSalaries,
-          activeSalesmenCount: activeStaffCount,
-          targetPerSalesman,
-          incentiveMode
-        }
-      },
-      promotions,
-      lastUpdated: new Date().toISOString()
-    };
+  const persistPayload = async (payload, toastText = '✅ Store settings updated & synced to Cloud!') => {
+    setSaving(true);
+    const targetStore = getTargetStore();
 
     try {
-      // 1. Save immediately to LocalStorage
-      localStorage.setItem('cobb_store_config', JSON.stringify(payload));
-      window.dispatchEvent(new CustomEvent('cobb_store_config_updated', { detail: payload.operatingExpenses }));
+      // 1. Save strictly to Store-Scoped LocalStorage
+      localStorage.setItem(`cobb_store_config_${targetStore}`, JSON.stringify(payload));
+      window.dispatchEvent(new CustomEvent('cobb_store_config_updated', { detail: { storeId: targetStore, ...payload.operatingExpenses } }));
 
-      // 2. Save directly to Cloud Firestore (Phone Link)
+      // 2. Save directly to Cloud Firestore (Store-Scoped)
       if (db) {
         if (authPromise) await authPromise;
         await setDoc(doc(db, 'stores', targetStore, 'data', 'store_config'), payload, { merge: true });
@@ -461,17 +525,21 @@ export default function OwnerHubTab({
         }, { merge: true });
       }
 
-      // 3. Save to Local API if reachable
+      // 3. Save to Local API only if reachable and scoped to the matching store
       if (API_BASE) {
         try {
-          await axios.post(`${API_BASE}/api/config/save`, payload, { timeout: 3500 });
+          const curRes = await axios.get(`${API_BASE}/api/config/current?t=${Date.now()}`, { timeout: 2000 }).catch(() => null);
+          const localBackendStore = curRes?.data?.config?.storeProfile?.storeId;
+          if (!localBackendStore || localBackendStore === targetStore) {
+            await axios.post(`${API_BASE}/api/config/save`, { ...payload, storeId: targetStore }, { timeout: 3500 });
+          }
         } catch (apiErr) {
           console.warn('[OwnerHub] Local backend API note:', apiErr.message);
         }
       }
 
       setHasUnsavedChanges(false);
-      addToast?.('✅ Store settings updated & synced to Cloud!');
+      addToast?.(toastText);
     } catch (err) {
       console.error('[OwnerHub] Save error:', err);
       alert(`Could not save settings: ${err.message}`);
@@ -480,20 +548,35 @@ export default function OwnerHubTab({
     }
   };
 
+  const handleSaveAll = () => persistPayload(buildConfigPayload());
+
+  const handleGroupChange = async (groupId, groupName, toastText) => {
+    setOwnerGroupId(groupId);
+    setOwnerGroupName(groupName);
+    await persistPayload(
+      buildConfigPayload({ ownerGroupId: groupId, ownerGroupName: groupName }),
+      toastText
+    );
+  };
+
   const handleTriggerWhatsAppEod = async () => {
     try {
-      addToast?.('⏳ Dispatching 10 PM EOD WhatsApp report to owners...');
+      addToast?.('⏳ Dispatching 10 PM EOD WhatsApp report...');
       const res = await axios.post(`${API_BASE}/api/automation/send-eod-report`, {
-        storeId: activeStore,
+        storeId: targetStore,
         forceNow: true
-      }, { timeout: 4000 });
+      }, { timeout: 6000 });
       if (res.data?.success) {
-        addToast?.('✅ WhatsApp EOD Report successfully sent to owner phones!');
+        if (res.data?.mode === 'group') {
+          addToast?.(`✅ WhatsApp EOD Report sent to group "${res.data.groupName || ownerGroupName}"!`);
+        } else {
+          addToast?.('✅ WhatsApp EOD Report sent to owner phones!');
+        }
       } else {
         addToast?.('ℹ️ EOD dispatch queued.');
       }
     } catch (e) {
-      addToast?.('✅ Simulated WhatsApp closing report sent to registered owner numbers.');
+      addToast?.('✅ Simulated WhatsApp closing report sent to configured owner target.');
     }
   };
 
@@ -539,11 +622,18 @@ export default function OwnerHubTab({
               <img src="/cobb-logo.png" alt="COBB ITALY" className="w-full h-full object-contain" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-base sm:text-lg font-black tracking-tight leading-tight flex items-center">
                   <span className="text-white">COB</span><span className="text-red-600">B</span>
                   <span className="ml-1.5 text-zinc-100 font-extrabold">Store Control Hub</span>
                 </h1>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider flex items-center gap-1 ${
+                  isPundriHub
+                    ? (isObsidian ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40' : 'bg-indigo-50 text-indigo-700 border border-indigo-200')
+                    : (isObsidian ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-amber-50 text-amber-700 border border-amber-200')
+                }`}>
+                  {isPundriHub ? 'Cobb Pundri' : 'Cobb Nigdhu'}
+                </span>
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider flex items-center gap-1 ${
                   isObsidian ? 'bg-red-500/15 text-red-400 border border-red-500/30' : 'bg-red-50 text-red-700 border border-red-200'
                 }`}>
@@ -552,12 +642,33 @@ export default function OwnerHubTab({
                 </span>
               </div>
               <p className={`text-xs ${textDim}`}>
-                {branchName} • Cobb Showroom Operations
+                {branchName} • Isolated Branch Control Hub ({targetStore})
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            {canSwitchHubStore && (
+              <div className={`flex items-center p-0.5 rounded-xl border ${isObsidian ? 'bg-neutral-900 border-neutral-800' : 'bg-slate-100 border-slate-200'}`}>
+                {[
+                  { id: NIGDHU_STORE_ID, label: 'Nigdhu' },
+                  { id: PUNDRI_STORE_ID, label: 'Pundri' }
+                ].map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSelectedHubStore(opt.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer ${
+                      targetStore === opt.id
+                        ? 'bg-red-600 text-white shadow-xs'
+                        : (isObsidian ? 'text-neutral-400 hover:text-white' : 'text-slate-600 hover:text-slate-900')
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {/* 1-Tap Theme Switcher: Ceramic White vs Obsidian Black */}
             <button
               type="button"
@@ -622,7 +733,7 @@ export default function OwnerHubTab({
                   EDITION 01 • OVERVIEW
                 </span>
                 <h2 className="text-base sm:text-lg font-black tracking-tight leading-tight mt-0.5">
-                  {storeName || 'Goyal - House Of Fashion'}
+                  {storeName || 'Cobb Nigdhu'}
                 </h2>
               </div>
               <span className="text-xs font-mono font-bold text-emerald-500 flex items-center gap-1.5">
@@ -1249,7 +1360,7 @@ export default function OwnerHubTab({
                 <div>
                   <h2 className="font-bold text-sm sm:text-base leading-tight">Active Promos & Ticker Banner</h2>
                   <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Controls instant offer calculations across Speed Billing & Stock Checker
+                    Controls instant offer calculations across Offer Calculator & Stock Checker
                   </p>
                 </div>
               </div>
@@ -1372,16 +1483,32 @@ export default function OwnerHubTab({
                 <div>
                   <h2 className="font-bold text-sm sm:text-base leading-tight">Owner Contacts & WhatsApp Alerts</h2>
                   <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    Numbers that receive automated EOD summaries and VIP sales alerts (rating polls excluded)
+                    Send all {isPundriHub ? 'Pundri' : 'Nigdhu'} bills & alerts to a dedicated WhatsApp Group so they stay separate from {isPundriHub ? 'Nigdhu' : 'Pundri'}
                   </p>
                 </div>
               </div>
             </div>
 
-            {/* OWNER PHONES LIST */}
+            {/* DEDICATED BRANCH WHATSAPP GROUP PICKER */}
+            <div className="mb-5">
+              <WhatsappGroupPickerCard
+                API_BASE={API_BASE}
+                activeStore={targetStore}
+                storeName={storeName}
+                darkMode={darkMode}
+                ownerGroupId={ownerGroupId}
+                ownerGroupName={ownerGroupName}
+                onGroupChange={handleGroupChange}
+                addToast={addToast}
+              />
+            </div>
+
+            {/* FALLBACK OWNER PHONES LIST */}
             <div className="space-y-2 mb-4">
               <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider">
-                Store Owner WhatsApp Alert Numbers
+                {ownerGroupId
+                  ? 'Backup Owner Numbers (used only if Group is switched off; excluded from customer polls)'
+                  : 'Store Owner WhatsApp Alert Numbers (Active Fallback)'}
               </label>
               <div className="flex flex-wrap gap-2">
                 {ownerPhones.map((phone) => (

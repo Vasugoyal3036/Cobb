@@ -30,7 +30,7 @@ const ROLES = [
     title: 'Cashier',
     name: 'Counter Staff',
     badge: '🛒 Counter Billing',
-    desc: 'Speed billing, live sales receipting, exchange & hold desk',
+    desc: 'Live sales receipting, pending tags, exchange & hold desk',
     color: 'from-emerald-500/20 to-teal-600/10 border-emerald-500/40 text-emerald-300',
     ring: 'ring-emerald-500/50 shadow-emerald-500/20',
     hint: 'Instant 1-Tap Access'
@@ -286,7 +286,7 @@ const LoginScreen = ({ onSetup, initialSkipIntro = null }) => {
           </span>
         </h1>
         <p className="text-[11px] font-semibold text-red-500 tracking-wider uppercase mt-1">
-          flying colors of fashion • {activeStoreObj?.shortName || 'Cobb Showroom'}
+          flying colors of fashion • {activeStoreObj?.shortName || 'Nigdhu Showroom'}
         </p>
       </header>
 
@@ -351,7 +351,7 @@ const LoginScreen = ({ onSetup, initialSkipIntro = null }) => {
           {selectedRole === 'cashier' ? (
             <div className="py-4 space-y-4 text-center">
               <p className="text-xs text-slate-300 leading-relaxed px-4">
-                Counter Staff access is ready. Tapping below opens instant Speed Billing, Live Bills, and Customer Desks.
+                Counter Staff access is ready. Tapping below opens Live Bills, Pending Tags, and Customer Desks.
               </p>
               <button
                 type="button"
@@ -608,7 +608,7 @@ const LoginScreen = ({ onSetup, initialSkipIntro = null }) => {
                 Flying Colors Of Fashion
               </p>
               <p className="text-[10px] font-mono tracking-widest text-zinc-500 uppercase pt-1">
-                {activeStoreObj?.name || 'Pundri Showroom Flagship'}
+                {activeStoreObj?.name || 'Cobb Nigdhu'}
               </p>
             </div>
           </div>

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import axios from 'axios';
 import { db, getFirebaseStorage } from '../../utils/firebase';
+import { resolveStoreDocId } from '../../utils/storeTarget';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 import PaginationControls, { usePagination } from '../PaginationControls';
 import RackAuditModal from '../RackAuditModal';
@@ -67,11 +68,11 @@ const InventoryTab = (props) => {
   } = props;
 
   const [activeTab, setActiveTab] = useState('LEDGER'); // 'LEDGER' | 'GALLERY'
-  const [items, setItems] = useState(INITIAL_CATEGORY_DATA);
+  const [items, setItems] = useState([]);
   const [searchQuery, setSearchQuery] = useState(props.searchQuery || '');
   const [selectedSection, setSelectedSection] = useState('ALL');
   const [filterMissingPhoto, setFilterMissingPhoto] = useState(false);
-  const [selectedItem, setSelectedItem] = useState(INITIAL_CATEGORY_DATA[7]); // CASUAL FULL SL default
+  const [selectedItem, setSelectedItem] = useState(null);
   const [uploadingKey, setUploadingKey] = useState(null);
   const [zoomImage, setZoomImage] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -89,7 +90,7 @@ const InventoryTab = (props) => {
     }
   }, [props.searchQuery]);
 
-  const activeStoreId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+  const activeStoreId = resolveStoreDocId(activeStore);
 
   const formatNum = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -363,7 +364,7 @@ const InventoryTab = (props) => {
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Store: Cobb Pundri • {grossTotal.totalArticles} Active Sub-Sections • {grossTotal.photoCount} Cataloged with Photos
+              Store: {activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu'} • {grossTotal.totalArticles} Active Sub-Sections • {grossTotal.photoCount} Cataloged with Photos
             </p>
           </div>
         </div>

@@ -2,7 +2,6 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs');
 const path = require('path');
-const { resolveStoreIdentity } = require('../store_identity');
 
 const ALTERATIONS_FILE = path.join(__dirname, '../alterations.json');
 
@@ -66,7 +65,7 @@ router.get('/', async (req, res) => {
         // Sync from Firestore if available and local list is empty
         if (items.length === 0 && firestoreDb) {
             try {
-                const targetStore = storeId || resolveStoreIdentity().storeId;
+                const targetStore = storeId || process.env.STORE_ID || 'STORE_NIGDHU_002';
                 const snap = await firestoreDb.collection(`stores/${targetStore}/alterations`).get();
                 snap.forEach(doc => {
                     items.push({ id: doc.id, ...doc.data() });
@@ -184,8 +183,8 @@ router.post('/', async (req, res) => {
             expectedDate: expectedDate || getLocalDateString(1),
             status: 'Pending',
             createdAt: new Date().toISOString(),
-            storeId: storeId || resolveStoreIdentity().storeId,
-            storeName: resolveStoreIdentity().storeName
+            storeId: storeId || process.env.STORE_ID || 'STORE_NIGDHU_002',
+            storeName: process.env.STORE_NAME || 'Cobb Nigdhu'
         };
 
         items.unshift(newSlip);
@@ -237,7 +236,7 @@ router.put('/:id', async (req, res) => {
         // Sync update to Firestore
         if (firestoreDb) {
             try {
-                const targetStore = updated.storeId || resolveStoreIdentity().storeId;
+                const targetStore = updated.storeId || process.env.STORE_ID || 'STORE_NIGDHU_002';
                 await firestoreDb.collection(`stores/${targetStore}/alterations`).doc(id).set(updated, { merge: true });
             } catch (fsErr) {
                 console.warn('[ALTERATIONS] Firestore update note:', fsErr.message);
@@ -264,7 +263,7 @@ router.delete('/:id', async (req, res) => {
         // Remove from Firestore
         if (firestoreDb && itemToDelete) {
             try {
-                const targetStore = itemToDelete.storeId || resolveStoreIdentity().storeId;
+                const targetStore = itemToDelete.storeId || process.env.STORE_ID || 'STORE_NIGDHU_002';
                 await firestoreDb.collection(`stores/${targetStore}/alterations`).doc(id).delete();
             } catch (fsErr) {
                 console.warn('[ALTERATIONS] Firestore delete note:', fsErr.message);
@@ -290,7 +289,7 @@ router.post('/:id/notify', async (req, res) => {
         }
 
         const cleanPhone = (slip.phone || '').replace(/[^0-9]/g, '');
-        const sName = resolveStoreIdentity().storeName;
+        const sName = process.env.STORE_NAME || 'Cobb Nigdhu';
         const message = `Greetings from *${sName}*! ✂️\n\n` +
             `Dear *${slip.customerName}*,\n` +
             `Your alteration job for *${slip.category}* (Token *#${slip.tokenNumber}*) is now *READY FOR PICKUP*! 🎉\n\n` +

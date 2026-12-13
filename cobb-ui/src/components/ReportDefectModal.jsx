@@ -41,8 +41,13 @@ export default function ReportDefectModal({
   onOpenScanner,
   onScanNext
 }) {
+  const isElectronEnv = typeof window !== 'undefined' && (
+    window.location.protocol === 'app:' ||
+    window.location.protocol === 'file:' ||
+    (typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron'))
+  );
   const API_BASE = propApiBase || (
-    typeof window !== 'undefined' && (window.location.protocol === 'app:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    typeof window !== 'undefined' && (isElectronEnv || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
       ? 'http://localhost:5000'
       : (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5000')
   );

@@ -1001,4 +1001,73 @@ describe('PendingTagsTab - Duplicate Barcode Prevention', () => {
       expect(msg).toContain('Cobb Delhi Store');
     });
   });
+
+  describe('Already-billed and invalid barcode guard for single and bulk add', () => {
+    it('blocks already-billed and invalid barcodes in Multi-Tag Rapid Add scan and paste modes', async () => {
+      axios.get.mockImplementation((url) => {
+        if (url.includes('/api/pending-tags')) {
+          return Promise.resolve({ data: { success: true, tags: mockTags } });
+        }
+        if (url.includes('/api/inventory/quick-scan')) {
+          if (url.includes('0055443322')) {
+            return Promise.resolve({
+              data: {
+                success: true,
+                variants: [{
+                  barcode: '0055443322',
+                  articleNo: 'CSH-55',
+                  itemName: 'Valid Unbilled Shirt',
+                  size: 'L',
+                  color: 'Blue',
+                  sectionName: 'Men Apparel',
+                  mrp: 2499
+                }]
+              }
+            });
+          }
+          return Promise.resolve({ data: { success: false, variants: [] } });
+        }
+        return Promise.resolve({ data: { success: true } });
+      });
+
+      render(<PendingTagsTab />);
+      await waitFor(() => {
+        expect(screen.getByText('Cobb Linen Shirt White')).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /\+ Multi-Tag Rapid Add/i }));
+
+      // Scan mode: try scanning already-billed barcode '0090123456'
+      const scanInput = screen.getByPlaceholderText(/Scan barcode and press Enter/i);
+      fireEvent.change(scanInput, { target: { value: '0090123456' } });
+      fireEvent.click(screen.getByRole('button', { name: /Add to Queue/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText(/Already Billed: "0090123456"/i)).toBeDefined();
+      });
+      expect(screen.getByText(/0 queued/i)).toBeDefined();
+
+      // Scan mode: try scanning non-existent invalid barcode 'INVALID999'
+      fireEvent.change(scanInput, { target: { value: 'INVALID999' } });
+      fireEvent.click(screen.getByRole('button', { name: /Add to Queue/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText(/Invalid Barcode: "INVALID999"/i)).toBeDefined();
+      });
+      expect(screen.getByText(/0 queued/i)).toBeDefined();
+
+      // Paste mode: paste already-billed ('0090123456'), invalid ('INVALID999'), and valid ('0055443322')
+      fireEvent.click(screen.getByRole('button', { name: /Paste Multiple Barcodes/i }));
+      const pasteArea = screen.getByPlaceholderText(/Paste multiple barcodes separated by newlines/i);
+      fireEvent.change(pasteArea, { target: { value: '0090123456\nINVALID999\n0055443322' } });
+      fireEvent.click(screen.getByRole('button', { name: /Lookup & Queue All/i }));
+
+      await waitFor(() => {
+        expect(screen.getByText(/1 queued/i)).toBeDefined();
+      });
+      expect(screen.queryByText('0090123456')).toBeNull();
+      expect(screen.queryByText('INVALID999')).toBeNull();
+      expect(screen.getByText('Valid Unbilled Shirt')).toBeDefined();
+    });
+  });
 });

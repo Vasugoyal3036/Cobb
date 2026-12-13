@@ -35,15 +35,14 @@ import {
 import { db } from '../../utils/firebase';
 import { doc, getDoc, setDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import { useToast } from '../../context/ToastContext';
-import { triggerThermalPrint, DEFAULT_STORE_INFO, getStoreReceiptInfo } from '../../utils/thermalReceipt';
-import { getStoreMeta, resolveStoreDocId } from '../../utils/storeTarget';
+import { triggerThermalPrint, DEFAULT_STORE_INFO } from '../../utils/thermalReceipt';
 
 export default function CustomerKhataLedger({
   API_BASE = 'http://localhost:5000',
-  activeStore = resolveStoreDocId(),
+  activeStore = 'STORE_NIGDHU_002',
   darkMode = true,
   formatCurrency = (v) => `₹${Number(v || 0).toLocaleString('en-IN')}`,
-  storeInfo = getStoreReceiptInfo(resolveStoreDocId(activeStore))
+  storeInfo = DEFAULT_STORE_INFO
 }) {
   let showToast = (msg) => console.log(msg);
   try {
@@ -96,9 +95,7 @@ export default function CustomerKhataLedger({
   // New customer form state
   const [newCustName, setNewCustName] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
-  const resolvedStoreId = resolveStoreDocId(activeStore);
-  const resolvedStoreMeta = getStoreMeta(resolvedStoreId);
-  const [newCustCity, setNewCustCity] = useState(resolvedStoreMeta.city || 'Pundri');
+  const [newCustCity, setNewCustCity] = useState('Nigdhu');
   const [newCustLimit, setNewCustLimit] = useState(25000);
   const [newCustNotes, setNewCustNotes] = useState('');
   const [submittingCust, setSubmittingCust] = useState(false);
@@ -107,7 +104,7 @@ export default function CustomerKhataLedger({
   const fetchKhata = useCallback(async () => {
     setLoading(true);
     let loadedFromApi = false;
-    const storeDocId = resolveStoreDocId(activeStore);
+    const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002');
 
     try {
       const res = await axios.get(`${API_BASE}/api/khata/customers?storeId=${storeDocId}`, { timeout: 3500 });
@@ -143,7 +140,7 @@ export default function CustomerKhataLedger({
   useEffect(() => {
     fetchKhata();
 
-    const storeDocId = resolveStoreDocId(activeStore);
+    const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002');
     let unsubCust = null;
     let unsubSum = null;
 
@@ -291,7 +288,7 @@ export default function CustomerKhataLedger({
     const message = 
 `Namaste ${target.name} Ji 🙏,
 
-This is a gentle payment reminder from ${storeInfo?.firmName || 'COBB APPARELS'}, ${resolvedStoreMeta.city}.
+This is a gentle payment reminder from ${storeInfo?.firmName || 'COBB APPARELS'}, ${activeStore === 'DEMO_STORE_001' ? 'Pundri' : 'Nigdhu'}.
 
 📋 *Your Account Balance Summary:*
 • Outstanding Dues: *${bal}*
@@ -303,7 +300,7 @@ ${upiLink}
 UPI ID: ${storeUpiVpa}
 
 Thank you for being a valued Cobb patron!
-📍 ${storeInfo?.address || resolvedStoreMeta.address}
+📍 ${storeInfo?.address || (activeStore === 'DEMO_STORE_001' ? 'Cobb Apparels, Fatehpur Road, Pundri' : 'Cobb Apparels, Opp Gurudwara, Nigdhu')}
 📞 Phone: ${storeInfo?.phone || '+91 91381 22820'}`;
 
     const waUrl = `https://wa.me/91${phone}?text=${encodeURIComponent(message)}`;
@@ -335,11 +332,11 @@ Thank you for being a valued Cobb patron!
 
     try {
       setSubmittingCust(true);
-      const storeDocId = resolveStoreDocId(activeStore);
+      const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002');
       const custPayload = {
         name: newCustName.trim(),
         phone: cleanPhone,
-        city: newCustCity.trim() || resolvedStoreMeta.city || 'Pundri',
+        city: newCustCity.trim() || 'Nigdhu',
         creditLimit: Number(newCustLimit) || 20000,
         notes: newCustNotes.trim(),
         trustRating: 'TRUSTED',
@@ -412,7 +409,7 @@ Thank you for being a valued Cobb patron!
 
     try {
       setSubmittingTxn(true);
-      const storeDocId = resolveStoreDocId(activeStore);
+      const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002');
       const txnPayload = {
         customerId: activeCustomer.id,
         type: txnType,
@@ -491,7 +488,7 @@ Thank you for being a valued Cobb patron!
   const handleVoidTxn = async (txnId) => {
     if (!window.confirm('Are you sure you want to void this transaction? This will reverse the balance.')) return;
     try {
-      const storeDocId = resolveStoreDocId(activeStore);
+      const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002');
       const res = await axios.delete(`${API_BASE}/api/khata/transaction/${txnId}?storeId=${storeDocId}`);
       if (res.data?.success) {
         showToast('Transaction voided successfully', 'info');
@@ -728,7 +725,7 @@ Thank you for being a valued Cobb patron!
                         <div className="flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
                           <span>{cust.phone}</span>
                           <span>•</span>
-                          <span>{cust.city || 'Pundri'}</span>
+                          <span>{cust.city || 'Nigdhu'}</span>
                         </div>
                       </div>
                     </div>
@@ -778,7 +775,7 @@ Thank you for being a valued Cobb patron!
                           <Phone className="w-3.5 h-3.5" /> {activeCustomer.phone}
                         </span>
                         <span>•</span>
-                        <span>{activeCustomer.city || 'Pundri'}</span>
+                        <span>{activeCustomer.city || 'Nigdhu'}</span>
                         {activeCustomer.creditLimit && (
                           <>
                             <span>•</span>
@@ -1221,7 +1218,7 @@ Thank you for being a valued Cobb patron!
                   <label className="block text-xs font-bold text-slate-400 mb-1">City / Town</label>
                   <input
                     type="text"
-                    placeholder="Pundri"
+                    placeholder="Nigdhu"
                     value={newCustCity}
                     onChange={(e) => setNewCustCity(e.target.value)}
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-700 bg-slate-950 text-white outline-none focus:border-blue-500"
@@ -1351,8 +1348,8 @@ Thank you for being a valued Cobb patron!
                 style={{ width: '280px' }}
                 className="bg-white text-black p-4 font-mono text-[11px] shadow-lg border border-slate-300 rounded-sm"
               >
-                <div className="text-center font-black text-xs">{storeInfo?.name || 'COBB APPARELS'}</div>
-                <div className="text-center text-[9px] text-slate-700">{storeInfo?.address || 'Fatehpur Road, Pundri, Haryana'}</div>
+                <div className="text-center font-black text-xs">{storeInfo?.name || (activeStore === 'DEMO_STORE_001' ? 'COBB PUNDRI' : 'COBB NIGDHU')}</div>
+                <div className="text-center text-[9px] text-slate-700">{storeInfo?.address || (activeStore === 'DEMO_STORE_001' ? 'Fatehpur Road, Pundri, Haryana' : 'Opp Gurudwara, Nigdhu, Haryana')}</div>
                 <div className="text-center text-[9px] text-slate-700">Tel: {storeInfo?.phone || '+91 91381 22820'}</div>
                 <div className="border-t border-dashed border-black my-2" />
 
@@ -1362,7 +1359,7 @@ Thank you for being a valued Cobb patron!
                 <div className="text-[10px] space-y-0.5">
                   <div className="flex justify-between"><span>Customer:</span><span className="font-bold">{activeCustomer.name}</span></div>
                   <div className="flex justify-between"><span>Phone:</span><span>{activeCustomer.phone}</span></div>
-                  <div className="flex justify-between"><span>City:</span><span>{activeCustomer.city || 'Pundri'}</span></div>
+                  <div className="flex justify-between"><span>City:</span><span>{activeCustomer.city || 'Nigdhu'}</span></div>
                   <div className="flex justify-between"><span>Date:</span><span>{new Date().toLocaleDateString('en-IN')}</span></div>
                 </div>
 

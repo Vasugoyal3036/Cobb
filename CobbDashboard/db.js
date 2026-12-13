@@ -4,6 +4,7 @@ const { loadConfig } = require('./config_manager');
 
 let currentPool = null;
 let reconnectPromise = null;
+let connectInFlight = null;
 let lastConnectedAt = 0;
 const MIN_RECONNECT_COOLDOWN_MS = 10000;
 const rawQuery = sql.query.bind(sql);
@@ -24,14 +25,14 @@ function buildSqlConfig(dbCfg = null) {
 
     const cfg = {
         server: configData.server || 'localhost',
-        database: configData.database || 'RPD_AVATAR01_NEW_ST_POS',
+        database: configData.database || 'RPD_AVATAR01_NEW_TS_POS',
         requestTimeout: 45000,
         connectionTimeout: 15000,
         pool: {
-            max: 10,
+            max: 16,
             min: 1,
             idleTimeoutMillis: 60000,
-            acquireTimeoutMillis: 30000
+            acquireTimeoutMillis: 45000
         },
         options: {
             trustedConnection: isTrusted,
@@ -54,49 +55,67 @@ function buildSqlConfig(dbCfg = null) {
 }
 
 async function connectDB(customDbConfig = null) {
-    const sqlConfig = buildSqlConfig(customDbConfig);
-    dbStatus.server = sqlConfig.server + (sqlConfig.options.instanceName ? `\\${sqlConfig.options.instanceName}` : '');
-    dbStatus.database = sqlConfig.database;
-
-    try {
-        const previousPool = currentPool;
-        const newPool = await sql.connect(sqlConfig);
-        currentPool = newPool;
-        lastConnectedAt = Date.now();
-        if (previousPool && previousPool !== newPool) {
-            try { await previousPool.close(); } catch (e) { /* ignore */ }
-        }
-        dbStatus.connected = true;
-        dbStatus.lastError = null;
-        dbStatus.lastChecked = new Date().toISOString();
-        console.log(`Connected to SQL Database [${dbStatus.database}] at [${dbStatus.server}] successfully!`);
-        
-        // Auto-create LocalUsers table for RBAC Google Auth
-        try {
-            await rawQuery(`
-                IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='LocalUsers' and xtype='U')
-                CREATE TABLE LocalUsers (
-                    Id INT PRIMARY KEY IDENTITY(1,1),
-                    GoogleUid VARCHAR(255) UNIQUE NOT NULL,
-                    Email VARCHAR(255) UNIQUE NOT NULL,
-                    Name VARCHAR(255),
-                    Role VARCHAR(50) NOT NULL,
-                    StoreId VARCHAR(50) NOT NULL,
-                    CreatedAt DATETIME DEFAULT GETDATE()
-                )
-            `);
-        } catch (tableErr) {
-            console.warn('Note: LocalUsers table check returned:', tableErr.message);
-        }
-
+    // Reuse existing healthy pool unless caller passes explicit DB settings to switch targets
+    if (!customDbConfig && currentPool && currentPool.connected) {
         return { success: true };
-    } catch (err) {
-        dbStatus.connected = false;
-        dbStatus.lastError = err.message;
-        dbStatus.lastChecked = new Date().toISOString();
-        console.error('Database connection failed:', err.message);
-        return { success: false, error: err.message };
     }
+    if (!customDbConfig && connectInFlight) {
+        return connectInFlight;
+    }
+
+    const doConnect = async () => {
+        const sqlConfig = buildSqlConfig(customDbConfig);
+        dbStatus.server = sqlConfig.server + (sqlConfig.options.instanceName ? `\\${sqlConfig.options.instanceName}` : '');
+        dbStatus.database = sqlConfig.database;
+
+        try {
+            const previousPool = currentPool;
+            const newPool = await sql.connect(sqlConfig);
+            currentPool = newPool;
+            lastConnectedAt = Date.now();
+            if (previousPool && previousPool !== newPool) {
+                try { await previousPool.close(); } catch (e) { /* ignore */ }
+            }
+            dbStatus.connected = true;
+            dbStatus.lastError = null;
+            dbStatus.lastChecked = new Date().toISOString();
+            console.log(`Connected to SQL Database [${dbStatus.database}] at [${dbStatus.server}] successfully!`);
+            
+            // Auto-create LocalUsers table for RBAC Google Auth
+            try {
+                await rawQuery(`
+                    IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='LocalUsers' and xtype='U')
+                    CREATE TABLE LocalUsers (
+                        Id INT PRIMARY KEY IDENTITY(1,1),
+                        GoogleUid VARCHAR(255) UNIQUE NOT NULL,
+                        Email VARCHAR(255) UNIQUE NOT NULL,
+                        Name VARCHAR(255),
+                        Role VARCHAR(50) NOT NULL,
+                        StoreId VARCHAR(50) NOT NULL,
+                        CreatedAt DATETIME DEFAULT GETDATE()
+                    )
+                `);
+            } catch (tableErr) {
+                console.warn('Note: LocalUsers table check returned:', tableErr.message);
+            }
+
+            return { success: true };
+        } catch (err) {
+            dbStatus.connected = false;
+            dbStatus.lastError = err.message;
+            dbStatus.lastChecked = new Date().toISOString();
+            console.error('Database connection failed:', err.message);
+            return { success: false, error: err.message };
+        }
+    };
+
+    if (customDbConfig) {
+        return doConnect();
+    }
+    connectInFlight = doConnect().finally(() => {
+        connectInFlight = null;
+    });
+    return connectInFlight;
 }
 
 function isConnectionLossError(err) {

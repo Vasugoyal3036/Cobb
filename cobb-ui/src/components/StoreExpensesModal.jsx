@@ -28,6 +28,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { db, authPromise } from '../utils/firebase';
+import { resolveStoreDocId } from '../utils/storeTarget';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
 
 const DEFAULT_SALESMEN = [
@@ -51,8 +52,8 @@ export default function StoreExpensesModal({
   const [errorMsg, setErrorMsg] = useState('');
 
   // Store profile & expenses state with standard retail defaults
-  const [storeName, setStoreName] = useState('Goyal - House Of Fashion (Pundri Flagship)');
-  const [branchName, setBranchName] = useState('Pundri Flagship');
+  const [storeName, setStoreName] = useState('Cobb Nigdhu');
+  const [branchName, setBranchName] = useState('Nigdhu Branch');
   const [rent, setRent] = useState(40000);
   const [electricity, setElectricity] = useState(10000);
   const [miscExpenses, setMiscExpenses] = useState(5000);
@@ -109,7 +110,7 @@ export default function StoreExpensesModal({
       // 3. Fallback to Firestore cloud doc
       if (!loaded && db) {
         if (authPromise) await authPromise;
-        const target = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+        const target = resolveStoreDocId(activeStore);
         const snap = await getDoc(doc(db, 'stores', target, 'data', 'store_config'));
         if (snap.exists()) {
           loadedCfg = snap.data();
@@ -147,7 +148,7 @@ export default function StoreExpensesModal({
     // Fallback to Firestore staff leaderboard
     if (!found && db) {
       try {
-        const target = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+        const target = resolveStoreDocId(activeStore);
         const lSnap = await getDoc(doc(db, 'stores', target, 'data', 'staff_leaderboard'));
         if (lSnap.exists()) {
           const lData = lSnap.data();
@@ -445,7 +446,7 @@ export default function StoreExpensesModal({
     try {
       if (db) {
         if (authPromise) await authPromise;
-        const target = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+        const target = resolveStoreDocId(activeStore);
         
         await setDoc(doc(db, 'stores', target, 'data', 'store_config'), {
           ...payload,
@@ -999,7 +1000,7 @@ export default function StoreExpensesModal({
                   type="text"
                   value={storeName}
                   onChange={(e) => setStoreName(e.target.value)}
-                  placeholder="e.g. Goyal - House Of Fashion"
+                  placeholder="e.g. Cobb Apparels"
                   className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-xs font-semibold focus:outline-none focus:border-emerald-500 transition-colors"
                 />
               </div>
@@ -1009,7 +1010,7 @@ export default function StoreExpensesModal({
                   type="text"
                   value={branchName}
                   onChange={(e) => setBranchName(e.target.value)}
-                  placeholder="e.g. Pundri Flagship"
+                  placeholder="e.g. Nigdhu Branch"
                   className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2 text-xs font-semibold focus:outline-none focus:border-emerald-500 transition-colors"
                 />
               </div>

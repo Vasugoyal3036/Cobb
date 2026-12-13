@@ -5,7 +5,6 @@ const QRCode = require('qrcode');
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
-const { resolveStoreIdentity } = require('../CobbDashboard/store_identity');
 
 const app = express();
 app.use(cors());
@@ -30,11 +29,18 @@ const MAX_RECONNECT_ATTEMPTS = 5;
 let watchdogTimer = null;
 let consecutiveWatchdogFailures = 0;
 
-// --- OWNER PHONES DEFINITION ---
+// --- OWNER PHONES & DEDICATED BRANCH GROUP CONFIGURATION ---
 const DEFAULT_OWNER_PHONES = ['9138122820', '8708788707', '9034522000', '9466422821'];
 
-function getOwnerPhones() {
+function isDirectChatJid(target) {
+    return typeof target === 'string' && /(@g\.us|@c\.us|@lid)$/i.test(target.trim());
+}
+
+function readStoreOwnerConfig() {
     const phones = new Set(DEFAULT_OWNER_PHONES);
+    let ownerGroupId = (process.env.OWNER_WHATSAPP_GROUP_ID || '').trim();
+    let ownerGroupName = (process.env.OWNER_WHATSAPP_GROUP_NAME || '').trim();
+
     if (process.env.OWNER_WHATSAPP_NUMBERS) {
         process.env.OWNER_WHATSAPP_NUMBERS.split(',').forEach(p => {
             const clean = String(p).replace(/\D/g, '').slice(-10);
@@ -45,15 +51,30 @@ function getOwnerPhones() {
         const configPath = path.join(__dirname, '..', 'CobbDashboard', 'store_config.json');
         if (fs.existsSync(configPath)) {
             const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-            if (Array.isArray(cfg?.storeProfile?.ownerPhones)) {
+            if (Array.isArray(cfg?.storeProfile?.ownerPhones) && cfg.storeProfile.ownerPhones.length > 0) {
+                phones.clear();
                 cfg.storeProfile.ownerPhones.forEach(p => {
                     const clean = String(p).replace(/\D/g, '').slice(-10);
                     if (clean.length === 10) phones.add(clean);
                 });
             }
+            if (typeof cfg?.storeProfile?.ownerGroupId === 'string') {
+                ownerGroupId = cfg.storeProfile.ownerGroupId.trim();
+            }
+            if (typeof cfg?.storeProfile?.ownerGroupName === 'string') {
+                ownerGroupName = cfg.storeProfile.ownerGroupName.trim();
+            }
         }
     } catch (e) { }
-    return Array.from(phones);
+    return {
+        ownerPhones: Array.from(phones),
+        ownerGroupId: ownerGroupId.endsWith('@g.us') ? ownerGroupId : '',
+        ownerGroupName
+    };
+}
+
+function getOwnerPhones() {
+    return readStoreOwnerConfig().ownerPhones;
 }
 
 function isOwnerPhone(phone) {
@@ -63,14 +84,46 @@ function isOwnerPhone(phone) {
     return getOwnerPhones().includes(tenDigit);
 }
 
+const NIGDHU_OWNER_BADGE = '🏷️ *【 COBB NIGDHU 】*\n━━━━━━━━━━━━━━━━━━━━\n';
+
+function formatNigdhuOwnerMessage(message) {
+    const raw = String(message || '');
+    return raw.includes('COBB NIGDHU') ? raw : `${NIGDHU_OWNER_BADGE}${raw}`;
+}
+
+async function sendOwnerAlert(message, options = {}) {
+    if (!isClientReady || !client) return { success: false, error: 'WhatsApp client not ready' };
+    const tagged = formatNigdhuOwnerMessage(message);
+    const { ownerGroupId, ownerGroupName, ownerPhones } = readStoreOwnerConfig();
+    const explicitGroup = options.groupId && String(options.groupId).trim().endsWith('@g.us') ? String(options.groupId).trim() : '';
+    const targetGroup = options.overrideNumbers ? '' : (explicitGroup || ownerGroupId);
+
+    // When a dedicated branch WhatsApp Group is configured, send strictly to that group ONLY (no owner DMs)
+    if (targetGroup) {
+        const res = await dispatchMessage(targetGroup, tagged);
+        return { ...res, mode: 'group', groupId: targetGroup, groupName: ownerGroupName || '' };
+    }
+
+    const recipients = Array.isArray(options.overrideNumbers) && options.overrideNumbers.length > 0
+        ? options.overrideNumbers
+        : ownerPhones;
+    let sentCount = 0;
+    for (const ownerPhone of recipients) {
+        try {
+            const r = await dispatchMessage(ownerPhone, tagged);
+            if (r?.success) sentCount++;
+        } catch (e) { }
+    }
+    return { success: sentCount > 0, mode: 'phones', count: sentCount };
+}
+
 // --- TWO-WAY CONCIERGE BOT CONFIGURATION ---
 // Set to false to disable all automated chatbot / concierge replies to incoming customer messages
 let enableInboundBot = false;
 
 // --- WHATSAPP REVIEW BOT & 2-STEP FUNNEL CONFIGURATION ---
-const gwIdentity = resolveStoreIdentity({ configPath: path.join(__dirname, '..', 'CobbDashboard', 'store_config.json') });
 const PUNDRI_GOOGLE_REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew';
-let GOOGLE_REVIEW_LINK = process.env.GOOGLE_REVIEW_LINK || gwIdentity.googleReviewLink || '';
+let GOOGLE_REVIEW_LINK = process.env.GOOGLE_REVIEW_LINK || '';
 const REVIEW_SESSIONS_FILE = path.join(__dirname, 'review_sessions.json');
 
 function loadReviewSessions() {
@@ -294,19 +347,32 @@ async function resolvePhoneNumber(rawId) {
     return '';
 }
 
-const gatewayStoreId = gwIdentity.storeId;
-const gatewayStoreName = gwIdentity.storeName;
-const gatewayStoreLocation = gwIdentity.storeLocation;
+let gatewayStoreId = process.env.STORE_ID || 'STORE_NIGDHU_002';
+let gatewayStoreName = process.env.STORE_NAME || 'Cobb Nigdhu';
+let gatewayStoreLocation = process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu';
+try {
+    const configPath = path.join(__dirname, '..', 'CobbDashboard', 'store_config.json');
+    if (fs.existsSync(configPath)) {
+        const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        if (cfg?.storeProfile?.storeId) gatewayStoreId = cfg.storeProfile.storeId;
+        if (cfg?.storeProfile?.storeName) gatewayStoreName = cfg.storeProfile.storeName;
+        if (cfg?.storeProfile?.location || cfg?.storeProfile?.address) {
+            gatewayStoreLocation = cfg.storeProfile.location || cfg.storeProfile.address;
+        }
+    }
+} catch (e) {}
+
+if (!GOOGLE_REVIEW_LINK && gatewayStoreId === 'DEMO_STORE_001') {
+    GOOGLE_REVIEW_LINK = PUNDRI_GOOGLE_REVIEW_LINK;
+}
 const SHARED_WHATSAPP_NUMBER = process.env.SHARED_WHATSAPP_NUMBER === 'true' || gatewayStoreId !== 'DEMO_STORE_001';
-const gatewayManagerName = gwIdentity.managerName;
+const gatewayManagerName = gatewayStoreId === 'DEMO_STORE_001' ? 'Parbhat Goyal' : 'Cobb Nigdhu Management';
 
 function getReviewPromptMessage(customerName = 'Valued Customer', cleanPhone = '', billNo = '') {
     const safeName = (customerName || 'Valued Customer').trim();
-    const feedbackBaseUrl = gwIdentity.phoneLinkUrl;
+    const feedbackBaseUrl = (process.env.PHONE_LINK_URL || (gatewayStoreId === 'STORE_NIGDHU_002' ? 'https://cobb-nigdhu.web.app' : 'https://cobb-store.web.app')).replace(/\/+$/, '');
     const storeQuery = `&store=${encodeURIComponent(gatewayStoreId)}`;
-    const phoneParam = cleanPhone
-        ? `?phone=${cleanPhone}&name=${encodeURIComponent(safeName)}${billNo ? `&bill=${encodeURIComponent(billNo.trim())}` : ''}${storeQuery}`
-        : `?store=${encodeURIComponent(gatewayStoreId)}`;
+    const phoneParam = cleanPhone ? `?phone=${cleanPhone}&name=${encodeURIComponent(safeName)}${billNo ? `&bill=${encodeURIComponent(billNo.trim())}` : ''}${storeQuery}` : `?store=${encodeURIComponent(gatewayStoreId)}`;
     const feedbackUrl = `${feedbackBaseUrl}/feedback${phoneParam}`;
 
     return `⭐ *How was your shopping experience at ${gatewayStoreName}?* ⭐\n\n` +
@@ -658,7 +724,9 @@ async function initWhatsApp(isFresh = false) {
                 isClientReady = false;
                 console.log('[WHATSAPP] Fresh QR Code generated (local DataURL). Ready for scan.');
             } catch (err) {
-                console.error('[WHATSAPP] QR Generation Error:', err);
+                currentQrCodeUrl = "https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=" + encodeURIComponent(qr);
+                isClientReady = false;
+                console.error('[WHATSAPP] QR Generation Error (using fallback):', err);
             }
         });
 
@@ -712,6 +780,13 @@ async function initWhatsApp(isFresh = false) {
                     return;
                 }
 
+                // When sharing a WhatsApp number across outlets, ignore incoming messages unless the phone
+                // has an active review session opened by THIS outlet (prevents replying to Pundri customers).
+                if (SHARED_WHATSAPP_NUMBER && !activeSession) {
+                    console.log(`[WHATSAPP INBOUND] Shared-number mode: ignoring ${cleanPhone} without active ${gatewayStoreName} session.`);
+                    return;
+                }
+
                 console.log(`[WHATSAPP INBOUND] From ${cleanPhone}: "${rawBody}"`);
 
                 // Anti-spam cooldown: max 1 automated reply per 4 seconds to the same phone
@@ -739,7 +814,7 @@ async function initWhatsApp(isFresh = false) {
                     const reply = `🙏 *Thank you for your valuable feedback.*\n\n` +
                         `We have recorded your concern:\n` +
                         `📌 *Issue:* ${category}${detail && !['1', '2', '3', '4'].includes(detail) ? ` ("${detail}")` : ''}\n\n` +
-                        `Our Store Manager (*Parbhat Goyal*) has been alerted directly and will look into this personally to ensure it is resolved. We truly value your trust in Cobb! 👔`;
+                        `Our Store Manager (*${gatewayManagerName}*) has been alerted directly and will look into this personally to ensure it is resolved. We truly value your trust in ${gatewayStoreName}! 👔`;
                     await client.sendMessage(msg.from, reply);
 
                     try {
@@ -778,13 +853,7 @@ async function initWhatsApp(isFresh = false) {
                             `💬 *Customer Note:* "${detail}"\n` +
                             `${activeSession.billNo ? `🧾 *Bill No:* #${activeSession.billNo}\n` : ''}\n` +
                             `👉 *Please follow up personally with the customer to resolve their concern.*`;
-                        for (const ownerPhone of OWNER_PHONES) {
-                            try {
-                                await client.sendMessage(`91${ownerPhone}@c.us`, escalationMsg);
-                            } catch (e) {
-                                console.warn(`[ESCALATION] Could not alert owner ${ownerPhone}:`, e.message);
-                            }
-                        }
+                        await sendOwnerAlert(escalationMsg);
                     }
                     return;
                 }
@@ -799,8 +868,6 @@ async function initWhatsApp(isFresh = false) {
                 const isNegativeRating = (isWaitingRating && (lower === '1' || lower === 'one' || lower === '2' || lower === 'two' || lower === '3' || lower === 'three')) ||
                     ['1', 'one', '2', 'two', '3', 'three', '1 star', '1 stars', '1/5', '1⭐', '2 star', '2 stars', '2/5', '2⭐', '3 star', '3 stars', '3/5', '3⭐', 'bad', 'poor', 'worst', 'issue', 'complaint', 'terrible', 'pathetic', 'dissatisfied'].some(k => lower === k || lower.startsWith(k + ' ') || lower.endsWith(' ' + k) || lower.includes(k)) ||
                     lower.includes('⭐⭐⭐') || lower.includes('⭐⭐') || lower.includes('⭐');
-                    ['1 star', '1 stars', '1/5', '1⭐', '2 star', '2 stars', '2/5', '2⭐', '3 star', '3 stars', '3/5', '3⭐', 'bad', 'poor', 'worst', 'issue', 'complaint', 'terrible', 'pathetic', 'dissatisfied'].some(k => lower === k || lower.startsWith(k + ' ') || lower.endsWith(' ' + k) || lower.includes(k)) ||
-                    lower.includes('⭐⭐⭐') || lower.includes('⭐⭐') || lower.includes('⭐');
 
                 if (isPositiveRating) {
                     const ratingScore = (lower.includes('4') && !lower.includes('5')) ? 4 : 5;
@@ -811,10 +878,13 @@ async function initWhatsApp(isFresh = false) {
                         comment: rawBody,
                         billNo: activeSession?.billNo
                     });
-                    const reply = `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
-                        `Your feedback means everything to our local team. Would you mind taking 15 seconds to share your review on our Google Maps page?\n\n` +
-                        `⭐ *Tap here to review:*\n${GOOGLE_REVIEW_LINK}\n\n` +
-                        `Thank you for being part of the Cobb family! 👔`;
+                    const reply = GOOGLE_REVIEW_LINK
+                        ? `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
+                          `Your feedback means everything to our ${gatewayStoreName} team. Would you mind taking 15 seconds to share your review on our Google Maps page?\n\n` +
+                          `⭐ *Tap here to review:*\n${GOOGLE_REVIEW_LINK}\n\n` +
+                          `Thank you for being part of the Cobb family! 👔`
+                        : `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
+                          `Your feedback means everything to our *${gatewayStoreName}* team! Thank you for shopping with us and being part of the Cobb family. 👔`;
                     await client.sendMessage(msg.from, reply);
 
                     setReviewSession(cleanPhone, {
@@ -892,13 +962,7 @@ async function initWhatsApp(isFresh = false) {
                             `📱 *From:* +91${cleanPhone}\n` +
                             `💬 *Initial reply:* "${rawBody}"\n\n` +
                             `_Awaiting their detailed feedback reason..._`;
-                        for (const ownerPhone of OWNER_PHONES) {
-                            try {
-                                await client.sendMessage(`91${ownerPhone}@c.us`, escalationMsg);
-                            } catch (e) {
-                                console.warn(`[ESCALATION] Could not alert owner ${ownerPhone}:`, e.message);
-                            }
-                        }
+                        await sendOwnerAlert(escalationMsg);
                     }
                     return;
                 }
@@ -1004,7 +1068,7 @@ async function initWhatsApp(isFresh = false) {
 
                 // 5. Store Timings & Location
                 if (lower === '5' || lower.includes('timing') || lower.includes('location') || lower.includes('address') || lower.includes('map') || lower.includes('open') || lower.includes('time')) {
-                    const reply = `📍 *Cobb Apparels Flagship Store*\n\n🕒 *Hours:* 10:30 AM – 9:30 PM (Open all 7 days)\n📍 *Address:* Cobb Apparels Store, Main Market, Pundri\n🗺️ *Google Maps:* https://maps.google.com/?q=Cobb+Apparels+Pundri\n👔 *Collections:* Men's Suits, Blazers, Formal Shirts, Chinos, Denim & Winterwear\n\nWe look forward to welcoming you! 🛍️`;
+                    const reply = `📍 *${gatewayStoreName}*\n\n🕒 *Hours:* 10:30 AM – 9:30 PM (Open all 7 days)\n📍 *Address:* ${gatewayStoreName}, ${gatewayStoreLocation}\n🗺️ *Google Maps:* https://maps.google.com/?q=${encodeURIComponent(gatewayStoreName)}\n👔 *Collections:* Men's Suits, Blazers, Formal Shirts, Chinos, Denim & Winterwear\n\nWe look forward to welcoming you! 🛍️`;
                     await client.sendMessage(msg.from, reply);
                     return;
                 }
@@ -1072,6 +1136,11 @@ async function initWhatsApp(isFresh = false) {
                 console.log(`[VOTE UPDATE] Processing poll vote from ${cleanPhone} (${chatId}):`, vote.selectedOptions);
                 const activeSession = getActiveReviewSession(cleanPhone);
 
+                if (SHARED_WHATSAPP_NUMBER && !activeSession) {
+                    console.log(`[VOTE UPDATE] Shared-number mode: ignoring poll vote from ${cleanPhone} without active ${gatewayStoreName} session.`);
+                    return;
+                }
+
                 const grievanceMap = {
                     0: 'Fitting / Alteration Issue',
                     1: 'Staff Behavior / Service Delay',
@@ -1107,7 +1176,7 @@ async function initWhatsApp(isFresh = false) {
                     const reply = `🙏 *Thank you for your valuable feedback.*\n\n` +
                         `We have recorded your concern:\n` +
                         `📌 *Issue:* ${category} ("${detail}")\n\n` +
-                        `Our Store Manager (*Parbhat Goyal*) has been alerted directly and will look into this personally to ensure it is resolved. We truly value your trust in Cobb! 👔`;
+                        `Our Store Manager (*${gatewayManagerName}*) has been alerted directly and will look into this personally to ensure it is resolved. We truly value your trust in ${gatewayStoreName}! 👔`;
                     await client.sendMessage(chatId, reply);
 
                     setReviewSession(cleanPhone, {
@@ -1141,13 +1210,7 @@ async function initWhatsApp(isFresh = false) {
                             `💬 *Selected Items:* "${detail}"\n` +
                             `${activeSession?.billNo ? `🧾 *Bill No:* #${activeSession.billNo}\n` : ''}\n` +
                             `👉 *Please follow up personally with the customer to resolve their concern.*`;
-                        for (const ownerPhone of OWNER_PHONES) {
-                            try {
-                                await client.sendMessage(`91${ownerPhone}@c.us`, escalationMsg);
-                            } catch (e) {
-                                console.warn(`[ESCALATION] Could not alert owner ${ownerPhone}:`, e.message);
-                            }
-                        }
+                        await sendOwnerAlert(escalationMsg);
                     }
                     return;
                 }
@@ -1170,10 +1233,13 @@ async function initWhatsApp(isFresh = false) {
                         comment: selected.name || `${ratingScore} Stars`,
                         billNo: activeSession?.billNo
                     });
-                    const reply = `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
-                        `Your feedback means everything to our local team. Would you mind taking 15 seconds to share your review on our Google Maps page?\n\n` +
-                        `⭐ *Tap here to review:*\n${GOOGLE_REVIEW_LINK}\n\n` +
-                        `Thank you for being part of the Cobb family! 👔`;
+                    const reply = GOOGLE_REVIEW_LINK
+                        ? `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
+                          `Your feedback means everything to our ${gatewayStoreName} team. Would you mind taking 15 seconds to share your review on our Google Maps page?\n\n` +
+                          `⭐ *Tap here to review:*\n${GOOGLE_REVIEW_LINK}\n\n` +
+                          `Thank you for being part of the Cobb family! 👔`
+                        : `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
+                          `Your feedback means everything to our *${gatewayStoreName}* team! Thank you for shopping with us and being part of the Cobb family. 👔`;
                     await client.sendMessage(chatId, reply);
 
                     setReviewSession(cleanPhone, {
@@ -1252,11 +1318,7 @@ async function initWhatsApp(isFresh = false) {
                         `📱 *From:* +91${cleanPhone}\n` +
                         `💬 *Selected:* "${selected.name || `${grievanceScore} Stars`}"\n\n` +
                         `_Awaiting their detailed feedback reason..._`;
-                    for (const ownerPhone of OWNER_PHONES) {
-                        try {
-                            await client.sendMessage(`91${ownerPhone}@c.us`, alertMsg);
-                        } catch (e) { }
-                    }
+                    await sendOwnerAlert(alertMsg);
                 }
             } catch (voteErr) {
                 console.error('[WHATSAPP POLL VOTE ERROR]:', voteErr.message);
@@ -1323,7 +1385,9 @@ app.get('/status', (req, res) => {
         qrCodeUrl: currentQrCodeUrl,
         hasClient: !!client,
         reconnectAttempts: reconnectAttempts,
-        inboundBotEnabled: enableInboundBot
+        inboundBotEnabled: enableInboundBot,
+        connectedPhone: isClientReady ? (client?.info?.wid?.user || '') : '',
+        connectedName: isClientReady ? (client?.info?.pushname || '') : ''
     });
 });
 
@@ -1446,12 +1510,16 @@ function isUnregisteredError(err) {
 }
 
 async function dispatchMessage(number, message, mediaPath) {
-    const formattedNumber = formatWhatsAppNumber(number);
-    if (!formattedNumber || formattedNumber.length < 10) {
-        return { success: false, skipped: true, error: 'Invalid phone number format.' };
+    let chatId = '';
+    if (isDirectChatJid(number)) {
+        chatId = String(number).trim();
+    } else {
+        const formattedNumber = formatWhatsAppNumber(number);
+        if (!formattedNumber || formattedNumber.length < 10) {
+            return { success: false, skipped: true, error: 'Invalid phone number format.' };
+        }
+        chatId = `${formattedNumber}@c.us`;
     }
-
-    const chatId = `${formattedNumber}@c.us`;
 
     if (mediaPath) {
         const resolvedPath = path.isAbsolute(mediaPath) ? mediaPath : path.join(__dirname, mediaPath);
@@ -1556,11 +1624,11 @@ app.post('/send', async (req, res) => {
             return res.status(400).json(result);
         }
 
-        // On checkout: dispatch interactive rating poll immediately with the thank-you message
-        // NEVER dispatch rating poll for broadcast messages - only for real checkout receipts
+        // NEVER dispatch rating poll for broadcast messages or WhatsApp group targets
         // NEVER dispatch rating poll to owner's mobile numbers
+        const isGroupTarget = String(number).trim().endsWith('@g.us');
         const lowerMsg = (message || '').toLowerCase();
-        const isBillDispatch = !isBroadcast && (lowerMsg.includes('bill') || lowerMsg.includes('receipt') || lowerMsg.includes('cobb') || lowerMsg.includes('shopping') || lowerMsg.includes('total') || lowerMsg.includes('digital receipt'));
+        const isBillDispatch = !isGroupTarget && !isBroadcast && (lowerMsg.includes('bill') || lowerMsg.includes('receipt') || lowerMsg.includes('cobb') || lowerMsg.includes('shopping') || lowerMsg.includes('total') || lowerMsg.includes('digital receipt'));
         if (isBillDispatch && result.success) {
             const cleanPhone = String(number).replace(/[^0-9]/g, '').slice(-10);
             if (isOwnerPhone(cleanPhone)) {
@@ -1751,10 +1819,10 @@ app.post('/api/test-interactive', async (req, res) => {
                 ]
             }];
             const list = new List(
-                'How was your shopping experience at Cobb Apparels (Pundri)?',
+                `How was your shopping experience at ${gatewayStoreName}?`,
                 'Choose Rating',
                 sections,
-                'Cobb Apparels (Pundri)',
+                gatewayStoreName,
                 'Tap to open choices'
             );
             const sent = await client.sendMessage(chatId, list);
@@ -1762,13 +1830,13 @@ app.post('/api/test-interactive', async (req, res) => {
         } else {
             const { Buttons } = require('whatsapp-web.js');
             const buttons = new Buttons(
-                'How was your shopping experience at Cobb Apparels (Pundri)?',
+                `How was your shopping experience at ${gatewayStoreName}?`,
                 [
                     { body: '⭐⭐⭐⭐⭐ 5 Stars' },
                     { body: '⭐⭐⭐⭐ 4 Stars' },
                     { body: '💬 1-3 Stars / Feedback' }
                 ],
-                'Cobb Apparels (Pundri)',
+                gatewayStoreName,
                 'Tap a button below'
             );
             const sent = await client.sendMessage(chatId, buttons);
@@ -1801,6 +1869,158 @@ app.post('/nps-schedule', (req, res) => {
     const { phone, customerName, billNo, delayMinutes } = req.body || {};
     queueNpsSurvey(phone, customerName, billNo, delayMinutes || 30);
     res.json({ success: true, message: 'NPS Survey scheduled' });
+});
+
+// --- BRANCH WHATSAPP GROUP LISTING & OWNER ALERT ROUTING ---
+app.get('/groups', async (req, res) => {
+    if (!isClientReady || !client) {
+        return res.status(503).json({
+            success: false,
+            isReady: false,
+            error: 'WhatsApp Gateway is not connected yet. Link WhatsApp first.',
+            groups: []
+        });
+    }
+    try {
+        let groups = [];
+        let stats = null;
+        if (client.pupPage) {
+            const evalResult = await client.pupPage.evaluate(async () => {
+                const groupMap = new Map();
+                const dbg = {
+                    hasRequire: typeof window.require === 'function',
+                    chatCount: 0,
+                    groupMetaCount: 0,
+                    contactCount: 0,
+                    sampleTypes: []
+                };
+
+                try {
+                    const cols = (window.require && window.require('WAWebCollections')) || {};
+                    const ChatCol = (window.Store && window.Store.Chat) || cols.Chat || cols.WAWebChatCollection;
+                    const GroupMetaCol = cols.GroupMetadata || cols.WAWebGroupMetadataCollection;
+                    const ContactCol = (window.Store && window.Store.Contact) || cols.Contact;
+
+                    // Trigger WhatsApp Web to hydrate joined groups if helper exists
+                    try {
+                        const groupFetch = window.require && (window.require('WAWebGroupQueryJob') || window.require('WAWebChatLoad'));
+                        if (groupFetch && typeof groupFetch.queryAllGroups === 'function') {
+                            await groupFetch.queryAllGroups();
+                        }
+                    } catch (e) {}
+
+                    const addGroup = (id, name, pCount, ts) => {
+                        if (!id || !String(id).endsWith('@g.us')) return;
+                        const prev = groupMap.get(id) || {};
+                        const resolvedName = (name && name !== 'Unnamed Group') ? name : (prev.name || 'Unnamed Group');
+                        groupMap.set(id, {
+                            id,
+                            name: String(resolvedName),
+                            participantCount: Math.max(Number(pCount) || 0, Number(prev.participantCount) || 0),
+                            timestamp: Math.max(Number(ts) || 0, Number(prev.timestamp) || 0)
+                        });
+                    };
+
+                    const rawChats = ChatCol && typeof ChatCol.getModelsArray === 'function' ? ChatCol.getModelsArray() : [];
+                    dbg.chatCount = rawChats.length;
+                    dbg.sampleTypes = rawChats.slice(0, 8).map(c => c?.id?._serialized || c?.id?.server || 'unknown');
+
+                    for (const c of rawChats) {
+                        try {
+                            const serialized = c?.id?._serialized || '';
+                            const isGroup = c?.isGroup || c?.id?.server === 'g.us' || serialized.endsWith('@g.us');
+                            if (!isGroup || !serialized) continue;
+                            const name = c.formattedTitle || c.name || c.groupMetadata?.subject || c.contact?.name || c.contact?.pushname || 'Unnamed Group';
+                            const pCol = c.groupMetadata?.participants;
+                            const pCount = Array.isArray(pCol)
+                                ? pCol.length
+                                : (Array.isArray(pCol?._models) ? pCol._models.length : (typeof pCol?.length === 'number' ? pCol.length : 0));
+                            addGroup(serialized, name, pCount, Number(c.t) || Number(c.timestamp) || 0);
+                        } catch (innerErr) {}
+                    }
+
+                    const rawMetas = GroupMetaCol && typeof GroupMetaCol.getModelsArray === 'function' ? GroupMetaCol.getModelsArray() : [];
+                    dbg.groupMetaCount = rawMetas.length;
+                    for (const g of rawMetas) {
+                        try {
+                            const serialized = g?.id?._serialized || '';
+                            if (!serialized.endsWith('@g.us')) continue;
+                            const pCol = g.participants;
+                            const pCount = Array.isArray(pCol)
+                                ? pCol.length
+                                : (Array.isArray(pCol?._models) ? pCol._models.length : (typeof pCol?.length === 'number' ? pCol.length : 0));
+                            addGroup(serialized, g.subject || g.name || '', pCount, Number(g.creation) || 0);
+                        } catch (innerErr) {}
+                    }
+
+                    const rawContacts = ContactCol && typeof ContactCol.getModelsArray === 'function' ? ContactCol.getModelsArray() : [];
+                    dbg.contactCount = rawContacts.length;
+                    for (const ct of rawContacts) {
+                        try {
+                            const serialized = ct?.id?._serialized || '';
+                            if (ct?.isGroup || serialized.endsWith('@g.us')) {
+                                addGroup(serialized, ct.name || ct.formattedName || ct.pushname || '', 0, 0);
+                            }
+                        } catch (innerErr) {}
+                    }
+
+                    return { groups: Array.from(groupMap.values()), dbg };
+                } catch (evalErr) {
+                    return { groups: [], dbg: { ...dbg, error: evalErr?.message || String(evalErr) } };
+                }
+            });
+            groups = Array.isArray(evalResult?.groups) ? evalResult.groups : [];
+            stats = evalResult?.dbg || null;
+            console.log('[WHATSAPP GROUPS]', `Found ${groups.length} group(s)`, stats ? JSON.stringify(stats) : '');
+        }
+
+        if (groups.length === 0 && !stats?.hasRequire) {
+            try {
+                const chats = await client.getChats();
+                groups = (Array.isArray(chats) ? chats : [])
+                    .filter(c => c && c.isGroup && c.id?._serialized)
+                    .map(c => ({
+                        id: c.id._serialized,
+                        name: c.name || 'Unnamed Group',
+                        participantCount: Array.isArray(c.participants)
+                            ? c.participants.length
+                            : (Array.isArray(c.groupMetadata?.participants) ? c.groupMetadata.participants.length : 0),
+                        timestamp: Number(c.timestamp) || 0
+                    }));
+            } catch (getChatsErr) {
+                console.warn('[WHATSAPP GROUPS] Fallback getChats notice:', getChatsErr.message);
+            }
+        }
+
+        groups.sort((a, b) => (b.timestamp - a.timestamp) || a.name.localeCompare(b.name));
+        return res.json({
+            success: true,
+            isReady: true,
+            connectedPhone: client?.info?.wid?.user || '',
+            connectedName: client?.info?.pushname || '',
+            groups,
+            ...(req.query.debug ? { stats } : {})
+        });
+    } catch (err) {
+        console.error('[WHATSAPP GROUPS ERROR]:', err.message);
+        return res.status(500).json({ success: false, error: err.message, groups: [] });
+    }
+});
+
+app.post('/send-owner-alert', async (req, res) => {
+    const { message, numbers, groupId } = req.body || {};
+    if (!message) {
+        return res.status(400).json({ success: false, error: 'Message is required.' });
+    }
+    if (!isClientReady || !client) {
+        return res.status(503).json({ success: false, error: 'WhatsApp Gateway is not connected yet.' });
+    }
+    try {
+        const result = await sendOwnerAlert(message, { overrideNumbers: numbers, groupId });
+        return res.json(result);
+    } catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
 });
 
 const PORT = 3000;

@@ -7,13 +7,13 @@ import CustomerProfileModal from '../CustomerProfileModal';
 
 const CustomerInsightsTab = (props) => {
   const { 
-    activeTab, 
-    searchQuery, 
+    activeTab = 'vip', 
+    searchQuery = '', 
     setSearchQuery, 
-    globalCustomers, 
-    vips, 
+    globalCustomers = [], 
+    vips = [], 
     setVips,
-    dormant, 
+    dormant = [], 
     setDormant,
     isSearchingCustomers, 
     openCustomerCard,

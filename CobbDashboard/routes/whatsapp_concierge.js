@@ -3,7 +3,6 @@ const router = express.Router();
 const fs = require('fs');
 const path = require('path');
 const { sql } = require('../db');
-const { resolveStoreIdentity } = require('../store_identity');
 
 // Initialize Firebase for Firestore queries (Alterations Desk)
 let firestoreDb = null;
@@ -46,7 +45,8 @@ async function handleCustomerAlterations(req, res) {
             return res.status(503).json({ success: false, error: 'Alteration database temporarily offline.' });
         }
 
-        const activeStoreId = resolveStoreIdentity().storeId;
+        // Query Firestore stores/<storeId>/alterations
+        const activeStoreId = process.env.STORE_ID || 'STORE_NIGDHU_002';
         const snapshot = await firestoreDb.collection(`stores/${activeStoreId}/alterations`).get();
         const customerAlterations = [];
 
@@ -121,7 +121,7 @@ router.get('/catalog', async (req, res) => {
 
         res.json({
             success: true,
-            store: 'Cobb Garments, Pundri',
+            store: process.env.STORE_NAME || 'Cobb Nigdhu',
             timestamp: new Date().toISOString(),
             items
         });
@@ -197,7 +197,7 @@ router.post('/reserve', async (req, res) => {
             size: newHold.size,
             windowHours,
             expiresAt: expiresAt.toISOString(),
-            storeAddress: 'Cobb Garments, Main Market, Pundri'
+            storeAddress: process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu'
         });
     } catch (err) {
         console.error('[CONCIERGE] Reservation error:', err.message);
@@ -248,7 +248,7 @@ router.get('/reviews/status', async (req, res) => {
         if (fs.existsSync(sessionsFile)) {
             const sessions = JSON.parse(fs.readFileSync(sessionsFile, 'utf8'));
             const list = Object.values(sessions);
-            const fallbackReviewUrl = resolveStoreIdentity().googleReviewLink;
+            const fallbackReviewUrl = process.env.GOOGLE_REVIEW_LINK || (process.env.STORE_ID === 'DEMO_STORE_001' ? 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew' : '');
             return res.json({
                 success: true,
                 botActive: false,
@@ -262,7 +262,7 @@ router.get('/reviews/status', async (req, res) => {
         }
     } catch (e) { }
 
-    const fallbackReviewUrl = resolveStoreIdentity().googleReviewLink;
+    const fallbackReviewUrl = process.env.GOOGLE_REVIEW_LINK || (process.env.STORE_ID === 'DEMO_STORE_001' ? 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew' : '');
     res.json({
         success: true,
         botActive: false,

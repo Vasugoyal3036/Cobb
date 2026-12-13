@@ -17,7 +17,6 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
-import { resolveStoreDocId } from '../utils/storeTarget';
 import { db } from '../utils/firebase';
 
 const FALLBACK_PARCELS = [
@@ -88,10 +87,12 @@ export default function GoodsInTransitDesk({
   darkMode = false,
   API_BASE = '',
   targetHeight = null,
-  activeStore,
+  activeStore = (typeof localStorage !== 'undefined' ? localStorage.getItem('cobb_active_store') : null) || 'STORE_NIGDHU_002',
   setActiveTab
 }) {
-  const targetStoreId = resolveStoreDocId(activeStore);
+  const targetStoreId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01')
+    ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002')
+    : activeStore;
   const [data, setData] = useState({
     activeInTransit: [],
     allParcels: [],
@@ -176,12 +177,12 @@ export default function GoodsInTransitDesk({
                 allParcels: cloudData.allParcels || [],
                 summary: {
                   incomingCount: cloudData.summary?.incomingCount ?? 0,
-                  incomingPieces: cloudData.summary?.incomingPieces ?? 56,
-                  incomingValue: cloudData.summary?.incomingValue ?? 29360,
-                  monthPieces: cloudData.summary?.monthPieces || 1021,
-                  monthValue: cloudData.summary?.monthValue || 561808,
-                  monthParcelsCount: cloudData.summary?.monthParcelsCount || 7,
-                  latestParcel: cloudData.summary?.latestParcel || cloudData.allParcels?.[0] || FALLBACK_PARCELS[0]
+                  incomingPieces: cloudData.summary?.incomingPieces ?? 0,
+                  incomingValue: cloudData.summary?.incomingValue ?? 0,
+                  monthPieces: cloudData.summary?.monthPieces ?? 0,
+                  monthValue: cloudData.summary?.monthValue ?? 0,
+                  monthParcelsCount: cloudData.summary?.monthParcelsCount ?? 0,
+                  latestParcel: cloudData.summary?.latestParcel || cloudData.allParcels?.[0] || null
                 }
               });
             }
@@ -195,7 +196,7 @@ export default function GoodsInTransitDesk({
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [API_BASE]);
+  }, [API_BASE, targetStoreId]);
 
   const latest = data.summary?.latestParcel || data.activeInTransit?.[0] || FALLBACK_PARCELS[0];
   const summary = data.summary || {};

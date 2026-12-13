@@ -1,5 +1,4 @@
 import JsBarcode from 'jsbarcode';
-import { getStoreMeta, resolveStoreDocId } from './storeTarget';
 
 /**
  * Standard Cobb Apparel Categories with retail presets
@@ -234,7 +233,7 @@ export function generateBarcodeSvg(barcode, options = {}) {
 /**
  * Render single garment tag card HTML
  */
-function renderSingleTagCard(tag, widthMm, barcodeSvg, nowStr, mfgDateStr, storeMeta = getStoreMeta(resolveStoreDocId())) {
+function renderSingleTagCard(tag, widthMm, barcodeSvg, nowStr, mfgDateStr) {
   const mrpFormatted = Number(tag.mrp || 0).toLocaleString('en-IN');
   const soldFormatted = tag.soldPrice ? Number(tag.soldPrice).toLocaleString('en-IN') : null;
   const categoryName = tag.category || tag.articleName || 'MENSWEAR';
@@ -243,15 +242,13 @@ function renderSingleTagCard(tag, widthMm, barcodeSvg, nowStr, mfgDateStr, store
   const size = tag.size || 'FREE';
   const section = tag.section || 'APPAREL';
   const promo = tag.promo || 'BUY 1 GET 2 FREE';
-  const cityUpper = String(storeMeta.city || 'Pundri').toUpperCase();
-  const brandUpper = String(storeMeta.brand || 'COBB APPARELS').toUpperCase();
 
   return `
     <div class="tag-card">
       <!-- Tag fastener hole punch marker -->
       <div class="hole-punch"></div>
       <h1 class="brand-title">COBB APPARELS</h1>
-      <div class="brand-sub">${brandUpper} • ${cityUpper}</div>
+      <div class="brand-sub">COBB APPARELS • NIGDHU</div>
 
       <div class="divider"></div>
 
@@ -296,7 +293,7 @@ function renderSingleTagCard(tag, widthMm, barcodeSvg, nowStr, mfgDateStr, store
 
         <div class="statutory-row">
           <span>Pkd: ${mfgDateStr}</span>
-          <span>Consumer Care: ${storeMeta.city || 'Pundri'}</span>
+          <span>Consumer Care: Nigdhu</span>
         </div>
       </div>
 
@@ -580,9 +577,6 @@ export function triggerThermalTagPrint(tag, options = {}) {
  * Render thermal print HTML for a Quarantined Damaged Garment
  */
 export function renderDamageSlipHtml(damage, options = {}) {
-  const storeMeta = getStoreMeta(options?.storeId || resolveStoreDocId());
-  const cityUpper = String(storeMeta.city || 'Pundri').toUpperCase();
-  const brandUpper = String(storeMeta.brand || 'COBB APPARELS').toUpperCase();
   const widthMm = options.paperSize === '80mm' ? 80 : 58;
   const printableMm = widthMm === 80 ? 74 : 52;
 
@@ -704,7 +698,7 @@ export function renderDamageSlipHtml(damage, options = {}) {
         <div class="tag-card">
           <div class="hole-punch"></div>
           <div class="warning-banner">⚠️ DEFECT QUARANTINE</div>
-          <div class="brand-title">COBB APPARELS • ${String((options?.storeId && getStoreMeta(options.storeId).city) || getStoreMeta(resolveStoreDocId()).city || 'Pundri').toUpperCase()}</div>
+          <div class="brand-title">COBB APPARELS • NIGDHU</div>
 
           <div class="divider"></div>
 
@@ -737,7 +731,7 @@ export function renderDamageSlipHtml(damage, options = {}) {
           <div class="footer-note">
             DO NOT PUT ON SALES FLOOR • QUARANTINED<br/>
             Reported: ${nowStr} by ${damage.reportedBy || 'Staff'}<br/>
-            * ${String((options?.storeId && getStoreMeta(options.storeId).brand) || getStoreMeta(resolveStoreDocId()).brand || 'GOYAL - HOUSE OF FASHION').toUpperCase()} *
+            * COBB APPARELS *
           </div>
         </div>
       </body>
@@ -808,8 +802,6 @@ export function renderCustomerHoldBagSlipHtml(bag, options = {}) {
   const widthMm = options.paperSize === '80mm' ? 80 : 58;
   const printableMm = widthMm === 80 ? 74 : 52;
   const tagsList = Array.isArray(bag.tags) ? bag.tags : [];
-  const storeName = options.storeName || 'GOYAL - HOUSE OF FASHION';
-  const storeBranch = options.storeBranch || 'COBB STORE';
 
   const now = new Date();
   const nowStr = now.toLocaleString('en-IN', {
@@ -949,8 +941,8 @@ export function renderCustomerHoldBagSlipHtml(bag, options = {}) {
       </head>
       <body>
         <div class="tag-card">
-          <div class="brand-title">${storeBranch}</div>
-          <div class="sub-brand">${storeName}</div>
+          <div class="brand-title">COBB STORE</div>
+          <div class="sub-brand">COBB APPARELS</div>
           <div class="desk-badge">💼 CUSTOMER HOLD BAG SLIP</div>
 
           <div class="bag-pill">${bag.bagNo ? `BAG #${bag.bagNo}` : 'CUSTOMER HOLD'}</div>

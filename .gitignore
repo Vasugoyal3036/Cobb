@@ -63,3 +63,18 @@ cobb-ui/release/
 *.asar
 
 cobb-db-sync/serviceAccountKey.json
+Pundri_Frontend_Update/
+
+# Branch-specific runtime data & env (never overwrite across Pundri <-> Nigdhu)
+cobb-ui/.env
+cobb-ui/.env.production
+CobbDashboard/*.json
+!CobbDashboard/package.json
+!CobbDashboard/package-lock.json
+!CobbDashboard/store_config.template.json
+CobbDashboard/*.jsonl
+CobbDashboard/sent_*.txt
+CobbDashboard/pending_tags.backup.json
+whatsapp_gateway/*.json
+!whatsapp_gateway/package.json
+!whatsapp_gateway/package-lock.json

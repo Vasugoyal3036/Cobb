@@ -34,7 +34,7 @@
       "rewrites": [
         {
           "source": "/hq/**",
-          "destination": "/hq/index.html"
+          "destination": "/index.html"
         },
         {
           "source": "/mobile/**",
@@ -77,7 +77,7 @@
       "rewrites": [
         {
           "source": "/hq/**",
-          "destination": "/hq/index.html"
+          "destination": "/index.html"
         },
         {
           "source": "/mobile/**",

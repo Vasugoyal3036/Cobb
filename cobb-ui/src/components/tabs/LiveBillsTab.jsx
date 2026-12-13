@@ -569,7 +569,7 @@ const LiveBillsTab = (props) => {
         </head>
         <body>
           <h2>COBB APPARELS</h2>
-          <div class="subhead">Retail Tax Invoice • Fatehpur Road, Pundri<br>GSTIN: 06AABCC1234F1Z5 • Tel: 9138122820</div>
+          <div class="subhead">Retail Tax Invoice • ${(props.activeStore === 'DEMO_STORE_001' ? 'Fatehpur Road, Pundri' : 'Opp Gurudwara, Nigdhu')}<br>GSTIN: 06AABCC1234F1Z5 • Tel: 9138122820</div>
           
           <div style="margin-top: 14px; border-top: 1px dashed #999; padding-top: 8px;">
             <div class="meta-row"><span>Bill No:</span><strong style="font-family: monospace;">#${bill.BillNumber.trim()}</strong></div>

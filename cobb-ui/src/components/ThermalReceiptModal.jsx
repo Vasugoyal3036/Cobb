@@ -86,7 +86,7 @@ export default function ThermalReceiptModal({
           >
             {/* Store Header */}
             <div className="text-center font-black text-sm tracking-wide mb-0.5 uppercase">
-              {storeInfo?.firmName || storeInfo?.name || 'GOYAL - HOUSE OF FASHION'}
+              {storeInfo?.firmName || storeInfo?.name || 'COBB APPARELS'}
             </div>
             {storeInfo?.branch && (
               <div className="text-center text-[10px] font-bold text-slate-800 tracking-wider uppercase mb-0.5">
@@ -94,7 +94,7 @@ export default function ThermalReceiptModal({
               </div>
             )}
             <div className="text-center text-[10px] text-slate-700 leading-tight">
-              {storeInfo?.address || 'Fatehpur Road, Pundri, Haryana'}
+              {storeInfo?.address || 'Opp Gurudwara, Nigdhu, Haryana'}
             </div>
             <div className="text-center text-[10px] text-slate-700 leading-tight">
               Tel: {storeInfo?.phone || '+91 91381 22820'}

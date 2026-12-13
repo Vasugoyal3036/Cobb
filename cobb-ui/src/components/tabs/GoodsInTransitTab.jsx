@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Truck, Package, RotateCw, ExternalLink, ChevronRight, CheckCircle2, Box, X } from 'lucide-react';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
-import { resolveStoreDocId } from '../../utils/storeTarget';
 import { db } from '../../utils/firebase';
 
 const baseMockData = [
@@ -86,8 +85,10 @@ const FALLBACK_PARCELS = [
   }
 ];
 
-const GoodsInTransitTab = ({ darkMode, API_BASE, activeStore }) => {
-  const targetStoreId = resolveStoreDocId(activeStore);
+const GoodsInTransitTab = ({ darkMode, API_BASE, activeStore = (typeof localStorage !== 'undefined' ? localStorage.getItem('cobb_active_store') : 'STORE_NIGDHU_002') }) => {
+  const targetStoreId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01')
+    ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002')
+    : activeStore;
   const [selectedChallan, setSelectedChallan] = useState(null);
   const [data, setData] = useState({
     activeInTransit: [],
@@ -229,7 +230,7 @@ const GoodsInTransitTab = ({ darkMode, API_BASE, activeStore }) => {
                 <span className="text-white">COB</span><span className="text-red-600">B</span>
                 <span className="ml-1 text-zinc-100 font-extrabold">Inward Velocity</span>
               </h2>
-              <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>HO Central Warehouse • Cobb Pundri</p>
+              <p className={`text-xs ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>HO Central Warehouse • {activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu'}</p>
             </div>
           </div>
 

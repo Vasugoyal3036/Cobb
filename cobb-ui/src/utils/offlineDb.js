@@ -40,7 +40,7 @@ export async function fetchWithOfflineFallback(key, url) {
   }
 }
 
-const POLL_INTERVAL_MS = 120000;
+const POLL_INTERVAL_MS = 30000;
 
 export function subscribeToData(key, url, setter) {
   let lastFetchAt = 0;

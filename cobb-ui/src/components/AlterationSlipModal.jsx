@@ -3,14 +3,13 @@ import axios from 'axios';
 import { X, Printer, Scissors, Calendar, User, Phone, Save } from 'lucide-react';
 import { collection, doc, setDoc, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../utils/firebase';
-import { getStoreMeta, resolveStoreDocId } from '../utils/storeTarget';
 
 export default function AlterationSlipModal({
   isOpen,
   onClose,
   initialData = null,
   darkMode = true,
-  storeId = resolveStoreDocId(),
+  storeId = 'STORE_NIGDHU_002',
   API_BASE = 'http://localhost:5000',
   onSlipCreated,
   showToast
@@ -30,15 +29,12 @@ export default function AlterationSlipModal({
 
   if (!isOpen) return null;
 
-  const resolvedStoreId = resolveStoreDocId(storeId);
-  const storeMeta = getStoreMeta(resolvedStoreId);
-  const storeDisplay = resolvedStoreId === 'DEMO_STORE_001' ? 'Cobb Garments Pundri' : 'Cobb Garments Nigdhu';
-
   const handlePrintAndSave = async (onlySave = false) => {
     // 1. Save to local database & cloud
     try {
       setIsSaving(true);
-      const targetStore = resolvedStoreId;
+      const targetStore = (!storeId || storeId === 'ALL' || storeId === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : storeId;
+      const storeDisplay = targetStore === 'DEMO_STORE_001' ? 'Cobb Garments Pundri' : 'Cobb Garments Nigdhu';
       
       const payload = {
         customerName: customerName || 'Walk-in Customer',
@@ -133,7 +129,7 @@ export default function AlterationSlipModal({
         </head>
         <body>
           <div class="header">
-            <h1 class="title">${storeDisplay.toUpperCase()}</h1>
+            <h1 class="title">${(targetStore === 'DEMO_STORE_001' ? 'COBB GARMENTS PUNDRI' : 'COBB GARMENTS NIGDHU')}</h1>
             <p class="subtitle">ALTERATION SLIP</p>
           </div>
           
@@ -217,7 +213,7 @@ export default function AlterationSlipModal({
             <Printer className={`w-5 h-5 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`} />
             <div>
               <p className={`text-xs font-bold uppercase tracking-wider ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>Printing Location</p>
-              <p className={`text-sm font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>{storeDisplay}</p>
+              <p className={`text-sm font-semibold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>{storeId === 'DEMO_STORE_001' ? 'Cobb Garments Pundri' : 'Cobb Garments Nigdhu'}</p>
             </div>
           </div>
 

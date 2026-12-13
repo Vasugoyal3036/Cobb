@@ -1,0 +1,48 @@
+name: Test, Build & Deploy Unified Frontend
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'cobb-ui/**'
+      - '.github/workflows/deploy-hosting.yml'
+  workflow_dispatch:
+
+jobs:
+  test-build-deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cobb-ui
+
+    steps:
+      - name: Checkout unified main
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: cobb-ui/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run full Vitest suite
+        run: npx vitest run --run --maxWorkers=2
+
+      - name: Build unified production frontend
+        run: npm run build
+
+      - name: Deploy to Pundri, Nigdhu & HQ Firebase Hosting
+        if: env.FIREBASE_TOKEN != ''
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          npx -y firebase-tools deploy \
+            --only "hosting:cobb-store,hosting:cobb-nigdhu,hosting:cobb-hq" \
+            --project cobb-store \
+            --non-interactive \
+            --config firebase.json

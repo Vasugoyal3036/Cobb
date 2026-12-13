@@ -58,13 +58,7 @@ function writeAudits(audits) {
 async function syncAuditToCloud(audit) {
     if (!firestoreDb || !audit) return;
     try {
-        const storeId = process.env.STORE_ID || 'DEMO_STORE_001';
-        const auditDocRef = firestoreDb.collection('stores').doc(storeId).collection('rack_audits').doc(audit.id);
-        await auditDocRef.set({
-            ...audit,
-            syncedAt: new Date().toISOString()
-        }, { merge: true });
-
+        const storeId = process.env.STORE_ID || 'STORE_NIGDHU_002';
         const summaryDocRef = firestoreDb.collection('stores').doc(storeId).collection('data').doc('rack_audit_summary');
         await summaryDocRef.set({
             lastAuditId: audit.id,
@@ -79,6 +73,13 @@ async function syncAuditToCloud(audit) {
             lastAuditTime: audit.createdAt,
             updatedAt: new Date().toISOString()
         }, { merge: true });
+        if (require('../firebase_compat').getFirebaseClient().mode === 'admin') {
+            const auditDocRef = firestoreDb.collection('stores').doc(storeId).collection('rack_audits').doc(audit.id);
+            await auditDocRef.set({
+                ...audit,
+                syncedAt: new Date().toISOString()
+            }, { merge: true });
+        }
     } catch (err) {
         console.warn('[RACK AUDIT] Firestore cloud sync error:', err.message);
     }

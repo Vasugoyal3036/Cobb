@@ -22,8 +22,8 @@ async function runBackup() {
             appName: 'ORS Retail CRM',
             version: '2.5.0',
             timestamp: new Date().toISOString(),
-            storeId: process.env.STORE_ID || 'DEMO_STORE_001',
-            database: process.env.DB_NAME || 'RPD_AVATAR01_NEW_ST_POS'
+            storeId: process.env.STORE_ID || 'STORE_NIGDHU_002',
+            database: process.env.DB_NAME || 'RPD_AVATAR01_NEW_TS_POS'
         },
         data: {
             expenses: [],

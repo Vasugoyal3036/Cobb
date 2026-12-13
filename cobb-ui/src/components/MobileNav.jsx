@@ -5,7 +5,6 @@ import {
   Search,
   Trophy,
   Menu,
-  Zap,
   Wallet,
   Scissors,
   FileText,
@@ -15,7 +14,9 @@ import {
   ChevronUp,
   Sparkles,
   Smartphone,
-  Sliders
+  Sliders,
+  Tag,
+  ArrowLeftRight
 } from 'lucide-react';
 
 export default function MobileNav({
@@ -32,6 +33,20 @@ export default function MobileNav({
 
   const quickActions = [
     {
+      id: 'pending_tags',
+      label: 'Pending Tags',
+      icon: Tag,
+      color: 'amber',
+      onClick: () => setActiveTab('pending_tags')
+    },
+    {
+      id: 'ibt',
+      label: 'Branch Transfer',
+      icon: ArrowLeftRight,
+      color: 'blue',
+      onClick: () => setActiveTab('ibt')
+    },
+    {
       id: 'owner_hub',
       label: 'Store Inputs',
       icon: Sliders,
@@ -44,13 +59,6 @@ export default function MobileNav({
       icon: Smartphone,
       color: 'amber',
       onClick: () => setActiveTab('stock_checker')
-    },
-    {
-      id: 'speed_billing',
-      label: 'Speed Bill',
-      icon: Zap,
-      color: 'emerald',
-      onClick: () => setActiveTab('speed_billing')
     },
     {
       id: 'pocket_khata',

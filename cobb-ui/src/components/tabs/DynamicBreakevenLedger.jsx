@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { calculateDynamicBreakeven } from '../../utils/dynamicBreakevenEngine';
 import DynamicBreakevenTrendChart from '../dashboard/DynamicBreakevenTrendChart';
+import { getPhoneLinkUrl } from '../../utils/storeTarget';
 import { db } from '../../utils/firebase';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 
@@ -29,7 +30,7 @@ export default function DynamicBreakevenLedger({
   overviewStats = null,
   darkMode = true,
   formatCurrency = (v) => `₹${Number(v || 0).toLocaleString('en-IN')}`,
-  activeStore = 'DEMO_STORE_001',
+  activeStore = 'STORE_NIGDHU_002',
   API_BASE = 'http://localhost:5000'
 }) {
   const [cloudSales, setCloudSales] = useState([]);
@@ -41,7 +42,7 @@ export default function DynamicBreakevenLedger({
 
   // 1. Cloud Firestore Listener for Phone Link / Remote sync
   useEffect(() => {
-    const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : 'DEMO_STORE_001';
+    const storeDocId = activeStore && activeStore !== 'ALL' ? activeStore : (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002');
     let unsubBEP = null;
     let unsubSales = null;
 
@@ -133,7 +134,8 @@ export default function DynamicBreakevenLedger({
 
   // Copy summary to clipboard for WhatsApp sharing
   const handleCopySummary = () => {
-    const text = `📊 *COBB PUNDRI - DAILY BREAKEVEN & LOSS REPORT*
+    const sName = (activeStore === 'DEMO_STORE_001' ? 'COBB PUNDRI' : 'COBB NIGDHU');
+    const text = `📊 *${sName} - DAILY BREAKEVEN & LOSS REPORT*
 📅 Date: ${today.date}
 ━━━━━━━━━━━━━━━━━━━
 🎯 *Today's Breakeven Target:* ${formatCurrency(today.adjustedBEPToday)}
@@ -147,7 +149,7 @@ ${today.isTodayBreakevenMet ? '🎉 *STATUS: BREAKEVEN ACHIEVED!*' : `📉 *REMA
    • Profitable Days: ${monthSummary.profitDaysCount}
    • Deficit Days: ${monthSummary.lossDaysCount}
    • Unrecovered Deficit: ${formatCurrency(monthSummary.currentUnrecoveredDeficit)}
-🚀 *Live Phone Link:* https://cobb-store.web.app`;
+🚀 *Live Phone Link:* ${getPhoneLinkUrl(activeStore)}`;
 
     navigator.clipboard.writeText(text);
     setCopied(true);

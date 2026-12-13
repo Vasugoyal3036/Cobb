@@ -93,11 +93,10 @@ describe('GunScannerModal [F3 Handheld Matrix Scanner]', () => {
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', target: { value: 'TSBW' } });
 
     await waitFor(() => {
-      expect(screen.getByText(/Add to Speed POS Cart/i)).toBeDefined();
+      expect(screen.getByText(/Buy 3 @ 70% Off/i)).toBeDefined();
     });
 
     // Check that retail promotion calculation is displayed
-    expect(screen.getByText(/Buy 3 @ 70% Off/i)).toBeDefined();
     expect(screen.getByText(/Flat 60% Off/i)).toBeDefined();
     expect(screen.getByText(/Flat 40% Off/i)).toBeDefined();
 
@@ -132,50 +131,6 @@ describe('GunScannerModal [F3 Handheld Matrix Scanner]', () => {
     expect(handleClose).toHaveBeenCalled();
   });
 
-  it('dispatches cobb_speed_add_item when Add to Speed POS Cart is clicked', async () => {
-    const eventSpy = vi.fn();
-    window.addEventListener('cobb_speed_add_item', eventSpy);
-
-    axios.get.mockResolvedValueOnce({
-      data: {
-        success: true,
-        articleNo: 'FSRE',
-        itemName: 'Linen Casual Shirt',
-        mrp: 1499,
-        totalStock: 10,
-        color: 'NAVY BLUE',
-        colors: [
-          { color: 'NAVY BLUE', totalStock: 10, sizes: [{ size: '40', stock: 10, barcode: 'FSRE-40' }] }
-        ],
-        variants: [
-          { barcode: 'FSRE-40', articleNo: 'FSRE', itemName: 'Linen Casual Shirt', color: 'NAVY BLUE', size: '40', mrp: 1499, stock: 10 }
-        ]
-      }
-    });
-
-    render(
-      <GunScannerModal
-        isOpen={true}
-        onClose={vi.fn()}
-        API_BASE="http://localhost:5000"
-      />
-    );
-
-    const input = screen.getByPlaceholderText(/Pull trigger to scan barcode/i);
-    fireEvent.change(input, { target: { value: 'FSRE' } });
-    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
-
-    await waitFor(() => {
-      expect(screen.getByText(/Add to Speed POS Cart/i)).toBeDefined();
-    });
-
-    const addBtn = screen.getByText(/Add to Speed POS Cart/i);
-    fireEvent.click(addBtn);
-
-    expect(eventSpy).toHaveBeenCalled();
-    window.removeEventListener('cobb_speed_add_item', eventSpy);
-  });
-
   it('correctly scans a Blazer from client-side inventory without falling back to trouser', async () => {
     axios.get.mockRejectedValueOnce(new Error('Offline / Remote'));
 
@@ -206,10 +161,9 @@ describe('GunScannerModal [F3 Handheld Matrix Scanner]', () => {
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', target: { value: '0062620405' } });
 
     await waitFor(() => {
-      expect(screen.getByText(/Add to Speed POS Cart/i)).toBeDefined();
+      expect(screen.getAllByText('BLAZER - EX').length).toBeGreaterThan(0);
     });
 
-    expect(screen.getAllByText('BLAZER - EX').length).toBeGreaterThan(0);
     expect(screen.getAllByText('BLZRW2408-AP24').length).toBeGreaterThan(0);
     expect(screen.getAllByText(/BLAZERS & JACKETS/i).length).toBeGreaterThan(0);
 

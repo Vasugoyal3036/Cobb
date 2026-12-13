@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import axios from 'axios';
-import { resolveStoreDocId } from '../utils/storeTarget';
+import { getPhoneLinkUrl, PUNDRI_STORE_ID, NIGDHU_STORE_ID } from '../utils/storeTarget';
 import {
   AlertTriangle,
   Plus,
@@ -58,6 +58,7 @@ import {
   getOcrWorker
 } from '../utils/tagScannerEngine';
 import { lookupStockInCloudFallback } from '../utils/stockCheckCloudFallback';
+import { getBranchCatalog, findSisterBranchMatches } from '../utils/branchCatalog';
 
 const RECENT_SCANS_KEY = 'cobb_staff_stock_recent_scans';
 
@@ -111,7 +112,7 @@ const sortSizesNaturally = (sizesList) => {
 export default function StaffStockCheckerPage({
   onClose,
   API_BASE = '',
-  activeStore = resolveStoreDocId(),
+  activeStore = 'DEMO_STORE_001',
   darkMode = true
 }) {
   // --- SWISS MINIMALIST BOUTIQUE THEME STATE (Obsidian Black vs Ceramic White) ---
@@ -149,6 +150,14 @@ export default function StaffStockCheckerPage({
   const [teaLogging, setTeaLogging] = useState(false);
   const [teaSuccessMsg, setTeaSuccessMsg] = useState('');
   const [teaNote, setTeaNote] = useState('');
+
+  // Sister-branch live availability & 1-click IBT request
+  const currentBranchId = activeStore === PUNDRI_STORE_ID ? PUNDRI_STORE_ID : NIGDHU_STORE_ID;
+  const sisterBranchId = currentBranchId === NIGDHU_STORE_ID ? PUNDRI_STORE_ID : NIGDHU_STORE_ID;
+  const sisterBranchLabel = sisterBranchId === PUNDRI_STORE_ID ? 'Cobb Pundri' : 'Cobb Nigdhu';
+  const [sisterMatches, setSisterMatches] = useState([]);
+  const [sisterLoading, setSisterLoading] = useState(false);
+  const [requestedSisterKeys, setRequestedSisterKeys] = useState({});
 
   useEffect(() => {
     fetchTodayTeaRecord(API_BASE, activeStore).then(rec => {
@@ -297,7 +306,7 @@ export default function StaffStockCheckerPage({
   };
 
   const copyDirectStockLink = () => {
-    const link = 'https://cobb-store.web.app/#stock';
+    const link = `${getPhoneLinkUrl()}/#stock`;
     if (navigator?.clipboard) {
       navigator.clipboard.writeText(link).catch(() => { });
     }
@@ -333,6 +342,8 @@ export default function StaffStockCheckerPage({
   const fileInputRef = useRef(null);
   const inputRef = useRef(null);
   const scannerContainerId = 'staff-camera-viewfinder';
+  const fileScannerContainerId = 'staff-file-scanner-hidden';
+  const [ocrFeedback, setOcrFeedback] = useState('');
 
   // Save to recent scans
   const saveToRecentScans = useCallback((item) => {
@@ -368,7 +379,7 @@ export default function StaffStockCheckerPage({
         const { db } = await import('../utils/firebase');
         if (db && isMounted) {
           const { doc, onSnapshot } = await import('firebase/firestore');
-          const dRef = doc(db, 'stores', resolveStoreDocId(activeStore), 'data', 'damage_records');
+          const dRef = doc(db, 'stores', activeStore || 'STORE_NIGDHU_002', 'data', 'damage_records');
           unsub = onSnapshot(dRef, snap => {
             if (snap.exists() && isMounted) {
               const dl = snap.data()?.damages || [];
@@ -405,7 +416,7 @@ export default function StaffStockCheckerPage({
         const { db } = await import('../utils/firebase');
         if (db) {
           const { doc, getDoc } = await import('firebase/firestore');
-          const dRef = doc(db, 'stores', resolveStoreDocId(activeStore), 'data', 'damage_records');
+          const dRef = doc(db, 'stores', activeStore || 'STORE_NIGDHU_002', 'data', 'damage_records');
           const dSnap = await getDoc(dRef);
           if (dSnap.exists()) {
             const dl = dSnap.data()?.damages || [];
@@ -454,7 +465,7 @@ export default function StaffStockCheckerPage({
         ? `${API_BASE}/api/staff/stock-check?q=${encodeURIComponent(q)}`
         : `/api/staff/stock-check?q=${encodeURIComponent(q)}`;
 
-      const res = await axios.get(endpoint, { timeout: 10000 });
+      const res = await axios.get(endpoint, { timeout: 6000 });
       if (!isJsonObject(res?.data)) {
         throw new Error('Backend returned non-JSON response');
       }
@@ -462,33 +473,22 @@ export default function StaffStockCheckerPage({
       if (res.data.success) {
         applyStockLookupResult(res.data, q);
       } else {
-        // Check cloud cache once in case item is in transit / recently synced on Phone Link
-        try {
-          const cloudData = await lookupStockInCloudFallback(q, activeStore);
-          if (cloudData?.success) {
-            applyStockLookupResult(cloudData, q);
-            return;
-          }
-        } catch { }
         setErrorMsg(res.data.message || `No Cobb article found matching "${q}"`);
         setStockData(null);
         try { playSound('error'); } catch { }
       }
     } catch (err) {
       console.error('[StaffStockCheck Error]', err);
-      const isNetworkOrTimeout = !err.response || err.code === 'ECONNABORTED' || err.message === 'Backend returned non-JSON response';
-      if (!isNetworkOrTimeout) {
-        try {
-          const fallbackEndpoint = API_BASE
-            ? `${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(q)}`
-            : `/api/inventory/quick-scan?q=${encodeURIComponent(q)}`;
-          const fallbackRes = await axios.get(fallbackEndpoint, { timeout: 8000 });
-          if (isJsonObject(fallbackRes?.data) && fallbackRes.data.success) {
-            applyStockLookupResult(fallbackRes.data, q);
-            return;
-          }
-        } catch { }
-      }
+      try {
+        const fallbackEndpoint = API_BASE
+          ? `${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(q)}`
+          : `/api/inventory/quick-scan?q=${encodeURIComponent(q)}`;
+        const fallbackRes = await axios.get(fallbackEndpoint, { timeout: 6000 });
+        if (isJsonObject(fallbackRes?.data) && fallbackRes.data.success) {
+          applyStockLookupResult(fallbackRes.data, q);
+          return;
+        }
+      } catch { }
 
       try {
         const cloudData = await lookupStockInCloudFallback(q, activeStore);
@@ -497,19 +497,6 @@ export default function StaffStockCheckerPage({
           return;
         }
       } catch { }
-
-      if (isNetworkOrTimeout) {
-        try {
-          const fallbackEndpoint = API_BASE
-            ? `${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(q)}`
-            : `/api/inventory/quick-scan?q=${encodeURIComponent(q)}`;
-          const fallbackRes = await axios.get(fallbackEndpoint, { timeout: 6000 });
-          if (isJsonObject(fallbackRes?.data) && fallbackRes.data.success) {
-            applyStockLookupResult(fallbackRes.data, q);
-            return;
-          }
-        } catch { }
-      }
 
       setErrorMsg(err.response?.data?.message || 'Network error looking up barcode. Check connection.');
       setStockData(null);
@@ -580,9 +567,11 @@ export default function StaffStockCheckerPage({
       };
 
       const endpoint = API_BASE ? `${API_BASE}/api/pending-tags/add` : '/api/pending-tags/add';
+      let addedLocally = false;
       try {
         const res = await axios.post(endpoint, payload, { timeout: 5000 });
         if (res.data && typeof res.data === 'object' && res.data.success) {
+          addedLocally = true;
           setShowAddPendingModal(false);
           setPendingSuccessMsg(`Pending tag logged for ${payload.articleNo} (${payload.size})`);
           setTimeout(() => setPendingSuccessMsg(''), 4000);
@@ -590,10 +579,8 @@ export default function StaffStockCheckerPage({
           handleLookup(stockData.articleNo);
           return;
         }
-        throw new Error(res.data?.error || 'Local backend returned unexpected response');
       } catch (localApiErr) {
         console.warn('[StaffStockChecker] Local API fallback to Firestore:', localApiErr.message);
-        throw localApiErr;
       }
     } catch (err) {
       // If backend rejected as duplicate (409) or billed, alert user and do NOT bypass into Firestore
@@ -608,7 +595,7 @@ export default function StaffStockCheckerPage({
         const { db } = await import('../utils/firebase');
         if (db) {
           const { doc, getDoc, setDoc } = await import('firebase/firestore');
-          const ptagRef = doc(db, 'stores', resolveStoreDocId(activeStore), 'data', 'pending_tags');
+          const ptagRef = doc(db, 'stores', activeStore || 'STORE_NIGDHU_002', 'data', 'pending_tags');
           const ptagSnap = await getDoc(ptagRef);
           let currentTags = [];
           if (ptagSnap.exists()) {
@@ -683,12 +670,11 @@ export default function StaffStockCheckerPage({
       setThermalTagData({ isQuickCategoryMrp: true });
       return;
     }
-    const targetSize = sizeVal || (selectedSizeFilter !== 'ALL' ? selectedSizeFilter : (stockData.matchedSize || 'Standard'));
-    const fallbackColor = selectedColorFilter !== 'ALL' ? selectedColorFilter : (stockData.matchedColor || stockData.colors?.[0]?.color || 'Standard');
-    const targetColor = colorVal || fallbackColor;
+    const targetSize = sizeVal || selectedSizeFilter || 'Standard';
+    const targetColor = colorVal || activeColor || 'Standard';
 
-    let targetBarcode = stockData.scannedBarcode || stockData.matchedBarcode || stockData.articleNo;
-    const colorGrp = (stockData.colors || []).find(cg => cg.color === targetColor);
+    let targetBarcode = stockData.scannedBarcode || stockData.articleNo;
+    const colorGrp = (stockData.colorGroups || []).find(cg => cg.color === targetColor);
     if (colorGrp) {
       const szObj = (colorGrp.sizes || []).find(s => s.size === targetSize);
       if (szObj?.barcode) targetBarcode = szObj.barcode;
@@ -713,12 +699,11 @@ export default function StaffStockCheckerPage({
       setDefectModalData({ barcode: query || '' });
       return;
     }
-    const targetSize = sizeVal || (selectedSizeFilter !== 'ALL' ? selectedSizeFilter : (stockData.matchedSize || 'Standard'));
-    const fallbackColor = selectedColorFilter !== 'ALL' ? selectedColorFilter : (stockData.matchedColor || stockData.colors?.[0]?.color || 'Standard');
-    const targetColor = colorVal || fallbackColor;
+    const targetSize = sizeVal || selectedSizeFilter || 'Standard';
+    const targetColor = colorVal || activeColor || 'Standard';
 
-    let targetBarcode = stockData.scannedBarcode || stockData.matchedBarcode || stockData.articleNo;
-    const colorGrp = (stockData.colors || []).find(cg => cg.color === targetColor);
+    let targetBarcode = stockData.scannedBarcode || stockData.articleNo;
+    const colorGrp = (stockData.colorGroups || []).find(cg => cg.color === targetColor);
     if (colorGrp) {
       const szObj = (colorGrp.sizes || []).find(s => s.size === targetSize);
       if (szObj?.barcode) targetBarcode = szObj.barcode;
@@ -832,34 +817,105 @@ export default function StaffStockCheckerPage({
       setDetectedBadge(null);
       isCodeResolvedRef.current = false;
     }, 1500);
-  }, [stopCamera, handleLookup, scannerMode, stockData]);
+  }, [stopCamera, handleLookup, scannerMode]);
 
-  // Instant Manual Trigger for Number OCR
+  // Instant Manual Trigger for Barcode + Number Snapshot on active video
   const handleTriggerOcrCapture = useCallback(async () => {
     if (isOcrProcessingRef.current || isCodeResolvedRef.current) return;
     const videoEl = document.querySelector(`#${scannerContainerId} video`);
-    if (!videoEl || videoEl.readyState < 2) return;
+    if (!videoEl || videoEl.readyState < 2) {
+      setOcrFeedback('Camera frame not ready yet. Hold steady and try again.');
+      return;
+    }
 
     isOcrProcessingRef.current = true;
     setIsOcrActive(true);
+    setOcrFeedback('');
     try {
+      // 1. Try Native BarcodeDetector on raw video and binarized frame
+      const nativeDetector = getNativeBarcodeDetector();
+      if (nativeDetector) {
+        try {
+          const directRes = await nativeDetector.detect(videoEl);
+          const directCode = directRes?.[0]?.rawValue?.trim();
+          if (directCode) {
+            await handleDetectedCode(directCode, 'barcode_snapshot');
+            return;
+          }
+        } catch { }
+      }
+
+      // 2. Capture full HD canvas snapshot and try BarcodeDetector + html5-qrcode scanFile
+      const vw = videoEl.videoWidth || 1280;
+      const vh = videoEl.videoHeight || 720;
+      const snapCanvas = document.createElement('canvas');
+      snapCanvas.width = vw;
+      snapCanvas.height = vh;
+      const sCtx = snapCanvas.getContext('2d');
+      if (sCtx) {
+        sCtx.drawImage(videoEl, 0, 0, vw, vh);
+        if (nativeDetector) {
+          try {
+            const canvasRes = await nativeDetector.detect(snapCanvas);
+            const canvasCode = canvasRes?.[0]?.rawValue?.trim();
+            if (canvasCode) {
+              await handleDetectedCode(canvasCode, 'barcode_canvas_snapshot');
+              return;
+            }
+          } catch { }
+        }
+      }
+
+      // 3. Fallback to OCR / TextDetector
       const parsed = await recognizeNumbersFromVideo(videoEl);
       if (parsed?.value) {
         await handleDetectedCode(parsed.value, 'printed_ocr');
+        return;
       }
+
+      setOcrFeedback('Could not read barcode — hold tag 15cm away or tap Photo.');
     } catch (e) {
-      console.warn('Manual OCR capture note:', e);
+      console.warn('Manual snapshot capture note:', e);
+      setOcrFeedback('Capture failed — hold tag steady or use Photo.');
     } finally {
       isOcrProcessingRef.current = false;
       setIsOcrActive(false);
     }
   }, [handleDetectedCode]);
 
-  // Start Camera with Rock-Solid Standard Constraints & Native Barcode Loop
+  // Start Camera with HD constraints, rear camera selection & full-frame Code-128 scanning
   const startCamera = useCallback(async () => {
     setCameraError('');
+    setOcrFeedback('');
     setCameraStarting(true);
     isCodeResolvedRef.current = false;
+
+    // Clean up any prior instance before mounting
+    if (html5QrCodeRef.current) {
+      try {
+        if (html5QrCodeRef.current.isScanning) {
+          await html5QrCodeRef.current.stop();
+        }
+        await html5QrCodeRef.current.clear();
+      } catch { }
+      html5QrCodeRef.current = null;
+    }
+
+    // Warn cleanly if browser blocked camera on insecure HTTP LAN URL
+    if (typeof window !== 'undefined' && !window.isSecureContext && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+      setIsCameraActive(true);
+      setCameraStarting(false);
+      setCameraError('Camera blocked on HTTP link. Open https://cobb-nigdhu.web.app/stock (HTTPS) on your phone, or use the "Photo" button.');
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setIsCameraActive(true);
+      setCameraStarting(false);
+      setCameraError('Live camera API is unavailable in this browser. Tap "Snap Tag Photo" below instead.');
+      return;
+    }
+
     setIsCameraActive(true);
 
     // Wait until scanner container is attached in DOM
@@ -872,58 +928,86 @@ export default function StaffStockCheckerPage({
 
     try {
       const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
+      const formats = [
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8,
+        Html5QrcodeSupportedFormats.CODE_39,
+        Html5QrcodeSupportedFormats.CODE_93,
+        Html5QrcodeSupportedFormats.ITF,
+        Html5QrcodeSupportedFormats.UPC_A,
+        Html5QrcodeSupportedFormats.UPC_E,
+        Html5QrcodeSupportedFormats.QR_CODE
+      ].filter(Boolean);
+
       const html5QrCode = new Html5Qrcode(scannerContainerId, {
+        formatsToSupport: formats,
+        useBarCodeDetectorIfSupported: true,
         experimentalFeatures: {
           useBarCodeDetectorIfSupported: true
         }
       });
       html5QrCodeRef.current = html5QrCode;
 
-      // Clean standard constraints supported across Safari iOS & Chrome Android
-      const cameraConfig = {
+      // Full-frame scanning (no small qrbox crop so 1D Code-128 barcodes keep full quiet zones)
+      const qrConfig = {
+        fps: 20,
+        disableFlip: false,
+        videoConstraints: {
+          facingMode: cameraFacing === 'user' ? 'user' : 'environment',
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }
+      };
+
+      let cameraIdOrConfig = {
         facingMode: cameraFacing === 'user' ? 'user' : 'environment'
       };
 
-      const qrConfig = {
-        fps: 20,
-        qrbox: (viewfinderWidth, viewfinderHeight) => {
-          const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-          return {
-            width: Math.floor(minEdge * 0.9),
-            height: Math.floor(minEdge * 0.55)
-          };
-        },
-        formatsToSupport: [
-          Html5QrcodeSupportedFormats.CODE_128,
-          Html5QrcodeSupportedFormats.EAN_13,
-          Html5QrcodeSupportedFormats.EAN_8,
-          Html5QrcodeSupportedFormats.CODE_39,
-          Html5QrcodeSupportedFormats.UPC_A,
-          Html5QrcodeSupportedFormats.UPC_E,
-          Html5QrcodeSupportedFormats.QR_CODE
-        ]
+      // Pick primary back camera (avoiding ultra-wide/macro lenses that cannot focus on barcodes)
+      if (cameraFacing !== 'user' && typeof Html5Qrcode.getCameras === 'function') {
+        try {
+          const cameras = await Html5Qrcode.getCameras();
+          if (Array.isArray(cameras) && cameras.length > 0) {
+            const backCameras = cameras.filter(c => /back|rear|environment/i.test(c.label || ''));
+            const mainBack = backCameras.find(c => !/ultra|wide|macro|depth|tele/i.test(c.label || '')) || backCameras[0];
+            if (mainBack?.id) {
+              cameraIdOrConfig = mainBack.id;
+            }
+          }
+        } catch { }
+      }
+
+      const onDecoded = (decodedText) => {
+        const clean = String(decodedText || '').trim();
+        if (clean) {
+          handleDetectedCode(clean, 'barcode_scanner');
+        }
       };
 
-      await html5QrCode.start(
-        cameraConfig,
-        qrConfig,
-        (decodedText) => {
-          const clean = decodedText.trim();
-          if (clean) {
-            handleDetectedCode(clean, 'barcode_scanner');
-          }
-        },
-        () => { }
-      );
+      try {
+        await html5QrCode.start(cameraIdOrConfig, qrConfig, onDecoded, () => { });
+      } catch (startErr) {
+        // Fallback: retry with simple facingMode and default resolution if device constraints rejected
+        await html5QrCode.start(
+          { facingMode: cameraFacing === 'user' ? 'user' : 'environment' },
+          { fps: 15, disableFlip: false },
+          onDecoded,
+          () => { }
+        );
+      }
 
       setCameraStarting(false);
 
-      // Check torch capability
+      // Enable continuous autofocus + detect torch capability
       try {
-        const stream = html5QrCode.getRunningTrackCameraCapabilities();
-        if (stream && stream.torchFeature && stream.torchFeature().isSupported()) {
+        const caps = html5QrCode.getRunningTrackCameraCapabilities();
+        if (caps?.torchFeature && caps.torchFeature().isSupported()) {
           setHasTorch(true);
         }
+        await html5QrCode.applyVideoConstraints({
+          advanced: [{ focusMode: 'continuous' }]
+        }).catch(() => {});
       } catch { }
 
       // Hardware Native BarcodeDetector GPU Loop
@@ -953,12 +1037,9 @@ export default function StaffStockCheckerPage({
         };
         nativeRafRef.current = requestAnimationFrame(detectNativeFrame);
       }
-
-      // Continuous native barcode scanner active (fast 1D/2D hardware decoding)
-      // Background Tesseract OCR loop removed to prevent CPU thrashing; manual "Snap Tag Photo" available on demand
-
     } catch (err) {
       console.error('Camera start failed:', err);
+      html5QrCodeRef.current = null;
       setCameraStarting(false);
       setCameraError(
         err.message?.includes('NotAllowedError') || err.message?.includes('Permission')
@@ -977,16 +1058,44 @@ export default function StaffStockCheckerPage({
     setErrorMsg('');
 
     try {
-      // 1. Try barcode decoding via html5QrCode
-      let scanner = html5QrCodeRef.current;
-      if (!scanner) {
-        const { Html5Qrcode } = await import('html5-qrcode');
-        scanner = new Html5Qrcode(scannerContainerId);
-        html5QrCodeRef.current = scanner;
+      const imgUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.src = imgUrl;
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+      });
+
+      // 1. Try native hardware BarcodeDetector on full-resolution photo first (best for 1D Code-128)
+      const nativeDetector = getNativeBarcodeDetector();
+      if (nativeDetector) {
+        try {
+          const nativeResults = await nativeDetector.detect(img);
+          const raw = nativeResults?.[0]?.rawValue?.trim();
+          if (raw) {
+            URL.revokeObjectURL(imgUrl);
+            await handleDetectedCode(raw, 'photo_native_barcode');
+            return;
+          }
+        } catch { }
       }
+
+      // 2. Fallback to html5-qrcode scanFile using always-mounted hidden element
       try {
-        const decoded = await scanner.scanFile(file, false);
+        const { Html5Qrcode, Html5QrcodeSupportedFormats } = await import('html5-qrcode');
+        const formats = [
+          Html5QrcodeSupportedFormats?.CODE_128,
+          Html5QrcodeSupportedFormats?.EAN_13,
+          Html5QrcodeSupportedFormats?.EAN_8,
+          Html5QrcodeSupportedFormats?.CODE_39,
+          Html5QrcodeSupportedFormats?.UPC_A,
+          Html5QrcodeSupportedFormats?.QR_CODE
+        ].filter(Boolean);
+        const fileScanner = new Html5Qrcode(fileScannerContainerId, formats.length ? { formatsToSupport: formats } : undefined);
+        const decoded = await fileScanner.scanFile(file, false);
+        try { await fileScanner.clear(); } catch { }
         if (decoded?.trim()) {
+          URL.revokeObjectURL(imgUrl);
           await handleDetectedCode(decoded.trim(), 'photo_barcode');
           return;
         }
@@ -994,19 +1103,13 @@ export default function StaffStockCheckerPage({
         // Fall through to OCR
       }
 
-      // 2. OCR Fallback on the uploaded image
-      const img = new Image();
-      img.src = URL.createObjectURL(file);
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = reject;
-      });
-
+      // 3. OCR Fallback on the uploaded image
       const canvas = document.createElement('canvas');
       canvas.width = img.width;
       canvas.height = img.height;
       const ctx = canvas.getContext('2d');
       ctx.drawImage(img, 0, 0);
+      URL.revokeObjectURL(imgUrl);
 
       const worker = await getOcrWorker();
       if (worker) {
@@ -1020,10 +1123,10 @@ export default function StaffStockCheckerPage({
         }
       }
 
-      setErrorMsg('Could not detect barcode or numbers in the photo. Please enter code manually.');
+      setErrorMsg('Could not detect barcode in photo. Ensure clear lighting on the barcode lines or type the code.');
     } catch (err) {
       console.error('Photo processing error:', err);
-      setErrorMsg('Failed to process tag photo. Try entering barcode manually.');
+      setErrorMsg('Failed to process tag photo. Try holding closer or entering barcode manually.');
     } finally {
       setLoading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1051,6 +1154,76 @@ export default function StaffStockCheckerPage({
     setTimeout(() => {
       startCamera();
     }, 200);
+  };
+
+  // Check sister-branch stock whenever a product lookup succeeds
+  useEffect(() => {
+    if (!stockData) {
+      setSisterMatches([]);
+      setSisterLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setSisterLoading(true);
+    getBranchCatalog(sisterBranchId)
+      .then((items) => {
+        if (!cancelled) {
+          setSisterMatches(findSisterBranchMatches(stockData, items));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSisterMatches([]);
+      })
+      .finally(() => {
+        if (!cancelled) setSisterLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [stockData, sisterBranchId]);
+
+  const handleRequestFromSisterBranch = async (variant) => {
+    if (!variant) return;
+    const key = `${variant.articleNo || ''}:${variant.color}:${variant.size}`;
+    setRequestedSisterKeys(prev => ({ ...prev, [key]: 'sending' }));
+    try {
+      const { db } = await import('../utils/firebase');
+      if (!db) throw new Error('Cloud connection unavailable');
+      const { doc, setDoc } = await import('firebase/firestore');
+      const reqId = `TR-${Math.floor(Math.random() * 90000) + 10000}`;
+      await setDoc(doc(db, 'ibt_requests', reqId), {
+        article: variant.itemName || stockData?.itemName || variant.articleNo || 'Cobb Apparel Item',
+        articleNo: variant.articleNo || stockData?.articleNo || '',
+        barcode: variant.barcode || '',
+        category: variant.category || stockData?.category || '',
+        color: variant.color || 'Standard',
+        size: variant.size || 'Free',
+        mrp: Number(variant.mrp || stockData?.mrp || 0),
+        items: [{
+          barcode: variant.barcode || '',
+          articleNo: variant.articleNo || stockData?.articleNo || '',
+          itemName: variant.itemName || stockData?.itemName || '',
+          color: variant.color || 'Standard',
+          size: variant.size || 'Free',
+          mrp: Number(variant.mrp || stockData?.mrp || 0),
+          qty: 1
+        }],
+        totalQty: 1,
+        qty: 1,
+        from: sisterBranchId,
+        to: currentBranchId,
+        status: 'requested',
+        source: 'staff_stock_checker',
+        requestedBy: activeSalesman || 'Floor Staff',
+        date: new Date().toISOString(),
+        timestamp: Date.now()
+      });
+      setRequestedSisterKeys(prev => ({ ...prev, [key]: reqId }));
+    } catch {
+      setRequestedSisterKeys(prev => {
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
+    }
   };
 
   // Clean up camera on unmount
@@ -1182,7 +1355,7 @@ export default function StaffStockCheckerPage({
         ? 'bg-[#000000] text-white selection:bg-amber-500 selection:text-black'
         : 'bg-[#F8F9FA] text-[#111827] selection:bg-amber-100 selection:text-slate-900'
       }`}>
-      {/* Hidden file input for native camera snapshot fallback */}
+      {/* Hidden file input + permanent hidden mount container for native photo barcode scanning */}
       <input
         ref={fileInputRef}
         type="file"
@@ -1191,27 +1364,28 @@ export default function StaffStockCheckerPage({
         onChange={handleFilePhotoScan}
         className="hidden"
       />
+      <div id={fileScannerContainerId} className="hidden" />
 
       {/* --- Sticky Top Header Bar in Swiss Minimalist Boutique --- */}
-      <header className={`sticky top-0 z-40 border-b px-4 py-3 flex items-center justify-between transition-colors ${isObsidian ? 'bg-black/90 border-neutral-800' : 'bg-white/95 border-slate-200 shadow-xs'
+      <header className={`sticky top-0 z-40 border-b px-4 py-3.5 flex items-center justify-between transition-colors ${isObsidian ? 'bg-[#090B10]/95 border-white/15 backdrop-blur-md' : 'bg-white/95 border-slate-200 shadow-xs'
         }`}>
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-black border border-red-600/40 overflow-hidden flex items-center justify-center shrink-0 shadow-md shadow-red-600/20 select-none">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-black border border-red-500/50 overflow-hidden flex items-center justify-center shrink-0 shadow-md shadow-red-600/20 select-none">
             <img src="/cobb-logo.png" alt="COBB ITALY" className="w-full h-full object-contain" />
           </div>
           <div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-black text-sm tracking-tight flex items-center">
-                <span className="text-white">COB</span><span className="text-red-600">B</span>
-                <span className="ml-1 text-zinc-300 font-extrabold">STAFF</span>
+            <div className="flex items-center gap-2">
+              <span className="font-black text-base tracking-tight flex items-center">
+                <span className="text-white">COB</span><span className="text-red-500">B</span>
+                <span className="ml-1 text-white font-extrabold">STAFF</span>
                 <span className="sr-only">COBB STAFF</span>
               </span>
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-red-600 text-white shadow-xs">
+              <span className="px-2 py-0.5 rounded-md text-xs font-black uppercase tracking-wider bg-red-600 text-white shadow-xs">
                 Stock Checker
               </span>
             </div>
-            <p className="text-[11px] font-semibold flex items-center gap-1 text-zinc-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            <p className={`text-xs font-semibold flex items-center gap-1.5 mt-0.5 ${isObsidian ? 'text-neutral-200' : 'text-slate-600'}`}>
+              <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
               <span>Sizes Grouped by Colour • Cobb Showroom</span>
             </p>
           </div>
@@ -1262,33 +1436,33 @@ export default function StaffStockCheckerPage({
       </header>
 
       {/* --- Main Mobile Content Container --- */}
-      <main className="flex-1 max-w-lg w-full mx-auto p-4 pb-28 space-y-4">
+      <main className="flex-1 max-w-xl w-full mx-auto p-4 sm:p-5 pb-28 space-y-5">
         {/* --- Primary Mode Switcher: Stock Checker vs Damage Bin --- */}
-        <div className={`flex p-1 rounded-2xl border transition-all ${isObsidian ? 'bg-neutral-900/90 border-neutral-800' : 'bg-slate-100 border-slate-200'
+        <div className={`flex p-1.5 rounded-2xl border transition-all ${isObsidian ? 'bg-[#12151C] border-white/15' : 'bg-slate-100 border-slate-200'
           }`}>
           <button
             type="button"
             onClick={() => setActiveMainTab('stock')}
-            className={`flex-1 py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${activeMainTab === 'stock'
+            className={`flex-1 py-2.5 px-3 rounded-xl text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${activeMainTab === 'stock'
                 ? (isObsidian ? 'bg-amber-500 text-black shadow-md' : 'bg-white text-slate-900 shadow-sm border border-slate-200')
-                : (isObsidian ? 'text-neutral-400 hover:text-white' : 'text-slate-600 hover:text-slate-950')
+                : (isObsidian ? 'text-neutral-200 hover:text-white' : 'text-slate-600 hover:text-slate-950')
               }`}
           >
-            <Search className="w-3.5 h-3.5" />
+            <Search className="w-4 h-4" />
             <span>Stock Checker</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveMainTab('defect')}
-            className={`flex-1 py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${activeMainTab === 'defect'
+            className={`flex-1 py-2.5 px-3 rounded-xl text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${activeMainTab === 'defect'
                 ? 'bg-rose-600 text-white shadow-md'
-                : (isObsidian ? 'text-neutral-400 hover:text-white' : 'text-slate-600 hover:text-slate-950')
+                : (isObsidian ? 'text-neutral-200 hover:text-white' : 'text-slate-600 hover:text-slate-950')
               }`}
           >
-            <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />
+            <ShieldAlert className="w-4 h-4 text-rose-400" />
             <span>Damage Bin (Defect)</span>
             {quarantinedDamages.length > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white shadow-sm">
+              <span className="px-2 py-0.5 rounded-full text-xs font-black bg-rose-500 text-white shadow-sm">
                 {quarantinedDamages.length} 🔒
               </span>
             )}
@@ -1495,20 +1669,20 @@ export default function StaffStockCheckerPage({
             )}
 
             {/* --- Camera Scanner Controls & Search Form in Swiss Minimalist Boutique --- */}
-            <div className="space-y-3">
-              <div className="grid grid-cols-5 gap-2">
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-5 gap-2.5">
                 {/* Primary Live Camera Button */}
                 <button
                   onClick={startCamera}
                   disabled={isCameraActive || loading || cameraStarting}
-                  className={`col-span-4 py-3 px-3 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md active:scale-98 transition-all disabled:opacity-50 cursor-pointer ${isObsidian
-                      ? 'bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black'
+                  className={`col-span-4 py-4 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2.5 shadow-lg active:scale-98 transition-all disabled:opacity-50 cursor-pointer ${isObsidian
+                      ? 'bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black'
                       : 'bg-gradient-to-r from-slate-900 to-slate-800 hover:from-slate-800 hover:to-slate-700 text-white'
                     }`}
                 >
-                  <Camera className="w-4 h-4 fill-current shrink-0" />
+                  <Camera className="w-5 h-5 fill-current shrink-0" />
                   <span>{cameraStarting ? 'Starting Camera...' : 'Open Camera Scanner'}</span>
-                  <span className={`px-1.5 py-0.2 rounded-full text-[9.5px] font-black uppercase ${isObsidian ? 'bg-black/20 text-black' : 'bg-white/20 text-white'
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-black uppercase ${isObsidian ? 'bg-black/20 text-black' : 'bg-white/20 text-white'
                     }`}>
                     Dual
                   </span>
@@ -1520,13 +1694,13 @@ export default function StaffStockCheckerPage({
                   onClick={() => fileInputRef.current?.click()}
                   disabled={loading}
                   className={`col-span-1 p-3 rounded-2xl border flex flex-col items-center justify-center transition-all active:scale-95 shadow-xs cursor-pointer ${isObsidian
-                      ? 'bg-neutral-900 border-neutral-800 hover:bg-neutral-800 text-neutral-300'
+                      ? 'bg-[#12151C] border-white/20 hover:bg-neutral-800 text-white'
                       : 'bg-white border-slate-200 hover:bg-slate-50 text-slate-700'
                     }`}
                   title="Snap photo of tag with phone camera"
                 >
-                  <ImageIcon className="w-4 h-4 text-amber-500" />
-                  <span className="text-[9px] font-bold mt-0.5">Photo</span>
+                  <ImageIcon className="w-5 h-5 text-amber-400" />
+                  <span className="text-xs font-bold mt-1">Photo</span>
                 </button>
               </div>
 
@@ -1538,8 +1712,8 @@ export default function StaffStockCheckerPage({
                 }}
                 className="relative flex items-center"
               >
-                <div className={`absolute left-3.5 ${isObsidian ? 'text-neutral-500' : 'text-slate-400'}`}>
-                  <Barcode className="w-4 h-4" />
+                <div className={`absolute left-3.5 ${isObsidian ? 'text-amber-400' : 'text-slate-400'}`}>
+                  <Barcode className="w-5 h-5" />
                 </div>
                 <input
                   ref={inputRef}
@@ -1547,12 +1721,12 @@ export default function StaffStockCheckerPage({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Enter barcode or article no (e.g. 0080... or FSRE...)"
-                  className={`w-full pl-10 pr-24 py-3 rounded-2xl border text-sm font-semibold transition-all outline-none shadow-xs ${isObsidian
-                      ? 'bg-neutral-900/80 border-neutral-800 text-white placeholder-neutral-500 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20'
+                  className={`w-full pl-11 pr-28 py-3.5 rounded-2xl border text-base font-bold transition-all outline-none shadow-xs ${isObsidian
+                      ? 'bg-[#12151C] border-white/20 text-white placeholder-neutral-400 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25'
                       : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-amber-600 focus:ring-2 focus:ring-amber-500/20'
                     }`}
                 />
-                <div className="absolute right-2 flex items-center gap-1">
+                <div className="absolute right-2 flex items-center gap-1.5">
                   {query && (
                     <button
                       type="button"
@@ -1560,7 +1734,7 @@ export default function StaffStockCheckerPage({
                         setQuery('');
                         inputRef.current?.focus();
                       }}
-                      className={`p-1.5 rounded-lg cursor-pointer ${isObsidian ? 'text-neutral-400 hover:text-white' : 'text-slate-400 hover:text-slate-900'}`}
+                      className={`p-2 rounded-lg cursor-pointer ${isObsidian ? 'text-neutral-200 hover:text-white' : 'text-slate-400 hover:text-slate-900'}`}
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -1568,12 +1742,12 @@ export default function StaffStockCheckerPage({
                   <button
                     type="submit"
                     disabled={loading || !query.trim()}
-                    className={`px-3.5 py-1.5 rounded-xl disabled:opacity-40 font-black text-xs flex items-center gap-1 transition-all active:scale-95 shadow-sm cursor-pointer ${isObsidian
-                        ? 'bg-amber-500 hover:bg-amber-400 text-black'
+                    className={`px-4 py-2 rounded-xl disabled:opacity-40 font-black text-sm flex items-center gap-1.5 transition-all active:scale-95 shadow-sm cursor-pointer ${isObsidian
+                        ? 'bg-amber-400 hover:bg-amber-300 text-black'
                         : 'bg-slate-900 hover:bg-slate-800 text-white'
                       }`}
                   >
-                    {loading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                    {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
                     <span>Find</span>
                   </button>
                 </div>
@@ -1600,7 +1774,7 @@ export default function StaffStockCheckerPage({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setThermalTagData({ isQuickCategoryMrp: true })}
+                  onClick={() => setThermalTagModalData({ isQuickCategoryMrp: true })}
                   className={`px-2.5 py-1 rounded-xl border font-black text-[11px] flex items-center gap-1.5 shadow-xs active:scale-95 transition-all cursor-pointer ${isObsidian
                       ? 'bg-neutral-900 border-neutral-800 text-amber-400 hover:bg-neutral-800'
                       : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
@@ -1655,7 +1829,7 @@ export default function StaffStockCheckerPage({
                   <div className="mt-2.5 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setThermalTagData({ isQuickCategoryMrp: true, barcode: query })}
+                      onClick={() => setThermalTagModalData({ isQuickCategoryMrp: true, barcode: query })}
                       className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all"
                     >
                       <Printer className="w-3.5 h-3.5" />
@@ -1680,48 +1854,49 @@ export default function StaffStockCheckerPage({
             {stockData && !loading && (
               <div className="space-y-4 animate-in fade-in duration-200">
                 {/* Article Top Bento Summary in Swiss Minimalist Boutique */}
-                <div className={`p-4 rounded-3xl border transition-all overflow-hidden space-y-3 ${isObsidian ? 'bg-[#09090C] border-neutral-800 text-white shadow-none' : 'bg-white border-slate-200 text-slate-900 shadow-sm'
+                <div className={`p-5 rounded-3xl border transition-all overflow-hidden space-y-4 ${isObsidian ? 'bg-[#101218] border-white/15 text-white shadow-none' : 'bg-white border-slate-200 text-slate-900 shadow-sm'
                   }`}>
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className={`font-mono text-xs font-black px-2 py-0.5 rounded-lg border ${isObsidian ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-amber-50 text-amber-900 border-amber-200'
+                        <span className={`font-mono text-sm font-black px-2.5 py-1 rounded-lg border ${isObsidian ? 'bg-amber-500/20 text-amber-300 border-amber-400/40' : 'bg-amber-50 text-amber-900 border-amber-200'
                           }`}>
                           #{stockData.articleNo}
                         </span>
                         <button
                           onClick={() => handleCopyBarcode(stockData.articleNo)}
-                          className={`p-1 rounded cursor-pointer ${isObsidian ? 'text-neutral-400 hover:text-white' : 'text-slate-400 hover:text-slate-900'}`}
+                          className={`p-1.5 rounded cursor-pointer ${isObsidian ? 'text-neutral-200 hover:text-white' : 'text-slate-400 hover:text-slate-900'}`}
                           title="Copy Article No"
                         >
                           {copiedBarcode === stockData.articleNo ? (
-                            <Check className="w-3 h-3 text-emerald-400" />
+                            <Check className="w-4 h-4 text-emerald-400" />
                           ) : (
-                            <Copy className="w-3 h-3" />
+                            <Copy className="w-4 h-4" />
                           )}
                         </button>
                         {stockData.mrp > 0 && (
-                          <span className={`px-2 py-0.5 rounded-lg text-xs font-black border ${isObsidian ? 'bg-neutral-800 text-neutral-200 border-neutral-700' : 'bg-slate-100 text-slate-800 border-slate-200'
+                          <span className={`px-3 py-1 rounded-lg text-base font-black border inline-flex items-center gap-1.5 ${isObsidian ? 'bg-white/10 text-white border-white/25' : 'bg-slate-100 text-slate-900 border-slate-300'
                             }`}>
-                            ₹{Number(stockData.mrp).toLocaleString('en-IN')}
+                            <span className={`text-xs font-bold uppercase ${isObsidian ? 'text-neutral-300' : 'text-slate-600'}`}>MRP</span>
+                            <span>₹{Number(stockData.mrp).toLocaleString('en-IN')}</span>
                           </span>
                         )}
                       </div>
-                      <h2 className={`text-base font-black mt-1.5 leading-snug ${isObsidian ? 'text-white' : 'text-slate-900'}`}>
+                      <h2 className={`text-xl font-black mt-2 leading-snug ${isObsidian ? 'text-white' : 'text-slate-900'}`}>
                         {stockData.itemName}
                       </h2>
-                      <p className={`text-xs font-medium mt-0.5 ${isObsidian ? 'text-neutral-400' : 'text-slate-500'}`}>
+                      <p className={`text-sm font-semibold mt-1 ${isObsidian ? 'text-neutral-200' : 'text-slate-600'}`}>
                         {stockData.sectionName} {stockData.subSectionName ? `• ${stockData.subSectionName}` : ''}
                       </p>
                     </div>
 
                     {/* Stock Status & Pending Tag Badges */}
-                    <div className="text-right shrink-0 flex flex-col items-end gap-1.5">
-                      <div className={`px-3 py-1.5 rounded-2xl text-xs font-black inline-flex items-center gap-1.5 ${stockData.totalStock > 0
-                          ? (isObsidian ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border border-emerald-200')
-                          : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                    <div className="text-right shrink-0 flex flex-col items-end gap-2">
+                      <div className={`px-3.5 py-1.5 rounded-2xl text-sm font-black inline-flex items-center gap-2 ${stockData.totalStock > 0
+                          ? (isObsidian ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-emerald-50 text-emerald-700 border border-emerald-200')
+                          : 'bg-rose-500/20 text-rose-300 border border-rose-400/40'
                         }`}>
-                        <span className={`w-2 h-2 rounded-full ${stockData.totalStock > 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                        <span className={`w-2.5 h-2.5 rounded-full ${stockData.totalStock > 0 ? 'bg-emerald-400' : 'bg-rose-400'}`} />
                         <span>{stockData.totalStock} In Stock</span>
                       </div>
 
@@ -1729,18 +1904,18 @@ export default function StaffStockCheckerPage({
                         <button
                           type="button"
                           onClick={() => setShowPendingListModal(true)}
-                          className={`px-2.5 py-1 rounded-xl text-[11px] font-black inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer ${isObsidian
-                              ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30 hover:bg-amber-500/25'
+                          className={`px-3 py-1.5 rounded-xl text-xs font-black inline-flex items-center gap-1.5 shadow-sm transition-all active:scale-95 cursor-pointer ${isObsidian
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40 hover:bg-amber-500/30'
                               : 'bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100'
                             }`}
                           title="View active pending tags for this article"
                         >
-                          <Tag className="w-3 h-3 text-amber-500 shrink-0" />
+                          <Tag className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                           <span>{stockData.totalPendingTags} in Pending Tags</span>
                         </button>
                       )}
 
-                      <div className={`text-[10px] font-bold ${isObsidian ? 'text-neutral-400' : 'text-slate-500'}`}>
+                      <div className={`text-xs font-bold ${isObsidian ? 'text-neutral-200' : 'text-slate-600'}`}>
                         {stockData.colors?.length || 0} Color{(stockData.colors?.length || 0) === 1 ? '' : 's'}
                       </div>
                     </div>
@@ -1748,53 +1923,53 @@ export default function StaffStockCheckerPage({
 
                   {/* Instant Offer & Net Deal Price Breakdown */}
                   {stockData.mrp > 0 && (
-                    <div className="mt-3 pt-2.5 border-t space-y-2" style={{ borderColor: isObsidian ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)' }}>
-                      <div className="grid grid-cols-3 gap-1.5 text-xs">
+                    <div className="mt-3 pt-3 border-t space-y-2.5" style={{ borderColor: isObsidian ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.08)' }}>
+                      <div className="grid grid-cols-3 gap-2 text-xs">
                         {/* B1G2 Deal */}
-                        <div className={`p-2 rounded-2xl border flex flex-col justify-between text-center transition-all ${isObsidian ? 'bg-neutral-900/80 border-neutral-800 text-white' : 'bg-amber-50/50 border-amber-200/80 text-amber-950 shadow-xs'
+                        <div className={`p-3 rounded-2xl border flex flex-col justify-between text-center transition-all ${isObsidian ? 'bg-amber-500/10 border-amber-400/35 text-white' : 'bg-amber-50/70 border-amber-200 text-amber-950 shadow-xs'
                           }`}>
-                          <div className={`text-[10px] font-black uppercase tracking-tight flex items-center justify-center gap-1 ${isObsidian ? 'text-amber-400' : 'text-amber-800'
+                          <div className={`text-xs font-black uppercase tracking-tight flex items-center justify-center gap-1 ${isObsidian ? 'text-amber-300' : 'text-amber-800'
                             }`}>
-                            <Sparkles className="w-2.5 h-2.5 fill-current text-amber-500 shrink-0" />
+                            <Sparkles className="w-3 h-3 fill-current text-amber-400 shrink-0" />
                             <span className="truncate">Buy 1 Get 2</span>
                           </div>
-                          <div className={`text-xs sm:text-sm font-black my-0.5 ${isObsidian ? 'text-amber-300' : 'text-amber-900'}`}>
+                          <div className={`text-lg font-black my-1 ${isObsidian ? 'text-white' : 'text-amber-900'}`}>
                             ₹{Math.round(stockData.mrp / 3).toLocaleString('en-IN')}
                           </div>
-                          <div className={`text-[9px] font-medium truncate ${isObsidian ? 'text-neutral-400' : 'text-slate-500'}`}>/pc net</div>
+                          <div className={`text-xs font-semibold truncate ${isObsidian ? 'text-neutral-200' : 'text-slate-600'}`}>/pc net</div>
                         </div>
 
                         {/* Flat 50% Deal */}
-                        <div className={`p-2 rounded-2xl border flex flex-col justify-between text-center transition-all ${isObsidian ? 'bg-neutral-900/80 border-neutral-800 text-white' : 'bg-emerald-50/50 border-emerald-200/80 text-emerald-950 shadow-xs'
+                        <div className={`p-3 rounded-2xl border flex flex-col justify-between text-center transition-all ${isObsidian ? 'bg-emerald-500/10 border-emerald-400/35 text-white' : 'bg-emerald-50/70 border-emerald-200 text-emerald-950 shadow-xs'
                           }`}>
-                          <div className={`text-[10px] font-black uppercase tracking-tight flex items-center justify-center gap-1 ${isObsidian ? 'text-emerald-400' : 'text-emerald-800'
+                          <div className={`text-xs font-black uppercase tracking-tight flex items-center justify-center gap-1 ${isObsidian ? 'text-emerald-300' : 'text-emerald-800'
                             }`}>
-                            <Tag className="w-2.5 h-2.5 text-emerald-500 shrink-0" />
+                            <Tag className="w-3 h-3 text-emerald-400 shrink-0" />
                             <span className="truncate">Flat 50% Off</span>
                           </div>
-                          <div className={`text-xs sm:text-sm font-black my-0.5 ${isObsidian ? 'text-emerald-300' : 'text-emerald-900'}`}>
+                          <div className={`text-lg font-black my-1 ${isObsidian ? 'text-white' : 'text-emerald-900'}`}>
                             ₹{Math.round(stockData.mrp * 0.5).toLocaleString('en-IN')}
                           </div>
-                          <div className={`text-[9px] font-medium truncate ${isObsidian ? 'text-neutral-400' : 'text-slate-500'}`}>net price</div>
+                          <div className={`text-xs font-semibold truncate ${isObsidian ? 'text-neutral-200' : 'text-slate-600'}`}>net price</div>
                         </div>
 
                         {/* Flat 60% Deal */}
-                        <div className={`p-2 rounded-2xl border flex flex-col justify-between text-center transition-all ${isObsidian ? 'bg-neutral-900/80 border-neutral-800 text-white' : 'bg-blue-50/50 border-blue-200/80 text-blue-950 shadow-xs'
+                        <div className={`p-3 rounded-2xl border flex flex-col justify-between text-center transition-all ${isObsidian ? 'bg-blue-500/10 border-blue-400/35 text-white' : 'bg-blue-50/70 border-blue-200 text-blue-950 shadow-xs'
                           }`}>
-                          <div className={`text-[10px] font-black uppercase tracking-tight flex items-center justify-center gap-1 ${isObsidian ? 'text-blue-400' : 'text-blue-800'
+                          <div className={`text-xs font-black uppercase tracking-tight flex items-center justify-center gap-1 ${isObsidian ? 'text-blue-300' : 'text-blue-800'
                             }`}>
-                            <Percent className="w-2.5 h-2.5 text-blue-500 shrink-0" />
+                            <Percent className="w-3 h-3 text-blue-400 shrink-0" />
                             <span className="truncate">Flat 60% Off</span>
                           </div>
-                          <div className={`text-xs sm:text-sm font-black my-0.5 ${isObsidian ? 'text-blue-300' : 'text-blue-900'}`}>
+                          <div className={`text-lg font-black my-1 ${isObsidian ? 'text-white' : 'text-blue-900'}`}>
                             ₹{Math.round(stockData.mrp * 0.4).toLocaleString('en-IN')}
                           </div>
-                          <div className={`text-[9px] font-medium truncate ${isObsidian ? 'text-neutral-400' : 'text-slate-500'}`}>net price</div>
+                          <div className={`text-xs font-semibold truncate ${isObsidian ? 'text-neutral-200' : 'text-slate-600'}`}>net price</div>
                         </div>
                       </div>
 
                       {stockData.scannedBarcode && (
-                        <div className={`font-mono text-[10px] text-right ${isObsidian ? 'text-neutral-500' : 'text-slate-400'}`}>
+                        <div className={`font-mono text-xs font-semibold text-right ${isObsidian ? 'text-neutral-300' : 'text-slate-500'}`}>
                           Matched Scanned Code: {stockData.scannedBarcode}
                         </div>
                       )}
@@ -1913,30 +2088,30 @@ export default function StaffStockCheckerPage({
                   <div className="space-y-2.5">
                     {/* 1. 1-Tap "Find My Size" Filter Chips */}
                     {allAvailableSizes.length > 0 && (
-                      <div className="space-y-1">
-                        <div className={`text-[11px] font-bold uppercase tracking-wider px-1 flex items-center justify-between ${isObsidian ? 'text-neutral-400' : 'text-slate-500'
+                      <div className="space-y-1.5">
+                        <div className={`text-xs font-bold uppercase tracking-wider px-1 flex items-center justify-between ${isObsidian ? 'text-neutral-200' : 'text-slate-600'
                           }`}>
-                          <span className="flex items-center gap-1.5 text-amber-500">
-                            <Tag className="w-3 h-3" />
+                          <span className="flex items-center gap-1.5 text-amber-400">
+                            <Tag className="w-3.5 h-3.5" />
                             <span>Find Size (All Colours)</span>
                           </span>
                           {selectedSizeFilter !== 'ALL' && (
                             <button
                               type="button"
                               onClick={() => setSelectedSizeFilter('ALL')}
-                              className="text-[10px] text-amber-500 hover:underline font-bold cursor-pointer"
+                              className="text-xs text-amber-400 hover:underline font-bold cursor-pointer"
                             >
                               Clear Size Filter
                             </button>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                        <div className="flex items-center gap-2 overflow-x-auto pb-1.5 scrollbar-none">
                           <button
                             type="button"
                             onClick={() => setSelectedSizeFilter('ALL')}
-                            className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${selectedSizeFilter === 'ALL'
-                                ? (isObsidian ? 'bg-amber-500 text-black font-black shadow-sm' : 'bg-slate-900 text-white font-black shadow-sm')
-                                : (isObsidian ? 'bg-neutral-900 border border-neutral-800 text-neutral-300 hover:bg-neutral-800' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50')
+                            className={`shrink-0 px-3.5 py-2 rounded-xl text-sm font-bold transition-all cursor-pointer ${selectedSizeFilter === 'ALL'
+                                ? (isObsidian ? 'bg-amber-400 text-black font-black shadow-sm' : 'bg-slate-900 text-white font-black shadow-sm')
+                                : (isObsidian ? 'bg-[#12151C] border border-white/15 text-neutral-100 hover:bg-neutral-800' : 'bg-white border border-slate-200 text-slate-800 hover:bg-slate-50')
                               }`}
                           >
                             All Sizes ({stockData.totalStock})
@@ -1957,15 +2132,15 @@ export default function StaffStockCheckerPage({
                                     if (matchedDmg) setQuarantineInfo(matchedDmg);
                                   }
                                 }}
-                                className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${isSelected
-                                    ? (isObsidian ? 'bg-amber-500 text-black font-black shadow-sm' : 'bg-slate-900 text-white font-black shadow-sm')
-                                    : (isObsidian ? 'bg-neutral-900 border border-neutral-800 text-neutral-300 hover:bg-neutral-800' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50')
+                                className={`shrink-0 px-3.5 py-2 rounded-xl text-sm font-bold transition-all flex items-center gap-1.5 cursor-pointer ${isSelected
+                                    ? (isObsidian ? 'bg-amber-400 text-black font-black shadow-sm' : 'bg-slate-900 text-white font-black shadow-sm')
+                                    : (isObsidian ? 'bg-[#12151C] border border-white/15 text-white hover:bg-neutral-800' : 'bg-white border border-slate-200 text-slate-800 hover:bg-slate-50')
                                   }`}
                               >
                                 <span>{sz.size}</span>
-                                <span className={`text-[10px] px-1 py-0.2 rounded ${isSelected
-                                    ? (isObsidian ? 'bg-black/20 text-black font-black' : 'bg-white/20 text-white font-black')
-                                    : (isObsidian ? 'bg-neutral-800 text-neutral-300' : 'bg-slate-100 text-slate-600')
+                                <span className={`text-xs px-1.5 py-0.5 rounded font-black ${isSelected
+                                    ? (isObsidian ? 'bg-black/20 text-black' : 'bg-white/20 text-white')
+                                    : (isObsidian ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-100 text-slate-700')
                                   }`}>
                                   {sz.totalStock}
                                 </span>
@@ -1987,21 +2162,73 @@ export default function StaffStockCheckerPage({
                       </div>
                     )}
 
+                    {/* 1b. Sister-Branch Availability & 1-Click Transfer Request */}
+                    {(sisterLoading || sisterMatches.length > 0) && (
+                      <div className={`p-3 rounded-2xl border ${isObsidian ? 'bg-[#12151C] border-sky-500/30' : 'bg-sky-50/70 border-sky-200'}`}>
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className={`text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${isObsidian ? 'text-sky-300' : 'text-sky-700'}`}>
+                            <Package className="w-3.5 h-3.5" />
+                            <span>Available at {sisterBranchLabel}</span>
+                          </span>
+                          {sisterLoading && <span className="text-[11px] text-slate-400">Checking...</span>}
+                        </div>
+                        {sisterMatches.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {sisterMatches.slice(0, 8).map((m) => {
+                              const reqKey = `${m.articleNo || ''}:${m.color}:${m.size}`;
+                              const reqState = requestedSisterKeys[reqKey];
+                              return (
+                                <div
+                                  key={reqKey}
+                                  className={`px-2.5 py-1.5 rounded-xl border text-xs flex items-center gap-2 ${
+                                    isObsidian ? 'bg-black/40 border-white/10 text-white' : 'bg-white border-sky-200 text-slate-900'
+                                  }`}
+                                >
+                                  <div>
+                                    <span className="font-bold">{m.size}</span>
+                                    <span className="text-slate-400"> • {m.color}</span>
+                                    <span className="ml-1.5 font-black text-emerald-400">({m.qty} pcs)</span>
+                                    {m.isOutLocally && (
+                                      <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 text-[10px] font-black">
+                                        0 Here
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(reqState)}
+                                    onClick={() => handleRequestFromSisterBranch(m)}
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition-all ${
+                                      reqState && reqState !== 'sending'
+                                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                        : 'bg-sky-600 hover:bg-sky-700 text-white disabled:opacity-50'
+                                    }`}
+                                  >
+                                    {reqState === 'sending' ? 'Sending...' : reqState ? 'Requested ✓' : 'Request'}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {/* 2. Quick Colour Filter Chips */}
                     {stockData.colors.length > 1 && (
-                      <div className="space-y-1">
-                        <div className={`text-[11px] font-bold uppercase tracking-wider px-1 flex items-center justify-between ${isObsidian ? 'text-neutral-400' : 'text-slate-500'
+                      <div className="space-y-1.5">
+                        <div className={`text-xs font-extrabold uppercase tracking-wider px-1 flex items-center justify-between ${isObsidian ? 'text-neutral-200' : 'text-slate-600'
                           }`}>
                           <span>Filter by Colour</span>
-                          <span>{stockData.colors.length} Colours</span>
+                          <span className={isObsidian ? 'text-neutral-300' : 'text-slate-600'}>{stockData.colors.length} Colours</span>
                         </div>
-                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
                           <button
                             type="button"
                             onClick={() => setSelectedColorFilter('ALL')}
-                            className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${selectedColorFilter === 'ALL'
-                                ? (isObsidian ? 'bg-amber-500 text-black font-black shadow-sm' : 'bg-slate-900 text-white font-black shadow-sm')
-                                : (isObsidian ? 'bg-neutral-900 border border-neutral-800 text-neutral-300 hover:bg-neutral-800' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50')
+                            className={`shrink-0 px-3.5 py-2 rounded-xl text-sm font-bold transition-all cursor-pointer ${selectedColorFilter === 'ALL'
+                                ? (isObsidian ? 'bg-amber-400 text-black font-black shadow-md' : 'bg-slate-900 text-white font-black shadow-sm')
+                                : (isObsidian ? 'bg-[#12151C] border border-white/15 text-neutral-100 hover:bg-[#181C26]' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50')
                               }`}
                           >
                             All Colours
@@ -2014,19 +2241,19 @@ export default function StaffStockCheckerPage({
                                 key={c.color}
                                 type="button"
                                 onClick={() => setSelectedColorFilter(isSelected ? 'ALL' : c.color)}
-                                className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${isSelected
-                                    ? (isObsidian ? 'bg-amber-500 text-black font-black shadow-sm' : 'bg-slate-900 text-white font-black shadow-sm')
-                                    : (isObsidian ? 'bg-neutral-900 border border-neutral-800 text-neutral-300 hover:bg-neutral-800' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50')
+                                className={`shrink-0 px-3.5 py-2 rounded-xl text-sm font-bold flex items-center gap-2 transition-all cursor-pointer ${isSelected
+                                    ? (isObsidian ? 'bg-amber-400 text-black font-black shadow-md' : 'bg-slate-900 text-white font-black shadow-sm')
+                                    : (isObsidian ? 'bg-[#12151C] border border-white/15 text-neutral-100 hover:bg-[#181C26]' : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50')
                                   }`}
                               >
                                 <span
-                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  className="w-3 h-3 rounded-full shrink-0 border border-white/25"
                                   style={{ backgroundColor: getColorDot(c.color) }}
                                 />
                                 <span>{c.color}</span>
-                                <span className={`text-[10px] ${isSelected
+                                <span className={`text-xs ${isSelected
                                     ? (isObsidian ? 'text-black/80 font-black' : 'text-white/80 font-black')
-                                    : (isObsidian ? 'text-neutral-400' : 'text-slate-500')
+                                    : (isObsidian ? 'text-emerald-300 font-bold' : 'text-slate-600')
                                   }`}>
                                   ({c.totalStock})
                                 </span>
@@ -2042,9 +2269,9 @@ export default function StaffStockCheckerPage({
                 {/* --- SIZES GROUPED BY EACH COLOUR (Clean Combined List Format) --- */}
                 <div className="space-y-3">
                   {displayedColors.length === 0 && (
-                    <div className={`p-5 rounded-2xl border text-center space-y-2.5 ${isObsidian ? 'bg-[#09090C] border-neutral-800' : 'bg-white border-slate-200 shadow-sm'
+                    <div className={`p-5 rounded-2xl border text-center space-y-2.5 ${isObsidian ? 'bg-[#101218] border-white/15' : 'bg-white border-slate-200 shadow-sm'
                       }`}>
-                      <p className={`text-xs ${isObsidian ? 'text-neutral-400' : 'text-slate-500'}`}>
+                      <p className={`text-sm font-medium ${isObsidian ? 'text-neutral-200' : 'text-slate-600'}`}>
                         No pieces match the selected filter ({selectedSizeFilter !== 'ALL' ? `Size ${selectedSizeFilter}` : selectedColorFilter}).
                       </p>
                       <button
@@ -2066,23 +2293,23 @@ export default function StaffStockCheckerPage({
                       <div
                         key={colorGroup.color}
                         className={`rounded-2xl border transition-all overflow-hidden ${isOutOfStock
-                            ? (isObsidian ? 'bg-[#09090C]/60 border-neutral-800 opacity-60' : 'bg-slate-50/60 border-slate-200 opacity-70')
-                            : (isObsidian ? 'bg-[#09090C] border-neutral-800' : 'bg-white border-slate-200 shadow-sm')
+                            ? (isObsidian ? 'bg-[#101218]/60 border-white/10 opacity-65' : 'bg-slate-50/60 border-slate-200 opacity-70')
+                            : (isObsidian ? 'bg-[#101218] border-white/15' : 'bg-white border-slate-200 shadow-sm')
                           }`}
                       >
                         {/* Colour Header Banner */}
-                        <div className={`px-4 py-2.5 border-b flex items-center justify-between ${isObsidian ? 'bg-neutral-900/80 border-neutral-800 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                        <div className={`px-4 py-3 border-b flex items-center justify-between ${isObsidian ? 'bg-[#161922] border-white/15 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
                           }`}>
                           <div className="flex items-center gap-2.5">
                             <span
-                              className="w-3.5 h-3.5 rounded-full border border-white/20 shadow-sm shrink-0"
+                              className="w-4 h-4 rounded-full border border-white/40 shadow-sm shrink-0"
                               style={{ backgroundColor: dotColor }}
                             />
-                            <h3 className={`font-black text-sm tracking-wide uppercase flex items-center gap-2 ${isObsidian ? 'text-white' : 'text-slate-900'
+                            <h3 className={`font-black text-base tracking-wide uppercase flex items-center gap-2 ${isObsidian ? 'text-white' : 'text-slate-900'
                               }`}>
                               <span>{colorGroup.color}</span>
                               {stockData.matchedColor === colorGroup.color && (
-                                <span className={`px-1.5 py-0.2 rounded text-[9px] font-black uppercase tracking-wider ${isObsidian ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-amber-100 text-amber-800 border border-amber-200'
+                                <span className={`px-2 py-0.5 rounded text-[11px] font-black uppercase tracking-wider ${isObsidian ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40' : 'bg-amber-100 text-amber-800 border border-amber-200'
                                   }`}>
                                   Scanned Color
                                 </span>
@@ -2090,9 +2317,9 @@ export default function StaffStockCheckerPage({
                             </h3>
                           </div>
 
-                          <span className={`px-2.5 py-1 rounded-xl text-xs font-black ${colorGroup.totalStock > 0
-                              ? (isObsidian ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border border-emerald-200')
-                              : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                          <span className={`px-3 py-1 rounded-xl text-sm font-black ${colorGroup.totalStock > 0
+                              ? (isObsidian ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-emerald-50 text-emerald-700 border border-emerald-200')
+                              : 'bg-rose-500/20 text-rose-300 border border-rose-400/40'
                             }`}>
                             {colorGroup.totalStock > 0 ? `${colorGroup.totalStock} available` : '0 available'}
                           </span>
@@ -2100,11 +2327,11 @@ export default function StaffStockCheckerPage({
 
                         {/* Sizes in this Colour (Combined Rows: "38 size  2 available") */}
                         {sortedSizes.length === 0 ? (
-                          <div className={`px-4 py-3 text-xs italic ${isObsidian ? 'text-neutral-500' : 'text-slate-400'}`}>
+                          <div className={`px-4 py-3.5 text-sm italic ${isObsidian ? 'text-neutral-300' : 'text-slate-500'}`}>
                             No pieces currently available in this colour (Sold out)
                           </div>
                         ) : (
-                          <div className={`divide-y ${isObsidian ? 'divide-neutral-800/80' : 'divide-slate-100'}`}>
+                          <div className={`divide-y ${isObsidian ? 'divide-white/10' : 'divide-slate-100'}`}>
                             {sortedSizes.map((sz) => {
                               const isExactScannedPiece = stockData.scannedBarcode && (
                                 sz.barcode === stockData.scannedBarcode ||
@@ -2115,19 +2342,19 @@ export default function StaffStockCheckerPage({
                               return (
                                 <div
                                   key={sz.size}
-                                  className={`px-4 py-2.5 flex items-center justify-between transition-colors ${isExactScannedPiece
-                                      ? (isObsidian ? 'bg-amber-500/15 border-l-4 border-amber-500' : 'bg-amber-50 border-l-4 border-amber-600')
-                                      : (isObsidian ? 'hover:bg-neutral-900/40' : 'hover:bg-slate-50')
+                                  className={`px-4 py-3.5 flex items-center justify-between gap-2 transition-colors ${isExactScannedPiece
+                                      ? (isObsidian ? 'bg-amber-500/15 border-l-4 border-amber-400' : 'bg-amber-50 border-l-4 border-amber-600')
+                                      : (isObsidian ? 'hover:bg-white/5' : 'hover:bg-slate-50')
                                     }`}
                                 >
                                   {/* Left: Size & Scanned Tag Badge */}
-                                  <div className="flex items-center gap-2.5">
-                                    <span className={`text-sm font-black tracking-tight ${isObsidian ? 'text-white' : 'text-slate-900'}`}>
+                                  <div className="flex items-center gap-2.5 flex-wrap">
+                                    <span className={`text-base font-black tracking-tight ${isObsidian ? 'text-white' : 'text-slate-900'}`}>
                                       {sz.size} size
                                     </span>
 
                                     {isExactScannedPiece && (
-                                      <span className={`px-1.5 py-0.2 rounded text-[9px] font-black uppercase tracking-wider ${isObsidian ? 'bg-amber-500 text-black' : 'bg-slate-900 text-white'
+                                      <span className={`px-2 py-0.5 rounded text-[11px] font-black uppercase tracking-wider ${isObsidian ? 'bg-amber-400 text-black' : 'bg-slate-900 text-white'
                                         }`}>
                                         Scanned Tag
                                       </span>
@@ -2137,20 +2364,20 @@ export default function StaffStockCheckerPage({
                                       <button
                                         type="button"
                                         onClick={() => handleCopyBarcode(sz.barcode)}
-                                        className={`text-[10px] font-mono flex items-center gap-0.5 ml-1 cursor-pointer ${isObsidian ? 'text-neutral-400 hover:text-white' : 'text-slate-400 hover:text-slate-900'
+                                        className={`text-xs font-mono flex items-center gap-1 px-2 py-0.5 rounded-md cursor-pointer ${isObsidian ? 'bg-white/5 text-neutral-200 hover:text-white border border-white/10' : 'bg-slate-100 text-slate-700 hover:text-slate-900'
                                           }`}
                                         title={sz.barcodes?.length > 1 ? `Barcodes: ${sz.barcodes.join(', ')}` : 'Tap to copy barcode'}
                                       >
                                         <span>#{sz.barcode}</span>
                                         {sz.barcodes?.length > 1 && (
-                                          <span className="text-[9px] text-amber-500 font-sans">
+                                          <span className="text-[11px] text-amber-400 font-sans font-bold">
                                             (+{sz.barcodes.length - 1})
                                           </span>
                                         )}
                                         {copiedBarcode === sz.barcode ? (
-                                          <Check className="w-2.5 h-2.5 text-emerald-400" />
+                                          <Check className="w-3 h-3 text-emerald-400" />
                                         ) : (
-                                          <Copy className="w-2.5 h-2.5" />
+                                          <Copy className="w-3 h-3" />
                                         )}
                                       </button>
                                     )}
@@ -2162,41 +2389,41 @@ export default function StaffStockCheckerPage({
                                       <button
                                         type="button"
                                         onClick={() => setSelectedPendingSize(sz)}
-                                        className={`px-2 py-0.5 rounded-lg text-[10px] font-black flex items-center gap-1 shadow-sm transition-all active:scale-95 cursor-pointer ${isObsidian
-                                            ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30'
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-black flex items-center gap-1 shadow-sm transition-all active:scale-95 cursor-pointer ${isObsidian
+                                            ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/40'
                                             : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300'
                                           }`}
                                         title="Tap to see pending tag details for this size"
                                       >
-                                        <AlertTriangle className="w-3 h-3 text-amber-500 shrink-0" />
+                                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                                         <span>{sz.pendingTagsCount} in Pending Tag</span>
                                       </button>
                                     )}
-                                    <span className={`text-xs font-black ${sz.stock <= 0
-                                        ? (isObsidian ? 'text-neutral-500' : 'text-slate-400')
+                                    <span className={`px-2.5 py-1 rounded-xl text-sm font-black ${sz.stock <= 0
+                                        ? (isObsidian ? 'bg-white/5 text-neutral-400' : 'bg-slate-100 text-slate-500')
                                         : (sz.stock <= 2
-                                          ? (isObsidian ? 'text-amber-400' : 'text-amber-700')
-                                          : (isObsidian ? 'text-emerald-400' : 'text-emerald-700'))
+                                          ? (isObsidian ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30' : 'bg-amber-50 text-amber-800 border border-amber-200')
+                                          : (isObsidian ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'))
                                       }`}>
                                       {sz.stock} available
                                     </span>
                                     <button
                                       type="button"
                                       onClick={() => handleOpenThermalTag(sz.size, colorGroup.color)}
-                                      className={`p-1.5 rounded-lg border transition-all cursor-pointer ${isObsidian ? 'border-neutral-800 hover:bg-neutral-800 text-neutral-400 hover:text-white' : 'border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900'
+                                      className={`p-2 rounded-xl border transition-all cursor-pointer ${isObsidian ? 'border-white/15 bg-white/5 hover:bg-white/15 text-neutral-100 hover:text-white' : 'border-slate-200 hover:bg-slate-100 text-slate-600 hover:text-slate-900'
                                         }`}
                                       title={`Print replacement tag for ${sz.size}`}
                                     >
-                                      <Printer className="w-3 h-3" />
+                                      <Printer className="w-4 h-4" />
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => handleOpenReportDefect(sz.size, colorGroup.color)}
-                                      className={`p-1.5 rounded-lg border transition-all cursor-pointer ${isObsidian ? 'border-rose-900/60 hover:bg-rose-950/40 text-rose-400' : 'border-rose-200 hover:bg-rose-50 text-rose-600'
+                                      className={`p-2 rounded-xl border transition-all cursor-pointer ${isObsidian ? 'border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/25 text-rose-300' : 'border-rose-200 hover:bg-rose-50 text-rose-600'
                                         }`}
                                       title={`Report damage for ${sz.size}`}
                                     >
-                                      <ShieldAlert className="w-3 h-3" />
+                                      <ShieldAlert className="w-4 h-4" />
                                     </button>
                                   </div>
                                 </div>
@@ -2213,21 +2440,21 @@ export default function StaffStockCheckerPage({
 
             {/* --- Recent Searches / Floor Quick History --- */}
             {recentScans.length > 0 && (
-              <div className="pt-4 border-t space-y-2.5" style={{ borderColor: isObsidian ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)' }}>
+              <div className="pt-5 border-t space-y-3" style={{ borderColor: isObsidian ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.08)' }}>
                 <div className="flex items-center justify-between text-xs px-1">
-                  <span className={`font-bold uppercase tracking-wider ${isObsidian ? 'text-neutral-400' : 'text-slate-500'}`}>Recent Floor Checks</span>
+                  <span className={`font-extrabold uppercase tracking-wider ${isObsidian ? 'text-neutral-200' : 'text-slate-600'}`}>Recent Floor Checks</span>
                   <button
                     onClick={() => {
                       setRecentScans([]);
                       localStorage.removeItem(RECENT_SCANS_KEY);
                     }}
-                    className={`text-[10px] transition-colors cursor-pointer ${isObsidian ? 'text-neutral-500 hover:text-rose-400' : 'text-slate-400 hover:text-rose-600'}`}
+                    className={`text-xs font-semibold transition-colors cursor-pointer ${isObsidian ? 'text-neutral-300 hover:text-rose-400' : 'text-slate-500 hover:text-rose-600'}`}
                   >
                     Clear History
                   </button>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   {recentScans.map((item) => (
                     <button
                       key={item.articleNo}
@@ -2235,32 +2462,32 @@ export default function StaffStockCheckerPage({
                         setQuery(item.articleNo);
                         handleLookup(item.articleNo);
                       }}
-                      className={`w-full p-2.5 rounded-2xl border text-left flex items-center justify-between transition-all active:scale-98 cursor-pointer ${isObsidian
-                          ? 'bg-neutral-900/60 hover:bg-neutral-900 border-neutral-800 text-white'
+                      className={`w-full p-3.5 rounded-2xl border text-left flex items-center justify-between transition-all active:scale-98 cursor-pointer ${isObsidian
+                          ? 'bg-[#12151C] hover:bg-[#181C26] border-white/15 text-white'
                           : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-900 shadow-xs'
                         }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className={`p-1.5 rounded-lg shrink-0 ${isObsidian ? 'bg-neutral-800 text-amber-400' : 'bg-slate-100 text-amber-600'}`}>
-                          <Tag className="w-3.5 h-3.5" />
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className={`p-2 rounded-xl shrink-0 ${isObsidian ? 'bg-white/10 text-amber-300' : 'bg-slate-100 text-amber-600'}`}>
+                          <Tag className="w-4 h-4" />
                         </div>
                         <div className="truncate">
-                          <div className={`text-xs font-bold flex items-center gap-2 ${isObsidian ? 'text-white' : 'text-slate-900'}`}>
+                          <div className={`text-sm font-black flex items-center gap-2 ${isObsidian ? 'text-white' : 'text-slate-900'}`}>
                             <span>{item.articleNo}</span>
-                            {item.mrp && <span className={`font-normal ${isObsidian ? 'text-neutral-400' : 'text-slate-500'}`}>₹{item.mrp}</span>}
+                            {item.mrp && <span className={`text-xs font-bold ${isObsidian ? 'text-amber-300' : 'text-slate-600'}`}>₹{item.mrp}</span>}
                           </div>
-                          <div className={`text-[11px] truncate mt-0.5 ${isObsidian ? 'text-neutral-400' : 'text-slate-500'}`}>{item.itemName}</div>
+                          <div className={`text-xs font-medium truncate mt-0.5 ${isObsidian ? 'text-neutral-300' : 'text-slate-600'}`}>{item.itemName}</div>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className={`text-[11px] font-bold ${item.totalStock > 0
-                            ? (isObsidian ? 'text-emerald-400' : 'text-emerald-600')
-                            : (isObsidian ? 'text-rose-400' : 'text-rose-600')
+                        <span className={`text-xs font-extrabold ${item.totalStock > 0
+                            ? (isObsidian ? 'text-emerald-300' : 'text-emerald-600')
+                            : (isObsidian ? 'text-rose-300' : 'text-rose-600')
                           }`}>
                           {item.totalStock > 0 ? `${item.totalStock} in stock` : 'Out of stock'}
                         </span>
-                        <ChevronRight className={`w-3.5 h-3.5 ${isObsidian ? 'text-neutral-600' : 'text-slate-400'}`} />
+                        <ChevronRight className={`w-4 h-4 ${isObsidian ? 'text-neutral-400' : 'text-slate-400'}`} />
                       </div>
                     </button>
                   ))}
@@ -2328,11 +2555,11 @@ export default function StaffStockCheckerPage({
 
           {/* Camera Viewport with Dual Target Reticle */}
           <div className="relative flex-1 flex items-center justify-center overflow-hidden bg-black">
-            {/* Explicit width/height on scanner element to guarantee Html5Qrcode initialization */}
+            {/* Explicit width/height and video object-cover to guarantee clean Html5Qrcode camera feed */}
             <div
               id={scannerContainerId}
-              style={{ width: '100%', minHeight: '300px', maxHeight: '100%' }}
-              className="w-full max-w-md h-full object-cover"
+              style={{ width: '100%', minHeight: '320px', maxHeight: '100%' }}
+              className="w-full max-w-md h-full [&_video]:w-full [&_video]:h-full [&_video]:object-cover [&>#qr-shaded-region]:hidden"
             />
 
             {/* Target Reticle Overlay covering Barcode Lines & Printed Numbers beneath */}
@@ -2360,9 +2587,15 @@ export default function StaffStockCheckerPage({
               </div>
             </div>
 
+            {ocrFeedback && !cameraError && (
+              <div className="absolute inset-x-4 bottom-4 px-3 py-2 rounded-xl bg-amber-950/90 border border-amber-500/50 text-amber-200 text-xs font-bold text-center z-20">
+                {ocrFeedback}
+              </div>
+            )}
+
             {/* Camera Error Display with Fallback Buttons */}
             {cameraError && (
-              <div className="absolute inset-x-4 top-20 p-4 rounded-2xl bg-rose-950/95 border border-rose-500/50 text-[#231F1C] text-xs space-y-3 z-20 shadow-2xl">
+              <div className="absolute inset-x-4 top-20 p-4 rounded-2xl bg-rose-950/95 border border-rose-500/50 text-white text-xs space-y-3 z-20 shadow-2xl">
                 <div className="font-bold flex items-center gap-1.5 text-rose-300">
                   <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
                   <span>Camera Access Issue</span>
@@ -2858,7 +3091,7 @@ export default function StaffStockCheckerPage({
                   </div>
                   <p className={`font-mono text-xs font-bold break-all select-all ${isObsidian ? 'text-amber-400' : 'text-slate-900'
                     }`}>
-                    https://cobb-store.web.app/#stock
+                    {`${getPhoneLinkUrl()}/#stock`}
                   </p>
                 </div>
 

@@ -33,7 +33,7 @@ import {
 import { db } from '../utils/firebase';
 import { collection, addDoc, onSnapshot, query, orderBy, limit, serverTimestamp } from 'firebase/firestore';
 import axios from 'axios';
-import { resolveStoreDocId, getStoreMeta } from '../utils/storeTarget';
+import { getLockedStoreId } from '../utils/storeTarget';
 
 const PUNDRI_GOOGLE_REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew';
 const PUNDRI_MAPS_LINK = 'https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac';
@@ -49,9 +49,9 @@ export default function CustomerFeedbackPage({ onClose }) {
   const [targetStore, setTargetStore] = useState(() => {
     try {
       const search = new URLSearchParams(window.location.search);
-      return search.get('store') || search.get('storeId') || resolveStoreDocId();
+      return search.get('store') || search.get('storeId') || getLockedStoreId();
     } catch (e) {
-      return resolveStoreDocId();
+      return 'STORE_NIGDHU_002';
     }
   });
 
@@ -125,9 +125,15 @@ export default function CustomerFeedbackPage({ onClose }) {
     };
   }, []);
 
-  // Fallback: check local Cobb API if Firestore returned empty or offline
+  // Fallback: check local Cobb API if Firestore returned empty or offline (only on local/Electron PC)
   useEffect(() => {
-    if (realRatings.length === 0) {
+    const isLocalHost = typeof window !== 'undefined' && (
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1' ||
+      window.location.protocol === 'app:' ||
+      (typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron'))
+    );
+    if (isLocalHost && realRatings.length === 0) {
       axios.get('http://localhost:5000/api/ratings', { timeout: 2500 })
         .then(res => {
           if (res.data?.ratings && Array.isArray(res.data.ratings) && res.data.ratings.length > 0) {
@@ -577,8 +583,8 @@ export default function CustomerFeedbackPage({ onClose }) {
                   disabled={positiveRecorded}
                   className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-xl shadow-amber-500/25 transition-all transform active:scale-98 cursor-pointer disabled:opacity-75"
                 >
-                  <Star className="w-4 h-4 fill-slate-950" />
-                  <span>{positiveRecorded ? 'Thank You! Feedback Recorded ✅' : 'Submit 5★ Showroom Feedback'}</span>
+                  {positiveRecorded ? <CheckCircle className="w-4 h-4 fill-slate-950" /> : <Star className="w-4 h-4 fill-slate-950" />}
+                  <span>{positiveRecorded ? 'Thank You! Rating Saved for Cobb Nigdhu' : 'Submit 5-Star Rating to Cobb Nigdhu'}</span>
                 </button>
               )}
 
@@ -604,7 +610,7 @@ export default function CustomerFeedbackPage({ onClose }) {
                   <span>We Sincerely Apologize for Your Experience</span>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  We aim for 5-star perfection on every visit. Store Manager <strong>Parbhat Goyal</strong> will personally investigate your concern:
+                  We aim for 5-star perfection on every visit. <strong>{targetStore === 'DEMO_STORE_001' ? 'Store Manager Parbhat Goyal' : 'Cobb Nigdhu Management'}</strong> will personally investigate your concern:
                 </p>
               </div>
 
@@ -780,7 +786,7 @@ export default function CustomerFeedbackPage({ onClose }) {
 
         {/* Store Footer */}
         <footer className="text-center py-2 text-slate-500 text-xs space-y-1">
-          <p>© {new Date().getFullYear()} {getStoreMeta(targetStore).name}</p>
+          <p>© {new Date().getFullYear()} Cobb Apparels — {targetStore === 'DEMO_STORE_001' ? 'Pundri Flagship Store' : 'Nigdhu Showroom'}</p>
           <p className="text-[11px]">
             Store Hours: 10:00 AM – 9:00 PM Daily • Helpline: +91 91381 22820
           </p>

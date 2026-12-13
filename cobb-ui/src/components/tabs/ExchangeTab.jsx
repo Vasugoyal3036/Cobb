@@ -54,8 +54,10 @@ export default function ExchangeTab(props) {
   const [selectedTimeframe, setSelectedTimeframe] = useState('month'); // 'today' | 'month'
 
   // Store Address & Google Review Link Configuration (Persisted in localStorage)
-  const [storeAddress, setStoreAddress] = useState(() => localStorage.getItem('cobb_store_address') || 'Cobb Apparels, Fatehpur Road, Pundri');
-  const [storeMapLink, setStoreMapLink] = useState(() => localStorage.getItem('cobb_store_map') || 'https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac');
+  const activeStore = props.activeStore || (typeof localStorage !== 'undefined' ? localStorage.getItem('cobb_active_store') : '') || 'STORE_NIGDHU_002';
+  const defaultAddr = activeStore === 'DEMO_STORE_001' ? 'Cobb Apparels, Fatehpur Road, Pundri' : 'Cobb Apparels, Opp Gurudwara, Nigdhu';
+  const [storeAddress, setStoreAddress] = useState(() => localStorage.getItem('cobb_store_address') || defaultAddr);
+  const [storeMapLink, setStoreMapLink] = useState(() => localStorage.getItem('cobb_store_map') || (activeStore === 'DEMO_STORE_001' ? 'https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac' : 'Opp Gurudwara, Nigdhu'));
   const [googleReviewLink, setGoogleReviewLink] = useState(() => localStorage.getItem('cobb_store_review') || 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew');
   const [showLinkSettings, setShowLinkSettings] = useState(false);
 
@@ -142,8 +144,9 @@ export default function ExchangeTab(props) {
       settlementLine = `✅ *EVEN EXCHANGE:* ₹0 Difference`;
     }
 
+    const slipTitle = activeStore === 'DEMO_STORE_001' ? 'COBB ITALY (PUNDRI)' : 'COBB ITALY (NIGDHU)';
     return (
-      `🛍️ *COBB ITALY (PUNDRI) — OFFICIAL EXCHANGE SLIP*\n` +
+      `🛍️ *${slipTitle} — OFFICIAL EXCHANGE SLIP*\n` +
       `━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `Dear *${custName}*,\n` +
       `Your product exchange has been processed successfully! ✨\n\n` +
@@ -642,7 +645,7 @@ export default function ExchangeTab(props) {
                           type="text"
                           value={storeAddress}
                           onChange={(e) => handleUpdateStoreAddress(e.target.value)}
-                          placeholder="e.g. Cobb Apparels, Fatehpur Road, Pundri"
+                          placeholder="e.g. Cobb Apparels, Opp Gurudwara, Nigdhu"
                           className="w-full p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-medium text-slate-900 dark:text-white focus:ring-1 focus:ring-amber-500 focus:outline-none"
                         />
                       </div>

@@ -4,7 +4,6 @@ const fs = require('fs');
 const path = require('path');
 const { sql } = require('../db');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
-const { resolveStoreIdentity } = require('../store_identity');
 require('dotenv').config();
 
 const HOLDS_FILE = path.join(__dirname, '..', 'holds.json');
@@ -282,7 +281,9 @@ async function handleRetailIntent(queryText) {
         let audience = 'Store Walk-ins & VIPs';
         let draftMsg = '';
 
-        const { storeName: sName, storeLocation: sLoc } = resolveStoreIdentity();
+        const sName = process.env.STORE_NAME || 'Cobb Nigdhu';
+        const sLoc = process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu';
+
         if (isDormant) {
             campaignType = 'Dormant Customer Win-Back';
             audience = 'Customers Inactive for 60+ Days';
@@ -541,7 +542,8 @@ async function handleRetailIntent(queryText) {
         const topSizes = Object.entries(sizeMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
         const topColors = Object.entries(colorMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
 
-        let answer = `You currently have **${totalUnits.toLocaleString('en-IN')} units** of **${sleeveLabel} ${isShirtOnly ? 'Shirts' : isTShirt ? 'T-Shirts' : 'Apparel'}** in stock at ${resolveStoreIdentity().storeName}.\n\n`;
+        const storeTitle = process.env.STORE_NAME || 'Cobb Nigdhu';
+        let answer = `You currently have **${totalUnits.toLocaleString('en-IN')} units** of **${sleeveLabel} ${isShirtOnly ? 'Shirts' : isTShirt ? 'T-Shirts' : 'Apparel'}** in stock at ${storeTitle}.\n\n`;
 
         if (topCategories.length > 0) {
             answer += `### 📦 Category Breakdown:\n`;
@@ -728,7 +730,8 @@ async function handleRetailIntent(queryText) {
 
         const aov = today.BillCount > 0 ? Math.round(today.TotalSales / today.BillCount) : 0;
 
-        let answer = `Here is the live store performance at ${resolveStoreIdentity().storeName}:\n\n`;
+        const storeTitlePerf = process.env.STORE_NAME || 'Cobb Nigdhu';
+        let answer = `Here is the live store performance at ${storeTitlePerf}:\n\n`;
         answer += `- 💰 **Today's Total Sales:** **${formatINR(today.TotalSales)}** across **${today.BillCount} bills** (AOV: ${formatINR(aov)}).\n`;
         answer += `- 💵 **Cash in Register:** ${formatINR(today.CashAmount)}\n`;
         answer += `- 📱 **UPI / QR Payments:** ${formatINR(today.UPIAmount)}\n`;
@@ -809,7 +812,8 @@ async function handleRetailIntent(queryText) {
             const rows = sizeRes.recordset || [];
             const totalInSize = rows.reduce((s, r) => s + r.InStock, 0);
 
-            let answer = `Found **${totalInSize} units** in **Size ${targetSize} ${catLabel}** currently available in stock at ${resolveStoreIdentity().storeName}.\n\n`;
+            const storeTitleSize = process.env.STORE_NAME || 'Cobb Nigdhu';
+            let answer = `Found **${totalInSize} units** in **Size ${targetSize} ${catLabel}** currently available in stock at ${storeTitleSize}.\n\n`;
 
             if (rows.length > 0) {
                 answer += `### 👔 Available Articles in Size ${targetSize}:\n`;
@@ -1062,8 +1066,9 @@ async function handleRetailIntent(queryText) {
                     const lifetimeSpend = cust.LifetimeSpend ? formatINR(cust.LifetimeSpend) : '₹0';
                     const lastVisitDate = cust.LastVisit ? new Date(cust.LastVisit).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Never';
 
+                    const fallbackCity = process.env.STORE_CITY || 'Nigdhu';
                     let answer = `👤 **Customer Profile: ${cust.CustomerName}**\n\n`;
-                    answer += `📱 **Phone:** \`${cust.Mobile || 'Not provided'}\` | 📍 **City:** ${cust.City || 'Pundri'}\n`;
+                    answer += `📱 **Phone:** \`${cust.Mobile || 'Not provided'}\` | 📍 **City:** ${cust.City || fallbackCity}\n`;
                     answer += `💎 **Total Lifetime Spend:** **${lifetimeSpend}** across **${cust.TotalBills || 0} visits**\n`;
                     answer += `🕒 **Last Visit:** **${lastVisitDate}**\n\n`;
 
@@ -1403,7 +1408,7 @@ async function handleRetailIntent(queryText) {
                     items.forEach(it => {
                         answer += `- **${it.ItemName}** (${it.ArticleNo}, Size: **${it.Size}**) — **${it.Qty} pc** @ ${formatINR(it.Price)} (SKU: \`${it.SKU}\`)\n`;
                     });
-                    answer += `\n📋 **Next Action:** Click **Speed Billing POS / Returns** below to select the article and process the return, replacement, or issue a Credit Note.`;
+                    answer += `\n📋 **Next Action:** Open **Product Exchanges / Live Bills** below to verify the article and process the return, replacement, or Credit Note.`;
 
                     return {
                         answer,
@@ -1419,7 +1424,7 @@ async function handleRetailIntent(queryText) {
                             rows: items.map(it => [it.ArticleNo, it.ItemName || '-', it.Size, `${it.Qty} pc`, formatINR(it.Price)])
                         },
                         actions: [
-                            { type: 'NAVIGATE', tab: 'dashboard', label: '⚡ Open Speed Billing POS / Returns' }
+                            { type: 'NAVIGATE', tab: 'returns', label: '🔄 Open Product Exchanges' }
                         ],
                         chips: [
                             { label: "📜 Store Return Policy", query: "what is the return and exchange policy" },
@@ -1432,7 +1437,7 @@ async function handleRetailIntent(queryText) {
             // General Return & Exchange SOP & Policy
             let answer = `🔄 **Cobb Store Return & Exchange SOP & Policy**\n\n`;
             answer += `Follow these standard steps to process a return or exchange at the POS counter:\n\n`;
-            answer += `1. **Locate Invoice:** Open **Speed Billing POS / Returns** and enter the **Bill Number** (e.g. \`STST27-00764\`) or the customer's **10-digit phone number**.\n`;
+            answer += `1. **Locate Invoice:** Open **Transactions & Bills / Exchanges** and enter the **Bill Number** (e.g. \`STST27-00764\`) or the customer's **10-digit phone number**.\n`;
             answer += `2. **Verify Article & Tags:** Verify the physical garment has original barcode tags attached, is unworn, and was purchased within the **14-day window**.\n`;
             answer += `3. **Scan Replacement or Credit Note:**\n`;
             answer += `   - **Even Exchange:** Scan new replacement article of equal or higher value.\n`;
@@ -1450,7 +1455,7 @@ async function handleRetailIntent(queryText) {
                     { label: 'Customer WA Slip', value: 'Disabled', color: 'slate' }
                 ],
                 actions: [
-                    { type: 'NAVIGATE', tab: 'dashboard', label: '⚡ Open Speed Billing POS / Returns' }
+                    { type: 'NAVIGATE', tab: 'returns', label: '🔄 Open Product Exchanges' }
                 ],
                 chips: [
                     { label: "🔍 Search Bill STST27-00764", query: "return bill STST27-00764" },
@@ -1790,7 +1795,9 @@ router.post('/', async (req, res) => {
                     model = genAI.getGenerativeModel({ model: 'gemini-3.5-flash' });
                 }
 
-                const systemPrompt = `You are Cobb Retail AI Copilot, an elite fashion retail and store operations intelligence agent for "Cobb Italy" retail store (Pundri, Haryana).
+                const storeNamePrompt = process.env.STORE_NAME || 'Cobb Nigdhu';
+                const storeCityPrompt = process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu, Haryana';
+                const systemPrompt = `You are Cobb Retail AI Copilot, an elite fashion retail and store operations intelligence agent for "${storeNamePrompt}" retail store (${storeCityPrompt}).
 You can answer ANY question: live stock inquiries, sales analysis, customer buying trends, fashion styling advice, bundle offers, marketing campaigns, or general business questions.
 
 LIVE DATABASE SCHEMA (Microsoft SQL Server):

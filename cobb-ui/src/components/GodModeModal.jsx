@@ -23,7 +23,7 @@ const HYPE_QUOTES = [
   "🎯 Barcode scanner laser now firing in 4K Ultra HD! Zero scan delays detected!",
   "☕ Pocket Khata alert: All tea & samosa orders today are officially 100% tax deductible!",
   "🚀 Store momentum at MAXIMUM OVERDRIVE! Simran and floor team just entered Super Saiyan mode!",
-  "👑 Pundri Overlord Status Confirmed: Every walk-in is legally required to leave with at least 2 shopping bags!"
+  "👑 Store Overlord Status Confirmed: Every walk-in is legally required to leave with at least 2 shopping bags!"
 ];
 
 export default function GodModeModal({
@@ -300,7 +300,7 @@ export default function GodModeModal({
           </div>
 
           <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white mt-1">
-            COBB PUNDRI COMMANDER
+            COBB STORE COMMANDER
           </h2>
           <p className="text-xs sm:text-sm text-amber-200/90 font-medium mt-1">
             All limits lifted. Floor momentum set to maximum frequency.

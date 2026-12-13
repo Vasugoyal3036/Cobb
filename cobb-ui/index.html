@@ -26,8 +26,12 @@
                       window.location.hash.includes('stock') ||
                       window.location.hash.includes('checker');
 
-        // Dynamically provide dedicated PWA manifest for Staff Stock Checker vs POS CRM with cache buster
-        var manifestHref = isStock ? '/manifest-stock.json?v=20261115_COBB' : '/manifest.json?v=20261115_COBB';
+        var isNigdhuHost = (window.location.hostname || '').toLowerCase().includes('nigdhu');
+
+        // Dynamically provide dedicated PWA manifest per store domain & Staff Stock Checker vs POS CRM
+        var manifestHref = isNigdhuHost
+          ? (isStock ? '/manifest-nigdhu-stock.json?v=20261202_NIGDHU' : '/manifest-nigdhu.json?v=20261202_NIGDHU')
+          : (isStock ? '/manifest-stock.json?v=20261115_COBB' : '/manifest.json?v=20261115_COBB');
         var link = document.createElement('link');
         link.rel = 'manifest';
         link.id = 'app-manifest-link';
@@ -35,7 +39,9 @@
         document.head.appendChild(link);
 
         if (isStock) {
-          document.title = 'Cobb Stock Checker | Floor Staff';
+          document.title = isNigdhuHost ? 'Cobb Nigdhu Stock Checker | Floor Staff' : 'Cobb Stock Checker | Floor Staff';
+        } else if (isNigdhuHost) {
+          document.title = 'COBB NIGDHU | Showroom POS';
         }
       })();
     </script>

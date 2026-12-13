@@ -2,7 +2,7 @@ import axios from 'axios';
 import { db, authPromise } from './firebase';
 import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 
-export const DEFAULT_SALESMEN = ['Vikas', 'Pawan', 'Simran', 'Akhil'];
+export const DEFAULT_SALESMEN = [];
 export const DEFAULT_RATE_PER_CUP = 10; // Rs 10 / cup
 
 export const getLocalTodayDate = () => {

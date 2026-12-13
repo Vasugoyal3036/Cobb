@@ -3,7 +3,6 @@ const router = express.Router();
 const fs = require('fs');
 const path = require('path');
 const { sql } = require('../db');
-const { resolveStoreIdentity } = require('../store_identity');
 
 const CONFIG_FILE = path.join(__dirname, '..', 'staff_config.json');
 const DAILY_DATA_FILE = path.join(__dirname, '..', 'staff_daily_history.json');
@@ -28,7 +27,7 @@ function loadStaffConfig() {
                 printerConfig: {
                     paperWidth: "80mm",
                     storeName: "COBB APPARELS",
-                    address: resolveStoreIdentity().storeLocation,
+                    address: process.env.STORE_LOCATION || "Opp Gurudwara, Nigdhu",
                     phone: "+91 91381 22820",
                     gstin: "06AABCC1234F1Z5",
                     footerNote: "Thank you for shopping at Cobb! Exchanges accepted within 7 days with tag intact."

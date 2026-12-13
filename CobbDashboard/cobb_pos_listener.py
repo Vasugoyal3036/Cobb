@@ -30,13 +30,29 @@ def get_lock():
         return False
 
 # Configuration
-STORE_ADDRESS = "Cobb Apparels, Fatehpur Road, Pundri"
-LOCATION_LINK = "https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac"
-DIRECT_REVIEW_LINK = "https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew"
-INSTAGRAM_LINK = "https://www.instagram.com/cobbpundri"
-FACEBOOK_LINK = "https://www.facebook.com/share/14ra4KrNJa3/"
+try:
+    _env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')
+    if os.path.exists(_env_path):
+        with open(_env_path, 'r', encoding='utf-8') as _ef:
+            for _line in _ef:
+                _line = _line.strip()
+                if _line and not _line.startswith('#') and '=' in _line:
+                    _k, _v = _line.split('=', 1)
+                    _k = _k.strip()
+                    _v = _v.strip().strip('"').strip("'")
+                    if _k and _k not in os.environ:
+                        os.environ[_k] = _v
+except Exception:
+    pass
+
+STORE_NAME = os.getenv("STORE_NAME", "Cobb Nigdhu")
+STORE_ADDRESS = os.getenv("STORE_LOCATION", "Opp Gurudwara, Nigdhu")
+LOCATION_LINK = os.getenv("LOCATION_LINK", "https://maps.google.com/?q=Cobb+Nigdhu")
+DIRECT_REVIEW_LINK = os.getenv("DIRECT_REVIEW_LINK", "")
+INSTAGRAM_LINK = os.getenv("INSTAGRAM_LINK", "https://www.instagram.com/cobb_apparels")
+FACEBOOK_LINK = os.getenv("FACEBOOK_LINK", "")
 MEDIA_FILE = "WhatsApp Image 2026-08-14 at 20.35.17.jpeg"
-WHATSAPP_SERVER_URL = "http://localhost:3000/send"
+WHATSAPP_SERVER_URL = os.getenv("WHATSAPP_GATEWAY_URL", "http://localhost:3000/send")
 SENT_BILLS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sent_bills.txt")
 SENT_EOD_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sent_eod_date.txt")
 DISPATCHES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "automation_dispatches.json")
@@ -200,10 +216,10 @@ def send_daily_closing_digest(cursor, target_date=None, label_suffix=""):
         closing_tag = label_suffix if label_suffix else (" (9:30 PM Closing)" if not target_date else "")
 
         msg = (
-            f"📊 *COBB PUNDRI — STORE CLOSING DIGEST*\n"
+            f"📊 *{STORE_NAME.upper()} — STORE CLOSING DIGEST*\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"📅 *Date:* {date_display}{closing_tag}\n"
-            f"🏪 *Store:* Cobb Apparels, Fatehpur Road, Pundri\n\n"
+            f"🏪 *Store:* {STORE_NAME}, {STORE_ADDRESS}\n\n"
             f"💰 *SALES PERFORMANCE:*\n"
             f"• Total Net Sales: *₹{gross_sales:,}*\n"
             f"• Total Bills Processed: *{bill_count} Bills*\n"
@@ -476,10 +492,12 @@ def get_db_connection():
             selected_driver = d
             break
 
+    db_server = os.getenv("DB_SERVER", r"localhost\SQLEXPRESS")
+    db_name = os.getenv("DB_NAME", "RPD_AVATAR01_NEW_TS_POS")
     conn_str = (
         f"Driver={{{selected_driver}}};"
-        r"Server=DESKTOP-88CLSMJ\SQLEXPRESS;"
-        "Database=RPD_AVATAR01_NEW_ST_POS;"
+        f"Server={db_server};"
+        f"Database={db_name};"
         "Trusted_Connection=yes;"
     )
     if '18' in selected_driver:
@@ -495,23 +513,23 @@ def send_whatsapp_message(phone_number, customer_name, dedupe_key=None, amount=N
 
     display_mobile = clean_phone[-10:] if len(clean_phone) >= 10 else clean_phone
     cust_name = str(customer_name or 'Valued Customer').strip()
+    bill_display = str(bill_no or 'Counter').strip()
+    try:
+        amt_val = int(round(float(amount))) if amount is not None else 0
+    except Exception:
+        amt_val = 0
+    amount_text = f"₹{amt_val:,}" if amt_val > 0 else "Paid at Counter"
 
     message_text = (
-        f"🛍️ *COBB ITALY (PUNDRI) — DIGITAL RECEIPT*\n"
+        f"✨ *COBB APPARELS — NIGDHU SHOWROOM* ✨\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"👤 *Customer:* *{cust_name}* (📱 *{display_mobile}*)\n"
-        f"━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"Dear *{cust_name}*,\n"
-        f"Thank you for shopping at *Cobb Apparels (Pundri)* today! We truly appreciate your visit and hope you loved our latest collection. ✨\n\n"
-        f"-----------------------------------\n"
-        f"📍 *Store Location:*\n{LOCATION_LINK}\n"
-        f"-----------------------------------\n\n"
-        f"Stay connected with our latest drops:\n"
-        f"📸 *Instagram:* {INSTAGRAM_LINK}\n"
-        f"👍 *Facebook:* {FACEBOOK_LINK}\n\n"
+        f"Hello *{cust_name}* Ji 🙏\n"
+        f"Thank you for visiting *Cobb Nigdhu*!\n\n"
+        f"📍 *Showroom:* {STORE_ADDRESS}\n"
+        f"📞 *Store Helpline:* +91 91381 22820\n\n"
+        f"Looking forward to styling you again soon! 👔\n"
         f"Warm Regards,\n"
-        f"*Parbhat Goyal*\n"
-        f"Cobb Apparels (Pundri)"
+        f"*Pardeep Goyal*"
     )
 
     payload = {
@@ -604,8 +622,9 @@ def send_exchange_whatsapp_slip(phone_number, customer_name, bill_no, bill_time,
     else:
         settlement_line = "✅ *EVEN EXCHANGE:* ₹0 Difference"
 
+    review_section = f"\n\n⭐ *Rate Your Experience:*\n{DIRECT_REVIEW_LINK}" if DIRECT_REVIEW_LINK else ""
     message_text = (
-        f"🛍️ *COBB ITALY (PUNDRI) — OFFICIAL EXCHANGE SLIP*\n"
+        f"🛍️ *COBB APPARELS (NIGDHU) — OFFICIAL EXCHANGE SLIP*\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
         f"{settlement_line}\n"
         f"👤 *Customer:* *{cust_name}* (📱 *{display_mobile}*)\n"
@@ -623,9 +642,7 @@ def send_exchange_whatsapp_slip(phone_number, customer_name, bill_no, bill_time,
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
         f"📍 *Store Address:*\n"
         f"{STORE_ADDRESS}\n"
-        f"🗺️ Store Map: {LOCATION_LINK}\n\n"
-        f"⭐ *Rate Your Experience & Leave Us a Google Review:*\n"
-        f"{DIRECT_REVIEW_LINK}\n"
+        f"🗺️ Store Map: {LOCATION_LINK}{review_section}\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━"
     )
 

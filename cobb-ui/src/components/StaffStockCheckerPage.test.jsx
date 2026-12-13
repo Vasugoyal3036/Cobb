@@ -192,7 +192,7 @@ describe('StaffStockCheckerPage [Floor Mobile Stock Checker]', () => {
     fireEvent.click(shortcutBtns[0]);
 
     expect(screen.getByText(/Add Stock Checker to Home Screen/i)).toBeDefined();
-    expect(screen.getByText(/https:\/\/cobb-store.web.app\/#stock/i)).toBeDefined();
+    expect(screen.getByText(/https:\/\/cobb-(store|nigdhu)\.web\.app\/#stock/i)).toBeDefined();
     expect(screen.getByText(/Google Chrome \(Android\)/i)).toBeDefined();
   });
 
@@ -602,50 +602,15 @@ describe('StaffStockCheckerPage [Floor Mobile Stock Checker]', () => {
     });
   });
 
-  it('opens Thermal Tag modal when clicking Print Tag and Report Defect modal without ReferenceError', async () => {
-    const samplePayload = {
-      success: true,
-      articleNo: 'FSRE4214',
-      itemName: 'SHIRTS FULL SL',
-      sectionName: 'MENSWEAR',
-      mrp: 2699,
-      totalStock: 3,
-      matchedColor: 'BLACK',
-      matchedSize: '40',
-      matchedBarcode: '0080727762',
-      colors: [
-        {
-          color: 'BLACK',
-          totalStock: 3,
-          sizes: [{ size: '40', stock: 3, barcode: '0080727762' }]
-        }
-      ]
-    };
-    axios.get.mockResolvedValue({ data: samplePayload });
+  it('keeps photo barcode mount container in DOM and shows clear fallback when camera API is unavailable', async () => {
+    const { container } = render(<StaffStockCheckerPage onClose={vi.fn()} />);
 
-    render(<StaffStockCheckerPage API_BASE="http://localhost:5000" onClose={vi.fn()} />);
+    expect(container.querySelector('#staff-file-scanner-hidden')).not.toBeNull();
 
-    // Quick Print Tag button works even before search
-    const printTagBtns = screen.getAllByRole('button', { name: /Print Tag/i });
-    fireEvent.click(printTagBtns[0]);
-    await waitFor(() => {
-      expect(screen.getByText(/Thermal Garment Tag Studio/i)).toBeDefined();
-    }, { timeout: 4000 });
-
-    // Close modal if needed or perform lookup and test Report Damage button
-    const input = screen.getByPlaceholderText(/Enter barcode or article no/i);
-    fireEvent.change(input, { target: { value: '0080727762' } });
-    fireEvent.click(screen.getByRole('button', { name: /find/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Open Camera Scanner/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('SHIRTS FULL SL')).toBeDefined();
+      expect(screen.getByText(/Camera Access Issue/i)).toBeDefined();
     });
-
-    const reportDamageBtn = screen.getAllByRole('button', { name: /Report Damage/i })[0];
-    fireEvent.click(reportDamageBtn);
-
-    await waitFor(() => {
-      expect(screen.getByText(/Report Defective \/ Damaged Garment/i)).toBeDefined();
-    }, { timeout: 4000 });
   });
 });

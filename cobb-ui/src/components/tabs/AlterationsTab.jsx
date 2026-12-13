@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { collection, query, orderBy, onSnapshot, doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../../utils/firebase';
+import { resolveStoreDocId } from '../../utils/storeTarget';
 import AlterationSlipModal from '../AlterationSlipModal';
 
 export default function AlterationsTab({
@@ -67,7 +68,7 @@ export default function AlterationsTab({
   const fetchAlterations = useCallback(async () => {
     setLoading(true);
     let loadedFromApi = false;
-    const targetStore = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+    const targetStore = resolveStoreDocId(activeStore);
 
     // Safety fallback to clear loading spinner
     const timer = setTimeout(() => setLoading(false), 2500);
@@ -239,7 +240,7 @@ export default function AlterationsTab({
       // 2. Update Firestore
       if (db) {
         try {
-          const targetStore = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+          const targetStore = resolveStoreDocId(activeStore);
           const docRef = doc(db, `stores/${targetStore}/alterations`, slipId);
           await updateDoc(docRef, { 
             status: newStatus,
@@ -272,7 +273,7 @@ export default function AlterationsTab({
 
       if (db) {
         try {
-          const targetStore = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? 'DEMO_STORE_001' : activeStore;
+          const targetStore = resolveStoreDocId(activeStore);
           const docRef = doc(db, `stores/${targetStore}/alterations`, slipId);
           await deleteDoc(docRef);
         } catch (fsErr) {
@@ -298,10 +299,10 @@ export default function AlterationsTab({
   // WhatsApp Alert dispatch for customer pickup
   const handleSendWhatsAppNotification = (slip) => {
     const cleanPhone = (slip.phone || '').replace(/[^0-9]/g, '');
-    const message = `Greetings from *Cobb Garments, Pundri*! ✂️\n\n` +
+    const message = `Greetings from *Cobb Garments, Nigdhu*! ✂️\n\n` +
       `Dear *${slip.customerName}*,\n` +
       `Your alteration job for *${slip.category}* (Token *#${slip.tokenNumber || slip.id}*) is now *READY FOR PICKUP*! 🎉\n\n` +
-      `📍 *Store:* Cobb Italy, Pundri\n` +
+      `📍 *Store:* Cobb Italy, Nigdhu\n` +
       `Please bring your token slip or show this message at the counter.\n\n` +
       `Thank you for choosing Cobb! 😊`;
 
@@ -725,7 +726,7 @@ export default function AlterationsTab({
                       {/* Assigned Tailor */}
                       <td className="px-5 py-3.5 whitespace-nowrap">
                         <span className="font-semibold text-slate-700 dark:text-slate-300 text-xs">
-                          {slip.tailorName || 'Akshat Goyal'}
+                          {slip.tailorName || (activeStore === 'DEMO_STORE_001' ? 'Akshat Goyal' : 'Master Tailor')}
                         </span>
                         <div className="text-[10px] text-slate-400">Cobb Master Tailor</div>
                       </td>
