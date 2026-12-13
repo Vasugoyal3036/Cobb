@@ -1759,11 +1759,42 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // 1. F3: Handheld Gun Barcode Scanner Pop-up Modal (Toggle)
-      if ((e.key === 'F3' || e.code === 'F3') && !e.shiftKey && !e.ctrlKey && !e.altKey) {
-        e.preventDefault();
-        setShowGunScannerModal(prev => !prev);
-        return;
+      // 1. Function-key Counter Speed Shortcuts (F2 Bills, F3 Scanner, F4 Pending Tags, F6 IBT, F8 Sync, F9 Hub)
+      if (!e.shiftKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'F2' || e.code === 'F2') {
+          e.preventDefault();
+          setActiveTab('live');
+          return;
+        }
+        if (e.key === 'F3' || e.code === 'F3') {
+          e.preventDefault();
+          setShowGunScannerModal(prev => !prev);
+          return;
+        }
+        if (e.key === 'F4' || e.code === 'F4') {
+          e.preventDefault();
+          setActiveTab('pending_tags');
+          return;
+        }
+        if (e.key === 'F6' || e.code === 'F6') {
+          e.preventDefault();
+          setActiveTab('ibt');
+          return;
+        }
+        if (e.key === 'F8' || e.code === 'F8') {
+          e.preventDefault();
+          forceSyncOverviewAndBills();
+          return;
+        }
+        if (e.key === 'F9' || e.code === 'F9') {
+          e.preventDefault();
+          setActiveTab('owner_hub');
+          return;
+        }
+        if (e.key === 'Escape') {
+          setShowGunScannerModal(false);
+          setShowReconModal(false);
+        }
       }
 
       // 3. Ctrl+S / Cmd+S: Gun Barcode Scanner (Focus or Open Modal)

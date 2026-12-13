@@ -161,6 +161,58 @@ export function groupTransfersByDirectionAndCategory(items = [], { pundriId = 'D
 }
 
 /**
+ * Computes active inter-branch net balance between Pundri and Nigdhu.
+ */
+export function computeIbtNetBalance(items = [], { pundriId = 'DEMO_STORE_001', nigdhuId = 'STORE_NIGDHU_002' } = {}) {
+  const grouped = groupTransfersByDirectionAndCategory(items, { pundriId, nigdhuId });
+  const pundriToNigdhuQty = grouped.pundri_to_nigdhu.totalQty;
+  const pundriToNigdhuMrp = grouped.pundri_to_nigdhu.totalMrp;
+  const nigdhuToPundriQty = grouped.nigdhu_to_pundri.totalQty;
+  const nigdhuToPundriMrp = grouped.nigdhu_to_pundri.totalMrp;
+  const netQty = pundriToNigdhuQty - nigdhuToPundriQty;
+  const netMrp = pundriToNigdhuMrp - nigdhuToPundriMrp;
+
+  let summaryLabel = 'Both branches balanced (0 net pcs)';
+  if (netQty > 0) {
+    summaryLabel = `Nigdhu holds +${netQty} pcs from Pundri`;
+  } else if (netQty < 0) {
+    summaryLabel = `Pundri holds +${Math.abs(netQty)} pcs from Nigdhu`;
+  }
+
+  return {
+    pundriToNigdhuQty,
+    pundriToNigdhuMrp,
+    nigdhuToPundriQty,
+    nigdhuToPundriMrp,
+    netQty,
+    netMrp,
+    summaryLabel
+  };
+}
+
+/**
+ * Formats a concise WhatsApp Challan summary for a direction's grouped transfers.
+ */
+export function buildDirectionChallanText(section) {
+  if (!section || !section.items || section.items.length === 0) return '';
+  const lines = [
+    `*COBB INTER-BRANCH CHALLAN*`,
+    `Route: *${section.label}*`,
+    `Total: *${section.totalQty} pcs*${section.totalMrp > 0 ? ` • MRP ₹${section.totalMrp.toLocaleString('en-IN')}` : ''}`,
+    ``
+  ];
+  for (const cat of (section.categories || [])) {
+    lines.push(`*${cat.category}* (${cat.totalQty} pcs)`);
+    for (const sub of (cat.subGroups || [])) {
+      const colorText = (sub.colors || []).map(c => `${c.color}: ${c.totalQty}`).join(', ');
+      lines.push(`  • ${sub.name} — ${sub.totalQty} pcs${colorText ? ` (${colorText})` : ''}`);
+    }
+  }
+  lines.push(``, `_Generated from Cobb Showroom Command Center_`);
+  return lines.join('\n');
+}
+
+/**
  * Loads a branch's normalized inventory catalog from Firestore with a 2-minute TTL cache.
  */
 export async function getBranchCatalog(storeId, options = {}) {

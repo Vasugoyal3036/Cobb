@@ -4,7 +4,9 @@ import {
   computeRebalancingSuggestions,
   findSisterBranchMatches,
   resolveTransferCategory,
-  groupTransfersByDirectionAndCategory
+  groupTransfersByDirectionAndCategory,
+  computeIbtNetBalance,
+  buildDirectionChallanText
 } from './branchCatalog';
 
 describe('branchCatalog rebalancing & sister-branch matching', () => {
@@ -151,5 +153,25 @@ describe('branchCatalog rebalancing & sister-branch matching', () => {
     expect(grouped.nigdhu_to_pundri.categories[0].category).toBe('Trousers & Chinos');
     expect(grouped.nigdhu_to_pundri.categories[0].subGroups[0].colors[0].color).toBe('Charcoal');
     expect(grouped.other.totalQty).toBe(0);
+  });
+
+  it('computes net balance between Pundri & Nigdhu and formats WhatsApp challan text', () => {
+    const transfers = [
+      { id: '1', from: 'DEMO_STORE_001', to: 'STORE_NIGDHU_002', category: 'Shirts', itemName: 'Casual Full Sl', color: 'White', qty: 4, mrp: 2000 },
+      { id: '2', from: 'STORE_NIGDHU_002', to: 'DEMO_STORE_001', category: 'Shirts', itemName: 'Formal Full Sl', color: 'Blue', qty: 1, mrp: 2500 }
+    ];
+
+    const balance = computeIbtNetBalance(transfers);
+    expect(balance.pundriToNigdhuQty).toBe(4);
+    expect(balance.nigdhuToPundriQty).toBe(1);
+    expect(balance.netQty).toBe(3);
+    expect(balance.netMrp).toBe(8000 - 2500);
+    expect(balance.summaryLabel).toBe('Nigdhu holds +3 pcs from Pundri');
+
+    const grouped = groupTransfersByDirectionAndCategory(transfers);
+    const challan = buildDirectionChallanText(grouped.pundri_to_nigdhu);
+    expect(challan).toContain('COBB INTER-BRANCH CHALLAN');
+    expect(challan).toContain('Pundri → Nigdhu');
+    expect(challan).toContain('Casual Full Sl — 4 pcs (White: 4)');
   });
 });

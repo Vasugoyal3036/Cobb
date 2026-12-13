@@ -43,7 +43,9 @@ import {
   computeRebalancingSuggestions,
   extractCatalogItems as extractItems,
   resolveTransferCategory,
-  groupTransfersByDirectionAndCategory
+  groupTransfersByDirectionAndCategory,
+  computeIbtNetBalance,
+  buildDirectionChallanText
 } from '../../utils/branchCatalog';
 
 export function normalizeIbtBarcode(code) {
@@ -983,8 +985,65 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
     win.document.close();
   };
 
+  const handleShareDirectionWhatsApp = (section) => {
+    const text = buildDirectionChallanText(section);
+    if (!text) return;
+    const url = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    if (window.electronAPI?.openExternal) {
+      window.electronAPI.openExternal(url);
+    } else {
+      window.open(url, '_blank');
+    }
+  };
+
+  const handlePrintDirectionChallan = (section) => {
+    if (!section || !section.items?.length) return;
+    const win = window.open('', '_blank', 'width=800,height=600');
+    if (!win) return;
+    const rowsHtml = (section.categories || []).map(cat =>
+      (cat.subGroups || []).map(sub =>
+        (sub.colors || []).map(col => `
+          <tr>
+            <td style="padding:8px;border-bottom:1px solid #eee;">${cat.category}</td>
+            <td style="padding:8px;border-bottom:1px solid #eee;"><strong>${sub.name}</strong></td>
+            <td style="padding:8px;border-bottom:1px solid #eee;">${col.color}</td>
+            <td style="padding:8px;border-bottom:1px solid #eee;text-align:center;"><strong>${col.totalQty}</strong></td>
+            <td style="padding:8px;border-bottom:1px solid #eee;text-align:right;">₹${col.totalMrp.toLocaleString('en-IN')}</td>
+          </tr>
+        `).join('')
+      ).join('')
+    ).join('');
+    win.document.write(`
+      <html>
+        <head><title>COBB Transfer Challan — ${section.label}</title></head>
+        <body style="font-family:Arial,sans-serif;padding:24px;color:#111;">
+          <h2 style="margin:0 0 4px;">COBB ITALY — INTER-BRANCH CHALLAN</h2>
+          <p style="margin:0 0 16px;color:#555;font-size:13px;">Route: <strong>${section.label}</strong> • Total: <strong>${section.totalQty} pcs</strong> • Total MRP: <strong>₹${section.totalMrp.toLocaleString('en-IN')}</strong></p>
+          <table style="width:100%;border-collapse:collapse;font-size:12px;">
+            <thead>
+              <tr style="background:#f4f4f5;text-align:left;">
+                <th style="padding:8px;">Category</th>
+                <th style="padding:8px;">Product / Style</th>
+                <th style="padding:8px;">Color</th>
+                <th style="padding:8px;text-align:center;">Qty</th>
+                <th style="padding:8px;text-align:right;">MRP Value</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <script>window.onload = function() { window.print(); };</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  };
+
   const renderGroupedTransferList = (items, renderCard, emptyMsg) => {
     const grouped = groupTransfersByDirectionAndCategory(items, {
+      pundriId: PUNDRI_STORE_ID,
+      nigdhuId: NIGDHU_STORE_ID
+    });
+    const netBalance = computeIbtNetBalance(items, {
       pundriId: PUNDRI_STORE_ID,
       nigdhuId: NIGDHU_STORE_ID
     });
@@ -994,6 +1053,32 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
 
     return (
       <div className="space-y-4">
+        {items.length > 0 && (
+          <div className={`rounded-2xl border p-3 flex flex-wrap items-center justify-between gap-3 ${
+            darkMode ? 'bg-white/[0.03] border-white/10' : 'bg-slate-50 border-slate-200'
+          }`}>
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <div>
+                <span className="text-slate-400 font-semibold">Pundri → Nigdhu: </span>
+                <span className="font-black text-emerald-400">{netBalance.pundriToNigdhuQty} pcs</span>
+                {netBalance.pundriToNigdhuMrp > 0 && <span className="text-slate-400"> (₹{netBalance.pundriToNigdhuMrp.toLocaleString('en-IN')})</span>}
+              </div>
+              <div>
+                <span className="text-slate-400 font-semibold">Nigdhu → Pundri: </span>
+                <span className="font-black text-amber-400">{netBalance.nigdhuToPundriQty} pcs</span>
+                {netBalance.nigdhuToPundriMrp > 0 && <span className="text-slate-400"> (₹{netBalance.nigdhuToPundriMrp.toLocaleString('en-IN')})</span>}
+              </div>
+            </div>
+            <div className={`px-2.5 py-1 rounded-xl text-xs font-black ${
+              netBalance.netQty === 0
+                ? 'bg-slate-500/20 text-slate-300'
+                : 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/30'
+            }`}>
+              Net Balance: {netBalance.summaryLabel}
+              {netBalance.netMrp !== 0 ? ` (₹${Math.abs(netBalance.netMrp).toLocaleString('en-IN')})` : ''}
+            </div>
+          </div>
+        )}
         {items.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {[
@@ -1043,11 +1128,33 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
                         {section.items.length} entr{section.items.length === 1 ? 'y' : 'ies'} • {section.totalQty} pcs
                       </span>
                     </div>
-                    {section.totalMrp > 0 && (
-                      <span className={`text-xs font-black ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                        Total MRP: ₹{section.totalMrp.toLocaleString('en-IN')}
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {section.totalMrp > 0 && (
+                        <span className={`text-xs font-black ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                          Total MRP: ₹{section.totalMrp.toLocaleString('en-IN')}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleShareDirectionWhatsApp(section)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        title={`Share ${section.label} challan on WhatsApp`}
+                      >
+                        <Share2 className="w-3 h-3" />
+                        <span>WhatsApp</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePrintDirectionChallan(section)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                          darkMode ? 'bg-white/10 hover:bg-white/20 text-white' : 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                        }`}
+                        title={`Print ${section.label} transfer slip`}
+                      >
+                        <Printer className="w-3 h-3" />
+                        <span>Print Slip</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="space-y-2">

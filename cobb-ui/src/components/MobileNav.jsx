@@ -14,7 +14,9 @@ import {
   ChevronUp,
   Sparkles,
   Smartphone,
-  Sliders
+  Sliders,
+  Tag,
+  ArrowLeftRight
 } from 'lucide-react';
 
 export default function MobileNav({
@@ -30,6 +32,20 @@ export default function MobileNav({
   const [showQuickDock, setShowQuickDock] = useState(true);
 
   const quickActions = [
+    {
+      id: 'pending_tags',
+      label: 'Pending Tags',
+      icon: Tag,
+      color: 'amber',
+      onClick: () => setActiveTab('pending_tags')
+    },
+    {
+      id: 'ibt',
+      label: 'Branch Transfer',
+      icon: ArrowLeftRight,
+      color: 'blue',
+      onClick: () => setActiveTab('ibt')
+    },
     {
       id: 'owner_hub',
       label: 'Store Inputs',
