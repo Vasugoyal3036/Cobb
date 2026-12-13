@@ -1,12 +1,101 @@
 import { db, hasConfig, authPromise } from './firebase';
-import { collection, doc, setDoc, query, orderBy, limit, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, setDoc, deleteDoc, query, orderBy, limit, onSnapshot, serverTimestamp } from 'firebase/firestore';
 
 import { playCheckoutChime, speakCheckoutVoice } from './sound';
 export { playCheckoutChime, speakCheckoutVoice };
 
+const DEVICE_MODE_CACHE = 'cobb-device-mode';
+const STAFF_SILENT_CACHE_KEY = '/staff-silent';
+
+// Returns true for Staff Stock Checker & public customer routes where owner alerts must NEVER fire
+export const isSilentStandaloneRoute = () => {
+  if (typeof window === 'undefined' || !window.location) return false;
+  const path = String(window.location.pathname || '').toLowerCase();
+  const search = String(window.location.search || '').toLowerCase();
+  const hash = String(window.location.hash || '').toLowerCase();
+  return (
+    path.includes('/stock') ||
+    path.includes('/checker') ||
+    path.includes('/staff') ||
+    path.includes('/feedback') ||
+    path.includes('/review') ||
+    search.includes('stock') ||
+    search.includes('checker') ||
+    search.includes('staff') ||
+    search.includes('feedback') ||
+    search.includes('review') ||
+    hash.includes('stock') ||
+    hash.includes('checker') ||
+    hash.includes('staff') ||
+    hash.includes('feedback') ||
+    hash.includes('review')
+  );
+};
+
+async function syncDeviceSilentMarker(isSilent) {
+  if (typeof caches === 'undefined') return;
+  try {
+    const cache = await caches.open(DEVICE_MODE_CACHE);
+    if (isSilent) {
+      await cache.put(STAFF_SILENT_CACHE_KEY, new Response('1'));
+    } else {
+      await cache.delete(STAFF_SILENT_CACHE_KEY);
+    }
+  } catch (e) {}
+}
+
+// Actively removes any previously registered FCM token/push subscription from a staff phone
+export const disablePushNotificationsForDevice = async (storeId = 'DEMO_STORE_001') => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem('cobb_checkout_notifications_enabled');
+    localStorage.setItem('cobb_staff_no_notifications', 'true');
+  } catch (e) {}
+
+  await syncDeviceSilentMarker(true);
+
+  const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY || 'BAzF7nMwaadSHCnfIKmm8E6m5szGLJfgfEPZhDYR-rDKcwy0Ce6insWwnHquke3wDeLE9xDKz3CNUFTzre6ID3s';
+
+  try {
+    let swReg = null;
+    if ('serviceWorker' in navigator) {
+      swReg = (await navigator.serviceWorker.getRegistration().catch(() => null)) || null;
+      if (swReg?.pushManager) {
+        const sub = await swReg.pushManager.getSubscription().catch(() => null);
+        if (sub) {
+          await sub.unsubscribe().catch(() => {});
+        }
+      }
+    }
+
+    if (hasConfig && db && 'Notification' in window && Notification.permission === 'granted') {
+      if (authPromise) await authPromise;
+      const { getMessaging, getToken, deleteToken, isSupported } = await import('firebase/messaging');
+      const supported = await isSupported().catch(() => false);
+      if (supported) {
+        const { app } = await import('./firebase');
+        const messaging = getMessaging(app);
+        const existingToken = await getToken(messaging, {
+          serviceWorkerRegistration: swReg || undefined,
+          vapidKey
+        }).catch(() => null);
+        if (existingToken) {
+          const tokenDocId = existingToken.replace(/[^a-zA-Z0-9_-]/g, '').slice(-40);
+          if (tokenDocId) {
+            await deleteDoc(doc(db, 'stores', storeId, 'fcm_tokens', tokenDocId)).catch(() => {});
+          }
+        }
+        await deleteToken(messaging).catch(() => {});
+      }
+    }
+  } catch (e) {
+    console.debug('[CheckoutAlert] Staff push cleanup note:', e.message);
+  }
+};
+
 // Check if browser notifications are currently enabled
 export const isNotificationGranted = () => {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || isSilentStandaloneRoute()) return false;
   return ('Notification' in window && Notification.permission === 'granted');
 };
 
@@ -16,7 +105,7 @@ export const isNotificationGranted = () => {
  * ServiceWorkerRegistration.showNotification() is the ONLY method that posts to the phone's notification bar.
  */
 export const showSystemNotification = async (title, options = {}) => {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || isSilentStandaloneRoute()) return false;
 
   // Verify permission
   if (!('Notification' in window) || Notification.permission !== 'granted') {
@@ -105,6 +194,14 @@ export const registerForPushNotifications = async (storeId = 'DEMO_STORE_001', i
   if (typeof window === 'undefined') {
     return { success: false, reason: 'Window is not defined' };
   }
+  if (isSilentStandaloneRoute()) {
+    return { success: false, skipped: true, reason: 'Notifications disabled on Staff Stock Checker route' };
+  }
+
+  try {
+    localStorage.removeItem('cobb_staff_no_notifications');
+  } catch (e) {}
+  await syncDeviceSilentMarker(false);
 
   // If system Notification API is not supported (e.g. older iOS Safari), enable in-app toasts & chime
   if (!('Notification' in window)) {
@@ -194,7 +291,7 @@ export const registerForPushNotifications = async (storeId = 'DEMO_STORE_001', i
 
 // Real-time listener for new checkouts via Firestore
 export const subscribeToCheckoutNotifications = (storeId = 'DEMO_STORE_001', onNewSaleCallback) => {
-  if (!hasConfig || !db) return () => {};
+  if (!hasConfig || !db || isSilentStandaloneRoute()) return () => {};
 
   let initialLoadDone = false;
   const processedNotificationIds = new Set();

@@ -2,7 +2,16 @@ import { collection, addDoc, serverTimestamp, query, orderBy, limit, onSnapshot,
 import { db, hasConfig } from './firebase';
 import axios from 'axios';
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/+$/, '');
+const isLocalOrElectron = typeof window === 'undefined' ||
+  window.location.protocol === 'app:' ||
+  window.location.protocol === 'file:' ||
+  window.location.hostname === 'localhost' ||
+  window.location.hostname === '127.0.0.1' ||
+  (typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron'));
+
+const API_BASE = isLocalOrElectron
+  ? (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/+$/, '')
+  : '';
 
 /**
  * Accurately parses userAgent and client capabilities to describe the login device

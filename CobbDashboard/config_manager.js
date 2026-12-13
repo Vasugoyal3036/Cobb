@@ -146,13 +146,24 @@ function loadConfig() {
 
 function saveConfig(newConfig) {
     try {
+        const existing = loadConfig();
         const merged = {
-            ...loadConfig(),
+            ...existing,
             ...newConfig,
+            storeProfile: {
+                ...(existing.storeProfile || {}),
+                ...((newConfig && newConfig.storeProfile) || {})
+            },
+            operatingExpenses: {
+                ...(existing.operatingExpenses || {}),
+                ...((newConfig && newConfig.operatingExpenses) || {})
+            },
             configured: true,
             lastUpdated: new Date().toISOString()
         };
-        fs.writeFileSync(CONFIG_FILE, JSON.stringify(merged, null, 2), 'utf8');
+        const tmpCfg = `${CONFIG_FILE}.${process.pid}.tmp`;
+        fs.writeFileSync(tmpCfg, JSON.stringify(merged, null, 2), 'utf8');
+        fs.renameSync(tmpCfg, CONFIG_FILE);
         return { success: true, config: getSanitizedConfig(merged) };
     } catch (err) {
         console.error('Error writing store_config.json:', err.message);

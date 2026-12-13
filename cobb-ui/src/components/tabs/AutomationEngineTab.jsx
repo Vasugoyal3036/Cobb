@@ -61,21 +61,25 @@ import {
   CheckCircle,
   AlertTriangle
 } from 'lucide-react';
+import WhatsappGroupPickerCard from '../WhatsappGroupPickerCard';
 
 const AutomationEngineTab = (props) => {
   const {
+    API_BASE,
+    activeStore,
+    darkMode = true,
     isListenerRunning,
     isTogglingListener,
-    listenerLogs,
+    listenerLogs = [],
     toggleListener,
     isGatewayRunning,
     isTogglingGateway,
     isGatewayReady,
     gatewayQr,
-    gatewayLogs,
+    gatewayLogs = [],
     toggleGateway,
     resetGateway,
-    automationDispatches,
+    automationDispatches = [],
     testPhone,
     setTestPhone,
     testMsg,
@@ -201,6 +205,14 @@ const AutomationEngineTab = (props) => {
                     </div>
                   </div>
                 </div>
+
+                {/* Branch WhatsApp Group Picker for Owner Bills & Alerts */}
+                <WhatsappGroupPickerCard
+                  API_BASE={API_BASE}
+                  activeStore={activeStore}
+                  storeName="Cobb Nigdhu"
+                  darkMode={darkMode}
+                />
 
                 <div className="bg-slate-950/80 backdrop-blur text-slate-300 font-mono text-sm p-6 rounded-2xl border border-slate-800 shadow-inner h-80 overflow-y-auto custom-scrollbar flex flex-col gap-1">
                   <div className="text-slate-500 border-b border-slate-900 pb-3 mb-3 flex justify-between items-center sticky top-0 bg-slate-950/90 py-1 z-10">

@@ -78,5 +78,40 @@ describe('buildStockCheckFromCloudData', () => {
     expect(payload.totalStock).toBe(2);
     expect(payload.colors[0].color).toBe('BEIGE');
   });
+
+  it('reads live Firestore CurrentStock field synced by cloud_sync so stock is not reported as 0', () => {
+    const payload = buildStockCheckFromCloudData({
+      query: '0080727375',
+      inventoryItems: [
+        {
+          SKU: '0080727375',
+          ArticleNo: 'FSRE4214',
+          ItemName: 'SHIRTS FULL SL',
+          ProductType: 'MENSWEAR',
+          Color: 'BLACK',
+          Size: '38 (97 CM.)',
+          MRP: 2699,
+          CurrentStock: 1
+        },
+        {
+          SKU: '0080727378',
+          ArticleNo: 'FSRE4214',
+          ItemName: 'SHIRTS FULL SL',
+          ProductType: 'MENSWEAR',
+          Color: 'BLACK',
+          Size: '38 (97 CM.)',
+          MRP: 2699,
+          CurrentStock: 1
+        }
+      ]
+    });
+
+    expect(payload).not.toBeNull();
+    expect(payload.success).toBe(true);
+    expect(payload.totalStock).toBe(2);
+    expect(payload.matchedStock).toBe(1);
+    expect(payload.colors[0].totalStock).toBe(2);
+    expect(payload.colors[0].sizes[0].stock).toBe(2);
+  });
 });
 

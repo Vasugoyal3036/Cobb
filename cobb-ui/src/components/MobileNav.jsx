@@ -5,7 +5,6 @@ import {
   Search,
   Trophy,
   Menu,
-  Zap,
   Wallet,
   Scissors,
   FileText,
@@ -44,13 +43,6 @@ export default function MobileNav({
       icon: Smartphone,
       color: 'amber',
       onClick: () => setActiveTab('stock_checker')
-    },
-    {
-      id: 'speed_billing',
-      label: 'Speed Bill',
-      icon: Zap,
-      color: 'emerald',
-      onClick: () => setActiveTab('speed_billing')
     },
     {
       id: 'pocket_khata',

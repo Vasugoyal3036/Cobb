@@ -3,6 +3,7 @@ export const NIGDHU_STORE_ID = 'STORE_NIGDHU_002';
 
 export const PUNDRI_PHONE_LINK = 'https://cobb-store.web.app';
 export const NIGDHU_PHONE_LINK = 'https://cobb-nigdhu.web.app';
+export const HQ_PHONE_LINK = 'https://cobb-hq.web.app';
 
 /**
  * Resolves the locked store target from runtime hostname or Vite environment config.
@@ -24,6 +25,11 @@ export function resolveStoreTarget(options = {}) {
   const envLocked = String(env.VITE_LOCKED_STORE_ID || '').trim();
   if (envLocked) {
     return { storeId: envLocked, isLocked: true, source: 'env-locked' };
+  }
+
+  // Dedicated Cobb Headquarters domain (Both branches brief view)
+  if (host === 'cobb-hq.web.app' || host === 'cobb-hq.firebaseapp.com' || host.startsWith('cobb-hq.')) {
+    return { storeId: 'ALL', isLocked: false, source: 'host-hq' };
   }
 
   // Dedicated Cobb Nigdhu Phone Link domain
@@ -78,4 +84,24 @@ export function getPhoneLinkUrl(storeId, options = {}) {
 /** Returns the hostname portion (`cobb-nigdhu.web.app` or `cobb-store.web.app`) for display labels. */
 export function getPhoneLinkHost(storeId, options = {}) {
   return getPhoneLinkUrl(storeId, options).replace(/^https?:\/\//i, '');
+}
+
+/**
+ * Extracts non-negative numeric stock across backend SQL, Cloud Sync (`CurrentStock`),
+ * and inbound transit field conventions.
+ */
+export function extractItemStock(item, defaultStock = 0) {
+  if (!item || typeof item !== 'object') return Math.max(0, Number(defaultStock) || 0);
+  const raw =
+    item.CurrentStock ??
+    item.StockQty ??
+    item.Stock ??
+    item.Qty ??
+    item.ClosingStock ??
+    item.InStock ??
+    item.stock ??
+    item.quantity ??
+    item.qty ??
+    defaultStock;
+  return Math.max(0, Number(raw) || 0);
 }

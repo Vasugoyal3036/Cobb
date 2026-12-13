@@ -24,12 +24,12 @@ const RatingsTab = lazy(() => import('./components/tabs/RatingsTab'));
 const ProfileTab = lazy(() => import('./components/tabs/ProfileTab'));
 const SetupScreen = lazy(() => import('./components/SetupScreen'));
 const DenominationModal = lazy(() => import('./components/DenominationModal'));
-const SpeedBillingModal = lazy(() => import('./components/SpeedBillingModal'));
 const GodModeModal = lazy(() => import('./components/GodModeModal'));
 const GunScannerModal = lazy(() => import('./components/GunScannerModal'));
 const CustomerFeedbackPage = lazy(() => import('./components/CustomerFeedbackPage'));
 const StaffStockCheckerPage = lazy(() => import('./components/StaffStockCheckerPage'));
 const OwnerHubTab = lazy(() => import('./components/tabs/OwnerHubTab'));
+const HeadquartersPage = lazy(() => import('./components/HeadquartersPage'));
 
 import { fetchWithOfflineFallback, subscribeToData } from './utils/offlineDb';
 
@@ -40,6 +40,8 @@ import CheckoutNotificationToast from './components/CheckoutNotificationToast';
 import {
   subscribeToCheckoutNotifications,
   registerForPushNotifications,
+  disablePushNotificationsForDevice,
+  isSilentStandaloneRoute,
   isNotificationGranted,
   playCheckoutChime,
   triggerTestCheckoutNotification,
@@ -177,7 +179,7 @@ axios.defaults.headers.common['ngrok-skip-browser-warning'] = '69420';
 // When the app is accessed via the web (not local desktop), automatically route GET requests
 // to the Firebase Cloud Database instead of the local SQL API.
 import { db, authPromise } from './utils/firebase';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { computeCustomerFitProfile, DEMO_FIT_PROFILES } from './utils/customerFit';
 
 const getActiveStoreId = () => {
@@ -959,19 +961,6 @@ export default function App() {
   const [topMoversData, setTopMoversData] = useState(() => getLocalCache('topMoversData', { topArticles: [], sizeDemand: [] }));
 
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [speedBillingInitialData, setSpeedBillingInitialData] = useState(null);
-
-  // Global listener for 1-click loading into Zero-Mouse Speed Billing POS (e.g. from Pending Tags combos)
-  useEffect(() => {
-    const handleGlobalLoadSpeedBilling = (e) => {
-      if (e.detail && Array.isArray(e.detail.items)) {
-        setSpeedBillingInitialData(e.detail);
-        setActiveTab('speed_billing');
-      }
-    };
-    window.addEventListener('cobb_load_speed_billing', handleGlobalLoadSpeedBilling);
-    return () => window.removeEventListener('cobb_load_speed_billing', handleGlobalLoadSpeedBilling);
-  }, []);
 
   // RBAC Tab Protection Guard — uses ROLE_PERMISSIONS to redirect if current tab is not allowed
   useEffect(() => {
@@ -1024,20 +1013,27 @@ export default function App() {
 
   const [activeCheckoutAlert, setActiveCheckoutAlert] = useState(null);
   const [targetHighlightBill, setTargetHighlightBill] = useState(null);
-  const [notificationsEnabled, setNotificationsEnabled] = useState(() => isNotificationGranted());
+  const isSilentStandalone = isSilentStandaloneRoute();
+  const [notificationsEnabled, setNotificationsEnabled] = useState(() => !isSilentStandalone && isNotificationGranted());
   const [showNotificationPromptBanner, setShowNotificationPromptBanner] = useState(() => {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined' || isSilentStandaloneRoute()) return false;
     return 'Notification' in window && Notification.permission === 'default';
   });
 
-  // Automatically ensure service worker and FCM token registration if permission is granted
+  // On Staff Stock Checker / public routes: never register notifications and clear any old staff device push token.
+  // On owner/CRM routes: automatically ensure service worker and FCM token registration if permission is granted.
   useEffect(() => {
+    const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
+    if (isSilentStandalone) {
+      disablePushNotificationsForDevice(storeId).catch(() => {});
+      setNotificationsEnabled(false);
+      return;
+    }
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
       registerForPushNotifications(storeId, false).catch(() => { });
       setNotificationsEnabled(true);
     }
-  }, [activeStore]);
+  }, [activeStore, isSilentStandalone]);
 
   // Deep-link routing via URL parameters (e.g. ?tab=livebills&bill=1042)
   useEffect(() => {
@@ -1218,6 +1214,7 @@ export default function App() {
 
   // System Watchdog: Listens to POS heartbeat and triggers alerts on power cuts / crash
   useEffect(() => {
+    if (isSilentStandalone) return undefined;
     const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
     const unsubscribe = subscribeToSystemWatchdog(storeId, (statusData) => {
       setSystemStatus(statusData);
@@ -1228,10 +1225,11 @@ export default function App() {
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe();
     };
-  }, [activeStore]);
+  }, [activeStore, isSilentStandalone]);
 
   // Real-time Firestore checkout listener for instant in-app alerts and chimes
   useEffect(() => {
+    if (isSilentStandalone) return undefined;
     const storeId = (!activeStore || activeStore === 'ALL' || activeStore === 'STORE_01') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : activeStore;
     const unsubscribe = subscribeToCheckoutNotifications(storeId, (alertData, isDirectSystemClick) => {
       if (isDirectSystemClick) {
@@ -1244,7 +1242,7 @@ export default function App() {
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe();
     };
-  }, [activeStore]);
+  }, [activeStore, isSilentStandalone]);
 
   // Auto-expand bill when targetHighlightBill matches loaded liveBills
   useEffect(() => {
@@ -1352,6 +1350,41 @@ export default function App() {
       if (unsubscribe) unsubscribe();
     };
   }, []);
+
+  // Real-time Phone Link Firestore Sync for live sales overview and bills
+  useEffect(() => {
+    if (isLocalEnvironment || isSilentStandalone || !db) return undefined;
+    const targetStore = getActiveStoreId();
+    const unsubOverview = onSnapshot(
+      doc(db, 'stores', targetStore, 'data', 'sales_overview'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const ovData = snap.data();
+        if (ovData && !ovData.error && ovData.today) {
+          setOverviewStats(ovData);
+          setLocalCache('overviewStats', ovData);
+        }
+      },
+      (err) => console.warn('[Phone Link Sync] Overview notice:', err.message)
+    );
+    const unsubLiveBills = onSnapshot(
+      doc(db, 'stores', targetStore, 'data', 'sales_live'),
+      (snap) => {
+        if (!snap.exists()) return;
+        const lData = snap.data();
+        const bills = Array.isArray(lData) ? lData : (Array.isArray(lData?.items) ? lData.items : null);
+        if (bills) {
+          setLiveBills(bills);
+        }
+      },
+      (err) => console.warn('[Phone Link Sync] Live bills notice:', err.message)
+    );
+
+    return () => {
+      unsubOverview();
+      unsubLiveBills();
+    };
+  }, [activeStore, isSilentStandalone]);
 
   // Core dashboard metrics needed on mount for alerts and command center
   // Staggered fetching to prevent flooding the SQL connection pool
@@ -1551,7 +1584,7 @@ export default function App() {
     try {
       // 1. Proactively trigger Cloud Sync Agent (instant bidirectional sync)
       if (isLocalEnvironment || isElectron) {
-        axios.post(`${API_BASE}/api/sync/trigger`, { source: 'desktop_dashboard' }).catch(() => {});
+        await axios.post(`${API_BASE}/api/sync/trigger`, { source: 'desktop_dashboard' }, { timeout: 2500 }).catch(() => {});
       } else {
         // On Phone Link, write trigger to Firestore doc so Counter PC sync agent executes immediately
         try {
@@ -1559,83 +1592,92 @@ export default function App() {
           if (db) {
             const { doc, setDoc } = await import('firebase/firestore');
             const targetStore = getActiveStoreId();
-            setDoc(doc(db, 'stores', targetStore, 'data', 'sync_trigger'), {
+            await setDoc(doc(db, 'stores', targetStore, 'data', 'sync_trigger'), {
               triggeredAt: new Date().toISOString(),
               source: 'phone_link_force_sync'
             }, { merge: true }).catch(() => {});
+            // Give Counter PC cloud_sync.js a brief window to push fresh SQL metrics
+            await new Promise((r) => setTimeout(r, 2500));
           }
         } catch (trigErr) {}
       }
 
-      // 2. Fetch fresh core dashboard metrics
-      const [overviewRes, liveRes, dailyRes, hourlyRes] = await Promise.allSettled([
-        axios.get(`${API_BASE}/api/sales/overview?t=${Date.now()}`),
-        axios.get(`${API_BASE}/api/sales/live?t=${Date.now()}`),
-        axios.get(`${API_BASE}/api/sales/daily-month?t=${Date.now()}`),
-        axios.get(`${API_BASE}/api/analytics/hourly?t=${Date.now()}`)
-      ]);
-      if (overviewRes.status === 'fulfilled' && overviewRes.value?.data && !overviewRes.value.data.error) {
-        setOverviewStats(overviewRes.value.data);
-        setLocalCache('overviewStats', overviewRes.value.data);
-      }
-      if (liveRes.status === 'fulfilled' && liveRes.value?.data && !liveRes.value.data.error) {
-        const bills = Array.isArray(liveRes.value.data) ? liveRes.value.data : [];
-        setLiveBills(bills);
-      }
-      if (dailyRes.status === 'fulfilled' && dailyRes.value?.data && !dailyRes.value.data.error) {
-        const raw = dailyRes.value.data;
-        const dailyData = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : null);
-        if (dailyData && dailyData.length > 0) {
-          setDailySales(dailyData);
-          setLocalCache('dailySales', dailyData);
+      // 2. Fetch fresh core dashboard metrics (bypassing server cache)
+      let localSqlLoaded = false;
+      if (API_BASE) {
+        const [overviewRes, liveRes, dailyRes, hourlyRes] = await Promise.allSettled([
+          axios.get(`${API_BASE}/api/sales/overview?refresh=true&t=${Date.now()}`, { timeout: 6000 }),
+          axios.get(`${API_BASE}/api/sales/live?refresh=true&t=${Date.now()}`, { timeout: 6000 }),
+          axios.get(`${API_BASE}/api/sales/daily-month?refresh=true&t=${Date.now()}`, { timeout: 6000 }),
+          axios.get(`${API_BASE}/api/analytics/hourly?refresh=true&t=${Date.now()}`, { timeout: 6000 })
+        ]);
+        if (overviewRes.status === 'fulfilled' && overviewRes.value?.data && !overviewRes.value.data.error) {
+          localSqlLoaded = true;
+          setOverviewStats(overviewRes.value.data);
+          setLocalCache('overviewStats', overviewRes.value.data);
         }
-      }
-      if (hourlyRes.status === 'fulfilled' && hourlyRes.value?.data && !hourlyRes.value.data.error) {
-        const hData = Array.isArray(hourlyRes.value.data) ? hourlyRes.value.data : (hourlyRes.value.data?.hours || []);
-        if (typeof setHourlySales === 'function') setHourlySales(hData);
-      }
-
-      // 3. Firestore Cloud sync fallback for Phone Link (remote/offline)
-      try {
-        const { db } = await import('./utils/firebase.js');
-        if (db) {
-          const { doc, getDoc } = await import('firebase/firestore');
-          const targetStore = getActiveStoreId();
-
-          // Overview fallback
-          const ovSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_overview'));
-          if (ovSnap.exists()) {
-            const ovData = ovSnap.data();
-            if (ovData && !ovData.error && ovData.today) {
-              setOverviewStats(ovData);
-              setLocalCache('overviewStats', ovData);
-            }
-          }
-
-          // Live bills fallback
-          const liveSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_live'));
-          if (liveSnap.exists()) {
-            const lData = liveSnap.data();
-            const bills = Array.isArray(lData) ? lData : (Array.isArray(lData?.items) ? lData.items : []);
-            if (bills.length > 0) setLiveBills(bills);
-          }
-
-          // Daily calendar fallback
-          let snap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_daily-month'));
-          if (!snap.exists()) {
-            snap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_daily_month'));
-          }
-          if (snap.exists()) {
-            const data = snap.data();
-            const items = Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : null);
-            if (items && items.length > 0) {
-              setDailySales(items);
-              setLocalCache('dailySales', items);
-            }
+        if (liveRes.status === 'fulfilled' && liveRes.value?.data && !liveRes.value.data.error) {
+          const bills = Array.isArray(liveRes.value.data) ? liveRes.value.data : [];
+          setLiveBills(bills);
+        }
+        if (dailyRes.status === 'fulfilled' && dailyRes.value?.data && !dailyRes.value.data.error) {
+          const raw = dailyRes.value.data;
+          const dailyData = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : null);
+          if (dailyData && dailyData.length > 0) {
+            localSqlLoaded = true;
+            setDailySales(dailyData);
+            setLocalCache('dailySales', dailyData);
           }
         }
-      } catch (cloudErr) {
-        console.warn('[SYNC] Cloud sync fallback notice:', cloudErr.message);
+        if (hourlyRes.status === 'fulfilled' && hourlyRes.value?.data && !hourlyRes.value.data.error) {
+          const hData = Array.isArray(hourlyRes.value.data) ? hourlyRes.value.data : (hourlyRes.value.data?.hours || []);
+          if (typeof setHourlySales === 'function') setHourlySales(hData);
+        }
+      }
+
+      // 3. Firestore Cloud sync fallback ONLY when local SQL API was not loaded (Phone Link / offline)
+      if (!localSqlLoaded) {
+        try {
+          const { db } = await import('./utils/firebase.js');
+          if (db) {
+            const { doc, getDoc } = await import('firebase/firestore');
+            const targetStore = getActiveStoreId();
+
+            // Overview fallback
+            const ovSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_overview'));
+            if (ovSnap.exists()) {
+              const ovData = ovSnap.data();
+              if (ovData && !ovData.error && ovData.today) {
+                setOverviewStats(ovData);
+                setLocalCache('overviewStats', ovData);
+              }
+            }
+
+            // Live bills fallback
+            const liveSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_live'));
+            if (liveSnap.exists()) {
+              const lData = liveSnap.data();
+              const bills = Array.isArray(lData) ? lData : (Array.isArray(lData?.items) ? lData.items : []);
+              if (bills.length > 0) setLiveBills(bills);
+            }
+
+            // Daily calendar fallback
+            let snap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_daily-month'));
+            if (!snap.exists()) {
+              snap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_daily_month'));
+            }
+            if (snap.exists()) {
+              const data = snap.data();
+              const items = Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : null);
+              if (items && items.length > 0) {
+                setDailySales(items);
+                setLocalCache('dailySales', items);
+              }
+            }
+          }
+        } catch (cloudErr) {
+          console.warn('[SYNC] Cloud sync fallback notice:', cloudErr.message);
+        }
       }
 
       setToasts(prev => [
@@ -1649,7 +1691,6 @@ export default function App() {
 
   useEffect(() => {
     const handleForceSync = () => forceSyncOverviewAndBills();
-    const handleOpenSpeed = () => setActiveTab('speed_billing');
     const handleOpenEod = () => handleGenerateEodReport();
     const handleOpenAlteration = () => setActiveTab('alterations');
     const handleOpenKhata = () => setActiveTab('pocket_khata');
@@ -1662,7 +1703,6 @@ export default function App() {
     window.addEventListener('cobb_force_sync', handleForceSync);
     const handleOpenOwnerHub = () => setActiveTab('owner_hub');
     window.addEventListener('cobb_open_owner_hub', handleOpenOwnerHub);
-    window.addEventListener('cobb_open_speed_billing', handleOpenSpeed);
     window.addEventListener('cobb_open_eod', handleOpenEod);
     window.addEventListener('cobb_open_alteration', handleOpenAlteration);
     window.addEventListener('cobb_open_khata', handleOpenKhata);
@@ -1675,7 +1715,6 @@ export default function App() {
     return () => {
       window.removeEventListener('cobb_force_sync', handleForceSync);
       window.removeEventListener('cobb_open_owner_hub', handleOpenOwnerHub);
-      window.removeEventListener('cobb_open_speed_billing', handleOpenSpeed);
       window.removeEventListener('cobb_open_eod', handleOpenEod);
       window.removeEventListener('cobb_open_alteration', handleOpenAlteration);
       window.removeEventListener('cobb_open_khata', handleOpenKhata);
@@ -1689,14 +1728,7 @@ export default function App() {
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // 1. F1 or Ctrl+B / Cmd+B: Instant Jump to Speed Billing POS
-      if (e.key === 'F1' || ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B'))) {
-        e.preventDefault();
-        setActiveTab('speed_billing');
-        return;
-      }
-
-      // 2. F3: Handheld Gun Barcode Scanner Pop-up Modal (Toggle)
+      // 1. F3: Handheld Gun Barcode Scanner Pop-up Modal (Toggle)
       if ((e.key === 'F3' || e.code === 'F3') && !e.shiftKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         setShowGunScannerModal(prev => !prev);
@@ -1716,15 +1748,6 @@ export default function App() {
         e.preventDefault();
         forceSyncOverviewAndBills();
         return;
-      }
-
-      // 4. Escape: Dismiss Speed Billing or Return to Dashboard
-      if (e.key === 'Escape') {
-        if (activeTab === 'speed_billing') {
-          e.preventDefault();
-          setActiveTab('dashboard');
-          return;
-        }
       }
 
       const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
@@ -1884,9 +1907,9 @@ export default function App() {
     fetchAutomationStatus();
 
     // Smart, lightweight polling:
-    // On remote phones (Firebase link), Firestore onSnapshot pushes checkout & watchdog events in real-time.
-    // We relax poll frequency to 30s and pause completely when the user minimizes or locks their phone screen.
-    const pollIntervalTime = isLocalEnvironment ? 10000 : 60000;
+    // On remote phones (Firebase link), Firestore onSnapshot pushes checkout, sales & watchdog events in real-time.
+    // We poll every 30s as a fallback and pause completely when the user minimizes or locks their phone screen.
+    const pollIntervalTime = isLocalEnvironment ? 10000 : 30000;
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return; // Save mobile battery and data
       fetchAutomationStatus();
@@ -2205,7 +2228,11 @@ export default function App() {
       if (isLocalhost || isTunnel) {
         const res = await axios.post(`${API_BASE}/api/reports/eod-summary/send`, { date: eodSelectedDate });
         if (res.data?.success) {
-          setEodSendResult('✅ Closing digest successfully dispatched to all 4 store owners on WhatsApp!');
+          if (res.data?.mode === 'group') {
+            setEodSendResult(`✅ Closing digest sent strictly to WhatsApp Group "${res.data.groupName || 'Nigdhu Alert Group'}"!`);
+          } else {
+            setEodSendResult('✅ Closing digest successfully dispatched to all store owners on WhatsApp!');
+          }
         } else {
           setEodSendResult('⚠️ Dispatched with partial response. Please verify numbers.');
         }
@@ -2682,6 +2709,25 @@ export default function App() {
           activeStore={activeStore}
           darkMode={darkMode}
           onClose={() => { window.location.href = '/'; }}
+        />
+      </Suspense>
+    );
+  }
+
+  // Direct Headquarters Page (Combined Brief for Both Cobb Pundri & Cobb Nigdhu)
+  const isHeadquartersPage = typeof window !== 'undefined' && (
+    window.location.hostname.toLowerCase().includes('cobb-hq') ||
+    window.location.pathname.includes('/hq') ||
+    window.location.search.includes('hq') ||
+    window.location.hash.includes('hq')
+  );
+
+  if (isHeadquartersPage) {
+    const isDedicatedHqHost = typeof window !== 'undefined' && window.location.hostname.toLowerCase().includes('cobb-hq');
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#07090E] flex items-center justify-center text-amber-400 font-bold">Loading Cobb Headquarters...</div>}>
+        <HeadquartersPage
+          onClose={isDedicatedHqHost ? undefined : () => { window.location.href = '/'; }}
         />
       </Suspense>
     );
@@ -3187,21 +3233,6 @@ export default function App() {
               <PocketKhataTab {...appState} />
             )}
 
-            {/* ZERO-MOUSE SPEED BILLING POS (F1-F12) */}
-            {activeTab === 'speed_billing' && (
-              <SpeedBillingModal
-                isOpen={true}
-                onClose={() => {
-                  setSpeedBillingInitialData(null);
-                  setActiveTab('dashboard');
-                }}
-                initialData={speedBillingInitialData}
-                API_BASE={API_BASE}
-                activeStore={activeStore}
-                userRole={currentRole}
-              />
-            )}
-
             {/* 11. CASH DRAWER DENOMINATION & NIGHT CLOSING */}
             {activeTab === 'denomination' && (
               <DenominationModal
@@ -3225,10 +3256,6 @@ export default function App() {
                 activeStore={activeStore}
                 setActiveTab={setActiveTab}
                 initialSubDesk={pendingTagsInitialSubDesk}
-                onOpenSpeedBilling={(data) => {
-                  setSpeedBillingInitialData(data);
-                  setActiveTab('speed_billing');
-                }}
               />
             )}
 
@@ -3728,7 +3755,7 @@ export default function App() {
                     className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-md shadow-emerald-600/20 transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                   >
                     {isSendingEod ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                    <span>{isSendingEod ? 'Dispatching...' : 'Send WhatsApp to 4 Owners'}</span>
+                    <span>{isSendingEod ? 'Dispatching...' : 'Send WhatsApp Closing'}</span>
                   </button>
                 </div>
               </div>
@@ -3857,9 +3884,9 @@ export default function App() {
           </Suspense>
         )}
 
-        {/* Real-time Checkout Push Notification Banner */}
+        {/* Real-time Checkout Push Notification Banner (Suppressed on Stock Checker tab) */}
         <CheckoutNotificationToast
-          notification={activeCheckoutAlert}
+          notification={activeTab === 'stock_checker' ? null : activeCheckoutAlert}
           onClose={() => setActiveCheckoutAlert(null)}
           onOpenBill={handleOpenBillFromNotification}
           onOpenEod={() => handleGenerateEodReport()}

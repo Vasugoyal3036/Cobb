@@ -52,9 +52,25 @@ import { useAuth } from '../../context/AuthContext';
 import { resolveStoreDocId } from '../../utils/storeTarget';
 import { triggerDamageSlipPrint, triggerCustomerHoldBagPrint, renderCustomerHoldBagSlipHtml, DEFECT_TYPES } from '../../utils/thermalTagPrinter';
 
-const API_BASE = window.location.protocol === 'app:' || window.location.hostname === 'localhost'
+const isElectronEnv = typeof window !== 'undefined' && (
+  window.location.protocol === 'app:' ||
+  window.location.protocol === 'file:' ||
+  (typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron'))
+);
+const isLocalEnv = typeof window !== 'undefined' && (
+  isElectronEnv ||
+  window.location.hostname === 'localhost' ||
+  window.location.hostname === '127.0.0.1' ||
+  window.location.hostname.startsWith('192.168.')
+);
+const isPhoneLinkHost = typeof window !== 'undefined' && (
+  window.location.hostname.includes('web.app') ||
+  window.location.hostname.includes('firebaseapp.com') ||
+  window.location.hostname.includes('vercel.app')
+);
+const API_BASE = isLocalEnv
   ? 'http://localhost:5000'
-  : window.location.origin;
+  : (isPhoneLinkHost ? '' : (typeof window !== 'undefined' ? window.location.origin : ''));
 
 // Common retail discount presets for B1G2 single-piece sales
 // --- Barcode Normalization & Duplication Prevention Helpers ---
@@ -252,7 +268,7 @@ async function lookupBarcodeInCloudFallback(q, activeStore) {
   }
 }
 
-export default function PendingTagsTab({ darkMode, activeStore = (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002'), setActiveTab, onOpenSpeedBilling, initialSubDesk = 'tags' }) {
+export default function PendingTagsTab({ darkMode, activeStore = (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002'), setActiveTab, initialSubDesk = 'tags' }) {
   const [tags, setTags] = useState([]);
   const [selectedTagIds, setSelectedTagIds] = useState([]);
   const [summary, setSummary] = useState({
@@ -481,45 +497,6 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
     setTimeout(() => setToast(null), 3500);
   };
 
-  // --- 1-Click Fast Transfer to Zero-Mouse Speed Billing POS ---
-  const handleBillInSpeedBilling = (itemsToBill, promo = 'b1g2') => {
-    if (!itemsToBill || itemsToBill.length === 0) return;
-
-    const cartItems = itemsToBill.map(t => ({
-      barcode: t.barcode,
-      name: t.articleName || t.articleNo || 'Garment',
-      size: t.size || 'M',
-      category: t.section || 'Apparel',
-      mrp: Number(t.mrp) || 1999,
-      qty: 1,
-      discountPct: 0,
-      discountFlat: 0,
-      gstPct: 5,
-      stock: 1,
-      staff: t.salesperson || 'Cashier',
-      pendingTagId: t.id
-    }));
-
-    const payload = {
-      items: cartItems,
-      promo,
-      customerName: itemsToBill[0]?.customerName || 'Walk-in Guest',
-      customerPhone: itemsToBill[0]?.customerPhone || ''
-    };
-
-    // 1. Dispatch custom event for active SpeedBillingModal listeners
-    window.dispatchEvent(new CustomEvent('cobb_load_speed_billing', { detail: payload }));
-
-    // 2. Call parent callback if passed
-    if (typeof onOpenSpeedBilling === 'function') {
-      onOpenSpeedBilling(payload);
-    } else if (typeof setActiveTab === 'function') {
-      setActiveTab('speed_billing');
-    }
-
-    showToastMsg(`⚡ Loaded ${cartItems.length} garment(s) into Speed Billing with ${promo.toUpperCase()} offer!`, 'success');
-  };
-
   // --- Open Triplet Breakdown & Discount Preview ---
   const openTripletBreakdown = (items, section = 'General') => {
     if (!items || items.length === 0) return;
@@ -699,8 +676,11 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
   };
 
   // --- Bill All Tags in Customer Hold ---
-  const handleBillCustomerHold = async (batch, mode = 'speed_billing') => {
+  const handleBillCustomerHold = async (batch) => {
     if (!batch || !batch.tags || batch.tags.length === 0) return;
+
+    const billNo = window.prompt(`Enter Bill No for ${batch.customerName}'s hold:`, 'HOLD-' + (batch.bagNo || 'COMBO'));
+    if (billNo === null) return;
 
     // Track in local hold bag history
     setHoldBagHistory(prev => [{
@@ -708,17 +688,6 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
       billedAt: new Date().toISOString(),
       action: 'billed'
     }, ...prev].slice(0, 50));
-
-    if (mode === 'speed_billing') {
-      handleBillInSpeedBilling(batch.tags, 'b1g2', {
-        name: batch.customerName,
-        phone: batch.customerPhone
-      });
-      return;
-    }
-
-    const billNo = window.prompt(`Enter Bill No for ${batch.customerName}'s hold:`, 'HOLD-' + (batch.bagNo || 'COMBO'));
-    if (billNo === null) return;
 
     try {
       try {
@@ -1237,38 +1206,49 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
   const fetchTags = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
     try {
-      const url = isManual
-        ? `${API_BASE}/api/pending-tags?sync=true`
-        : `${API_BASE}/api/pending-tags`;
-      const res = await axios.get(url);
-      if (res.data?.success) {
-        setTags(res.data.tags || []);
-        if (res.data.summary) setSummary(res.data.summary);
+      if (API_BASE) {
+        const url = isManual
+          ? `${API_BASE}/api/pending-tags?sync=true&t=${Date.now()}`
+          : `${API_BASE}/api/pending-tags?t=${Date.now()}`;
+        const res = await axios.get(url, { timeout: isManual ? 25000 : 12000 });
+        if (res.data?.success) {
+          setTags(res.data.tags || []);
+          if (res.data.summary) setSummary(res.data.summary);
 
-        if (isManual && res.data.syncReport) {
-          const sr = res.data.syncReport;
-          const parts = [];
-          if (sr.mergedFromCloudCount > 0) parts.push(`recovered ${sr.mergedFromCloudCount} from cloud`);
-          if (sr.restoredCount > 0) parts.push(`restored ${sr.restoredCount} cancelled POS bill(s)`);
-          if (sr.resolvedCount > 0) {
-            const details = sr.resolvedTags.slice(0, 3).map(r => `${r.barcode}→${r.billNo}`).join(', ');
-            parts.push(`${sr.resolvedCount} billed in POS (${details})`);
+          if (isManual && res.data.syncReport) {
+            const sr = res.data.syncReport;
+            const parts = [];
+            if (sr.mergedFromCloudCount > 0) parts.push(`recovered ${sr.mergedFromCloudCount} from cloud`);
+            if (sr.restoredCount > 0) parts.push(`restored ${sr.restoredCount} cancelled POS bill(s)`);
+            if (sr.resolvedCount > 0) {
+              const details = sr.resolvedTags.slice(0, 3).map(r => `${r.barcode}→${r.billNo}`).join(', ');
+              parts.push(`${sr.resolvedCount} billed in POS (${details})`);
+            }
+            if (parts.length > 0) {
+              showToastMsg(`POS Sync: ${parts.join(' • ')}. Active count: ${sr.activeCountAfter}.`, 'success');
+            } else {
+              showToastMsg(`POS Sync Verified: Checked ${sr.checkedActiveCount} active tag(s) — 0 billed, all ${sr.activeCountAfter} safe!`, 'success');
+            }
+          } else if (isManual) {
+            showToastMsg('Synced with POS database successfully!', 'success');
           }
-          if (parts.length > 0) {
-            showToastMsg(`POS Sync: ${parts.join(' • ')}. Active count: ${sr.activeCountAfter}.`, 'success');
-          } else {
-            showToastMsg(`POS Sync Verified: Checked ${sr.checkedActiveCount} active tag(s) — 0 billed, all ${sr.activeCountAfter} safe!`, 'success');
-          }
-        } else if (isManual) {
-          showToastMsg('Synced with POS database successfully!', 'success');
+          return;
         }
-        return;
+        throw new Error(res.data?.error || 'Non-JSON backend response');
       }
-      throw new Error('Non-JSON backend response');
+      throw new Error('Remote Phone Link mode');
     } catch (e) {
       console.warn('[PendingTagsTab] Local API fetch warning:', e.message);
       if (db) {
         try {
+          if (isManual && !API_BASE) {
+            await setDoc(doc(db, 'stores', targetStoreId, 'data', 'sync_trigger'), {
+              triggeredAt: new Date().toISOString(),
+              source: 'phone_link_pending_tags_sync',
+              forceAll: true
+            }, { merge: true }).catch(() => {});
+            await new Promise((r) => setTimeout(r, 2500));
+          }
           const snap = await getDoc(doc(db, 'stores', targetStoreId, 'data', 'pending_tags'));
           if (snap.exists() && Array.isArray(snap.data().tags)) {
             const cloudList = snap.data().tags;
@@ -1289,7 +1269,12 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
               avgDiscountPct: avgDisc
             }));
             if (isManual) {
-              showToastMsg(`Cloud Sync: Loaded ${active.length} active tag(s) from Firestore.`, 'success');
+              showToastMsg(
+                API_BASE
+                  ? `POS Sync unavailable (${e.message}); showing ${active.length} cloud tag(s).`
+                  : `Cloud Sync: Loaded ${active.length} active tag(s) from Firestore.`,
+                API_BASE ? 'error' : 'success'
+              );
             }
           }
         } catch (cloudErr) { }
@@ -1298,7 +1283,7 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
       setLoading(false);
       if (isManual) setRefreshing(false);
     }
-  }, [targetStoreId]);
+  }, [API_BASE, targetStoreId]);
 
   // Poll backend every 15s (with document.hidden guard) and refresh immediately on new checkout
   useEffect(() => {
@@ -1329,9 +1314,12 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
           if (snap.exists()) {
             const data = snap.data();
             if (Array.isArray(data.tags)) {
-              setTags(data.tags);
-              const active = data.tags.filter(t => t.status === 'active');
-              const billed = data.tags.filter(t => t.status === 'billed');
+              // On Desktop/Electron with local backend API, avoid overwriting fresh local SQL state with Firestore snapshots
+              if (API_BASE) return;
+              const ordered = [...data.tags].reverse();
+              setTags(ordered);
+              const active = ordered.filter(t => t.status === 'active');
+              const billed = ordered.filter(t => t.status === 'billed');
               const activeMrp = active.reduce((s, t) => s + (Number(t.mrp) || 0), 0);
               const activeReal = active.reduce((s, t) => s + (Number(t.soldPrice) || 0), 0);
               const avgDisc = active.length > 0
@@ -3066,7 +3054,7 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
               <span>Ready for B1G2 Billing! ({comboSuggestions.length} Combos can be generated)</span>
             </div>
             <span className="text-[11px] text-amber-700/80 dark:text-amber-300/80 font-medium">
-              1-Click loads all 3 into Speed POS & applies B1G2 Free
+              Preview 3-piece triplet & B1G2 Free savings before POS billing
             </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-2">
@@ -3119,10 +3107,10 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
                   <button
                     onClick={() => openTripletBreakdown(combo.items, `${combo.section} Triplet`)}
                     className="px-3 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-md shadow-amber-500/20 transition-all active:scale-95"
-                    title="Transfer these 3 garments directly into Speed Billing POS under B1G2 promo"
+                    title="Preview B1G2 triplet breakdown and settle in POS"
                   >
                     <Zap className="w-3.5 h-3.5 fill-current" />
-                    <span>Bill Triplet</span>
+                    <span>Preview Triplet</span>
                   </button>
                 </div>
               </div>
@@ -3363,10 +3351,10 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
                       openTripletBreakdown(firstThree, `₹${group.mrp.toLocaleString('en-IN')} MRP Group`);
                     }}
                     className="px-2 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 text-[11px] font-black flex items-center gap-1 shadow-sm active:scale-95 transition-all"
-                    title={`1-Click: Bill 3 pieces of ₹${group.mrp.toLocaleString('en-IN')} under B1G2 in Speed Billing`}
+                    title={`Preview 3 pieces of ₹${group.mrp.toLocaleString('en-IN')} under B1G2`}
                   >
                     <Zap className="w-3 h-3 fill-current" />
-                    <span>Bill 3</span>
+                    <span>3-Pc B1G2</span>
                   </button>
                 )}
               </div>
@@ -3634,12 +3622,12 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
                   <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => handleBillCustomerHold(bag, 'speed_billing')}
-                      className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/20 active:scale-95 transition-all"
-                      title="Send all garments of this customer directly to Speed Billing POS under B1G2"
+                      onClick={() => handleBillCustomerHold(bag)}
+                      className="flex-1 py-2 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+                      title="Mark all garments in this customer hold bag as billed"
                     >
-                      <Zap className="w-3.5 h-3.5 fill-current" />
-                      <span>Bill This Bag</span>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Mark Bag Billed</span>
                     </button>
 
                     <button
@@ -3935,24 +3923,13 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
                               <span>Restore</span>
                             </button>
                           ) : (
-                            <>
-                              <button
-                                onClick={() => handleBillInSpeedBilling([tag], 'b1g2')}
-                                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1 shadow-sm shadow-rose-950/40 active:scale-95 transition-all"
-                                title="Bill this item in Speed Billing POS"
-                              >
-                                <Zap className="w-3.5 h-3.5 fill-current" />
-                                <span>Bill</span>
-                              </button>
-
-                              <button
-                                onClick={() => handleMarkBilled(tag.id)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-400 text-xs font-bold"
-                                title="Mark as billed manually"
-                              >
-                                Mark Billed
-                              </button>
-                            </>
+                            <button
+                              onClick={() => handleMarkBilled(tag.id)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-400 text-xs font-bold"
+                              title="Mark as billed manually"
+                            >
+                              Mark Billed
+                            </button>
                           )}
 
                           {tag.status === 'active' && (
@@ -4099,7 +4076,7 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
                   <button
                     onClick={() => handleCopyBarcode(tag.barcode, tag.id)}
                     className="px-2 py-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-bold flex items-center gap-1 transition-all"
-                    title="Copy barcode to paste into Speed Billing"
+                    title="Copy barcode to paste into POS"
                   >
                     {copiedId === tag.id ? (
                       <>
@@ -4166,24 +4143,13 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
                         <span>Restore Active</span>
                       </button>
                     ) : (
-                      <>
-                        <button
-                          onClick={() => handleBillInSpeedBilling([tag], 'b1g2')}
-                          className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1 shadow-sm shadow-rose-950/40 active:scale-95 transition-all"
-                          title="Load this garment into Speed Billing POS"
-                        >
-                          <Zap className="w-3.5 h-3.5 fill-current" />
-                          <span>Speed Bill</span>
-                        </button>
-
-                        <button
-                          onClick={() => handleMarkBilled(tag.id)}
-                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-400 text-xs font-bold transition-all"
-                          title="Mark as billed if manually combined in POS"
-                        >
-                          Mark Billed
-                        </button>
-                      </>
+                      <button
+                        onClick={() => handleMarkBilled(tag.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-400 text-xs font-bold transition-all"
+                        title="Mark as billed if manually combined in POS"
+                      >
+                        Mark Billed
+                      </button>
                     )}
 
                     {tag.status === 'active' && (
@@ -4223,7 +4189,7 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
         className="mt-4"
       />
 
-      {/* Floating Bottom Action Dock for Multi-Tag Speed Billing */}
+      {/* Floating Bottom Action Dock for Selected Tags */}
       {selectedTagIds.length > 0 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-4">
           <div className="flex items-center gap-2">
@@ -4303,20 +4269,18 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
             <span>Copy Selected ({selectedTagIds.length})</span>
           </button>
 
-          <button
-            onClick={() => {
-              const selectedItems = tags.filter(t => selectedTagIds.includes(t.id));
-              if (selectedItems.length === 3) {
+          {selectedTagIds.length === 3 && (
+            <button
+              onClick={() => {
+                const selectedItems = tags.filter(t => selectedTagIds.includes(t.id));
                 openTripletBreakdown(selectedItems, 'Selected 3-Piece Triplet');
-              } else {
-                handleBillInSpeedBilling(selectedItems, 'b1g2');
-              }
-            }}
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/30 transition-all active:scale-95"
-          >
-            <Zap className="w-4 h-4 fill-current" />
-            <span>Bill Selected ({selectedTagIds.length}) in Speed Billing</span>
-          </button>
+              }}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/30 transition-all active:scale-95"
+            >
+              <Zap className="w-4 h-4 fill-current" />
+              <span>Preview 3-Piece Triplet</span>
+            </button>
+          )}
 
           <button
             onClick={clearSelection}
@@ -5990,7 +5954,7 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
                   <div className="font-bold">How Buy 1 Get 2 Free billing works:</div>
                   <p className="text-[11px] leading-relaxed opacity-90">
                     The highest MRP garment (<strong>₹{tripletBreakdownModal.highestMrp.toLocaleString('en-IN')}</strong>) is billed as the payable item, while the other 2 garments are 100% discounted (free).
-                    When billing into Busy POS or Speed Billing, the system maps this triplet as 1 complete B1G2 voucher so physical stock, sales invoices, and GST return remain perfectly balanced.
+                    When billing into Busy POS, the system maps this triplet as 1 complete B1G2 voucher so physical stock, sales invoices, and GST return remain perfectly balanced.
                   </p>
                 </div>
               </div>
@@ -6026,18 +5990,6 @@ export default function PendingTagsTab({ darkMode, activeStore = (import.meta.en
                   title="Mark all 3 tags as billed directly in Busy POS"
                 >
                   Mark Billed Directly
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const items = tripletBreakdownModal.items;
-                    setTripletBreakdownModal(null);
-                    handleBillInSpeedBilling(items, 'b1g2');
-                  }}
-                  className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs shadow-lg shadow-amber-500/30 transition-all active:scale-95"
-                >
-                  <Zap className="w-3.5 h-3.5 fill-current" />
-                  <span>Open in Speed Billing</span>
                 </button>
               </div>
             </div>

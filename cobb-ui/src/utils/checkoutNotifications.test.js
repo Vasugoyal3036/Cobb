@@ -3,7 +3,10 @@ import {
   triggerTestCheckoutNotification,
   triggerTestBigTicketAlert,
   triggerTestHeavyDiscountAlert,
-  triggerTestCancelledBillAlert
+  triggerTestCancelledBillAlert,
+  isSilentStandaloneRoute,
+  registerForPushNotifications,
+  showSystemNotification
 } from './checkoutNotifications';
 
 describe('Status Bar & Phone Link Checkout Notifications', () => {
@@ -52,5 +55,26 @@ describe('Status Bar & Phone Link Checkout Notifications', () => {
     expect(payload.title).toBe('🚫 ₹4,200 CANCELLED — Walk-in Customer');
     expect(payload.body).toContain('👤 Customer: Walk-in Customer');
     expect(payload.customer).toBe('Walk-in Customer');
+  });
+
+  it('suppresses push registration and system notifications on /stock Staff Stock Checker route', async () => {
+    const originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { pathname: '/stock', search: '', hash: '', origin: 'https://cobb-nigdhu.web.app' }
+    });
+
+    try {
+      expect(isSilentStandaloneRoute()).toBe(true);
+      const regRes = await registerForPushNotifications('STORE_NIGDHU_002', false);
+      expect(regRes.skipped).toBe(true);
+      const shown = await showSystemNotification('Test Alert', { body: 'Should be suppressed' });
+      expect(shown).toBe(false);
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation
+      });
+    }
   });
 });

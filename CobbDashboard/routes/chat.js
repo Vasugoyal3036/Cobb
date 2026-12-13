@@ -1408,7 +1408,7 @@ async function handleRetailIntent(queryText) {
                     items.forEach(it => {
                         answer += `- **${it.ItemName}** (${it.ArticleNo}, Size: **${it.Size}**) — **${it.Qty} pc** @ ${formatINR(it.Price)} (SKU: \`${it.SKU}\`)\n`;
                     });
-                    answer += `\n📋 **Next Action:** Click **Speed Billing POS / Returns** below to select the article and process the return, replacement, or issue a Credit Note.`;
+                    answer += `\n📋 **Next Action:** Open **Product Exchanges / Live Bills** below to verify the article and process the return, replacement, or Credit Note.`;
 
                     return {
                         answer,
@@ -1424,7 +1424,7 @@ async function handleRetailIntent(queryText) {
                             rows: items.map(it => [it.ArticleNo, it.ItemName || '-', it.Size, `${it.Qty} pc`, formatINR(it.Price)])
                         },
                         actions: [
-                            { type: 'NAVIGATE', tab: 'dashboard', label: '⚡ Open Speed Billing POS / Returns' }
+                            { type: 'NAVIGATE', tab: 'returns', label: '🔄 Open Product Exchanges' }
                         ],
                         chips: [
                             { label: "📜 Store Return Policy", query: "what is the return and exchange policy" },
@@ -1437,7 +1437,7 @@ async function handleRetailIntent(queryText) {
             // General Return & Exchange SOP & Policy
             let answer = `🔄 **Cobb Store Return & Exchange SOP & Policy**\n\n`;
             answer += `Follow these standard steps to process a return or exchange at the POS counter:\n\n`;
-            answer += `1. **Locate Invoice:** Open **Speed Billing POS / Returns** and enter the **Bill Number** (e.g. \`STST27-00764\`) or the customer's **10-digit phone number**.\n`;
+            answer += `1. **Locate Invoice:** Open **Transactions & Bills / Exchanges** and enter the **Bill Number** (e.g. \`STST27-00764\`) or the customer's **10-digit phone number**.\n`;
             answer += `2. **Verify Article & Tags:** Verify the physical garment has original barcode tags attached, is unworn, and was purchased within the **14-day window**.\n`;
             answer += `3. **Scan Replacement or Credit Note:**\n`;
             answer += `   - **Even Exchange:** Scan new replacement article of equal or higher value.\n`;
@@ -1455,7 +1455,7 @@ async function handleRetailIntent(queryText) {
                     { label: 'Customer WA Slip', value: 'Disabled', color: 'slate' }
                 ],
                 actions: [
-                    { type: 'NAVIGATE', tab: 'dashboard', label: '⚡ Open Speed Billing POS / Returns' }
+                    { type: 'NAVIGATE', tab: 'returns', label: '🔄 Open Product Exchanges' }
                 ],
                 chips: [
                     { label: "🔍 Search Bill STST27-00764", query: "return bill STST27-00764" },

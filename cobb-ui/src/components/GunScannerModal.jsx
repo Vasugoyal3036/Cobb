@@ -3,7 +3,6 @@ import {
   Barcode, 
   Search, 
   X, 
-  Zap, 
   Sparkles, 
   Copy, 
   Check, 
@@ -538,31 +537,6 @@ const GunScannerModal = ({
     setTimeout(() => setCopiedField(null), 1800);
   };
 
-  // Add Scanned Variant to Speed Billing Cart
-  const handleAddToSpeedBilling = (variant = null) => {
-    const v = variant || selectedVariant || scanResult?.variants?.[0];
-    if (!v && !scanResult) return;
-
-    const itemToAdd = {
-      barcode: v?.barcode || scanResult.scannedBarcode || scanResult.articleNo,
-      name: scanResult.itemName || v?.itemName || scanResult.articleNo,
-      size: v?.size || 'Standard',
-      category: scanResult.sectionName || 'Apparel',
-      mrp: Number(v?.mrp || scanResult.mrp || 1499),
-      stock: v?.stock ?? scanResult.totalStock ?? 10
-    };
-
-    // Dispatch event to Speed Billing POS
-    window.dispatchEvent(new CustomEvent('cobb_speed_add_item', { detail: { item: itemToAdd } }));
-    
-    // Jump to Speed Billing tab if provided
-    if (typeof setActiveTab === 'function') {
-      setActiveTab('speed_billing');
-    }
-
-    onClose();
-  };
-
   // Generate WhatsApp formatted quote for customer
   const handleShareQuote = () => {
     if (!scanResult) return;
@@ -786,7 +760,7 @@ const GunScannerModal = ({
             </div>
           </div>
 
-          {/* Customer Fit Context (Auto-Syncs with Counter / Speed POS) */}
+          {/* Customer Fit Context */}
           <div className="flex items-center justify-between flex-wrap gap-2 mt-2 pt-2 border-t border-slate-800/60 text-xs">
             <div className="flex items-center gap-2">
               <span className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5 shrink-0">
@@ -1264,17 +1238,6 @@ const GunScannerModal = ({
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto">
-            {scanResult && (
-              <button
-                type="button"
-                onClick={() => handleAddToSpeedBilling()}
-                className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 active:scale-95 transition cursor-pointer"
-              >
-                <Zap className="w-4 h-4 fill-current" />
-                <span>Add to Speed POS Cart</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={onClose}

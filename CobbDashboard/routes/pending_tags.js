@@ -21,7 +21,7 @@ let tagsLockChain = Promise.resolve();
 function withTagsLock(fn) {
     const wrapped = () => Promise.race([
         Promise.resolve().then(fn),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('Tags lock timeout')), 6000))
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Tags lock timeout')), 25000))
     ]);
     const next = tagsLockChain.then(wrapped, wrapped);
     tagsLockChain = next.catch(() => {});
@@ -212,7 +212,7 @@ async function mergeTagsWithCloud(localTags) {
         const activeStoreId = process.env.STORE_ID || 'STORE_NIGDHU_002';
         const snap = await Promise.race([
             firestoreDb.collection('stores').doc(activeStoreId).collection('data').doc('pending_tags').get(),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore merge timeout')), 2500))
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore merge timeout')), 1500))
         ]);
         if (!snap || !snap.exists) {
             return { tags: localTags, mergedFromCloudCount: 0, cloudChanged: false };
@@ -267,7 +267,8 @@ async function checkAndResolveBilledTags(tags, customQueryFn = null) {
                     SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
                     SELECT RTRIM(CM_NO) as BillNo, CANCELLED as Cancelled
                     FROM CMM01106 WITH (NOLOCK)
-                    WHERE RTRIM(CM_NO) IN (${formattedBills});
+                    WHERE CM_NO IN (${formattedBills})
+                      AND CM_DT >= DATEADD(day, -3, CAST(GETDATE() AS date));
                 `;
                 const cancelRes = await runQuery(cancelCheckSql);
                 const billStatusMap = new Map();
@@ -334,7 +335,8 @@ async function checkAndResolveBilledTags(tags, customQueryFn = null) {
                 ISNULL(d.QUANTITY, 0) as BilledQty
             FROM CMD01106 d WITH (NOLOCK)
             JOIN CMM01106 m WITH (NOLOCK) ON d.CM_ID = m.CM_ID
-            WHERE RTRIM(d.PRODUCT_CODE) IN (${formattedIn})
+            WHERE d.PRODUCT_CODE IN (${formattedIn})
+              AND m.CM_DT >= DATEADD(day, -${daysBack}, CAST(GETDATE() AS date))
               AND m.CM_TIME >= DATEADD(day, -${daysBack}, GETDATE())
             ORDER BY m.CM_TIME DESC;
         `;
@@ -478,7 +480,7 @@ const pendingSyncInterval = setInterval(() => {
         } catch (e) { }
     }).finally(() => {
         pendingBackgroundSyncActive = false;
-    });
+    }).catch(() => {});
 }, 20000);
 if (typeof pendingSyncInterval.unref === 'function') pendingSyncInterval.unref();
 

@@ -263,14 +263,14 @@ const ExecutiveBentoDashboard = (props) => {
     try {
       let localLoaded = false;
       if (API_BASE) {
-        // 1. Proactively notify sync agent on Counter PC / Cloud (sync all tiers)
-        axios.post(`${API_BASE}/api/sync/trigger`, { source: 'dashboard_force_sync', forceAll: true, deepSync: true }, { timeout: 4000 }).catch(() => {});
+        // 1. Proactively notify sync agent on Counter PC / Cloud and flush server cache before reading
+        await axios.post(`${API_BASE}/api/sync/trigger`, { source: 'dashboard_force_sync', forceAll: true, deepSync: true }, { timeout: 2500 }).catch(() => {});
 
-        // 2. Fetch fresh core dashboard metrics in parallel with strict 6s timeout
+        // 2. Fetch fresh core dashboard metrics in parallel with strict 6s timeout & cache bypass
         const [ovRes, dailyRes, hourlyRes] = await Promise.allSettled([
-          axios.get(`${API_BASE}/api/sales/overview?t=${Date.now()}`, { timeout: 6000 }),
-          axios.get(`${API_BASE}/api/sales/daily-month?t=${Date.now()}`, { timeout: 6000 }),
-          axios.get(`${API_BASE}/api/analytics/hourly?t=${Date.now()}`, { timeout: 6000 })
+          axios.get(`${API_BASE}/api/sales/overview?refresh=true&t=${Date.now()}`, { timeout: 6000 }),
+          axios.get(`${API_BASE}/api/sales/daily-month?refresh=true&t=${Date.now()}`, { timeout: 6000 }),
+          axios.get(`${API_BASE}/api/analytics/hourly?refresh=true&t=${Date.now()}`, { timeout: 6000 })
         ]);
 
         if (ovRes.status === 'fulfilled' && ovRes.value?.data && !ovRes.value.data.error) {
@@ -302,16 +302,20 @@ const ExecutiveBentoDashboard = (props) => {
           const { db } = await import('../../utils/firebase.js');
           if (db) {
             const { doc, getDoc, setDoc } = await import('firebase/firestore');
+            const { resolveStoreDocId } = await import('../../utils/storeTarget.js');
             const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('cobb_active_store') : null;
-            const targetStore = (stored && stored !== 'ALL') ? stored : (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002');
+            const targetStore = resolveStoreDocId(stored);
             
             // Trigger remote cloud sync if on Phone Link (sync all tiers)
-            setDoc(doc(db, 'stores', targetStore, 'data', 'sync_trigger'), {
+            await setDoc(doc(db, 'stores', targetStore, 'data', 'sync_trigger'), {
               triggeredAt: new Date().toISOString(),
               source: 'phone_link_dashboard_force_sync',
               forceAll: true,
               deepSync: true
             }, { merge: true }).catch(() => {});
+
+            // Give Counter PC cloud_sync.js a brief window to push fresh SQL metrics before reading
+            await new Promise((r) => setTimeout(r, 2500));
 
             // Fetch overview fallback
             const ovSnap = await getDoc(doc(db, 'stores', targetStore, 'data', 'sales_overview'));
@@ -500,6 +504,16 @@ const ExecutiveBentoDashboard = (props) => {
 
         {/* Right: Actions, Force Sync & Perspective Selector */}
         <div className="flex items-center gap-2 flex-wrap">
+          <div
+            className="px-2.5 py-1.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[11px] font-bold border border-emerald-500/20 flex items-center gap-1.5"
+            title="Cloud Auto-Sync refreshes every 30 seconds during store hours (8 AM – 11 PM) and listens live"
+          >
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+            </span>
+            <span>{isSyncing ? 'Syncing...' : 'Auto-Sync 30s'}</span>
+          </div>
           <button
             type="button"
             onClick={handleManualSync}

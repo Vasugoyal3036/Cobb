@@ -125,9 +125,15 @@ export default function CustomerFeedbackPage({ onClose }) {
     };
   }, []);
 
-  // Fallback: check local Cobb API if Firestore returned empty or offline
+  // Fallback: check local Cobb API if Firestore returned empty or offline (only on local/Electron PC)
   useEffect(() => {
-    if (realRatings.length === 0) {
+    const isLocalHost = typeof window !== 'undefined' && (
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1' ||
+      window.location.protocol === 'app:' ||
+      (typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron'))
+    );
+    if (isLocalHost && realRatings.length === 0) {
       axios.get('http://localhost:5000/api/ratings', { timeout: 2500 })
         .then(res => {
           if (res.data?.ratings && Array.isArray(res.data.ratings) && res.data.ratings.length > 0) {

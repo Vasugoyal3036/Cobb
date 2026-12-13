@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cobb-pos-cache-20261120-v17';
+const CACHE_NAME = 'cobb-pos-cache-20261208-v19';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -97,6 +97,32 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+async function shouldSuppressPushOnStaffDevice() {
+  try {
+    const modeCache = await caches.open('cobb-device-mode');
+    const silentMarker = await modeCache.match('/staff-silent');
+    if (silentMarker) return true;
+  } catch (e) {}
+
+  try {
+    const clientList = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (clientList.length > 0) {
+      const hasSilentRoute = clientList.some((c) => /\/(stock|checker|staff|feedback|review)/i.test(c.url || ''));
+      const hasOwnerRoute = clientList.some((c) => {
+        try {
+          const u = new URL(c.url);
+          return !/\/(stock|checker|staff|feedback|review)/i.test(`${u.pathname}${u.search}${u.hash}`);
+        } catch (e) {
+          return false;
+        }
+      });
+      if (hasSilentRoute && !hasOwnerRoute) return true;
+    }
+  } catch (e) {}
+
+  return false;
+}
+
 // --- Checkout Web Push Notification Handler ---
 self.addEventListener('push', (event) => {
   let payload = {};
@@ -151,7 +177,10 @@ self.addEventListener('push', (event) => {
     }
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil((async () => {
+    if (await shouldSuppressPushOnStaffDevice()) return;
+    return self.registration.showNotification(title, options);
+  })());
 });
 
 // Deep link to bill breakdown on notification tap

@@ -18,9 +18,25 @@ import {
   Timer
 } from 'lucide-react';
 
-const API_BASE = window.location.protocol === 'app:' || window.location.hostname === 'localhost'
+const isElectronEnv = typeof window !== 'undefined' && (
+  window.location.protocol === 'app:' ||
+  window.location.protocol === 'file:' ||
+  (typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('electron'))
+);
+const isLocalEnv = typeof window !== 'undefined' && (
+  isElectronEnv ||
+  window.location.hostname === 'localhost' ||
+  window.location.hostname === '127.0.0.1' ||
+  window.location.hostname.startsWith('192.168.')
+);
+const isPhoneLinkHost = typeof window !== 'undefined' && (
+  window.location.hostname.includes('web.app') ||
+  window.location.hostname.includes('firebaseapp.com') ||
+  window.location.hostname.includes('vercel.app')
+);
+const API_BASE = isLocalEnv
   ? 'http://localhost:5000'
-  : window.location.origin;
+  : (isPhoneLinkHost ? '' : (typeof window !== 'undefined' ? window.location.origin : ''));
 
 const WINDOW_OPTIONS = [
   { label: '1 Hour', value: 1 },
@@ -108,13 +124,17 @@ export default function HoldDeskTab({ darkMode }) {
 
   useEffect(() => {
     fetchHolds();
-    const interval = setInterval(fetchHolds, 30000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchHolds();
+    }, 30000);
     return () => clearInterval(interval);
   }, [fetchHolds]);
 
   // Live countdown ticker (every 30s)
   useEffect(() => {
     const ticker = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setHolds(prev => prev.map(h => {
         const msLeft = Math.max(0, new Date(h.expiresAt) - Date.now());
         const minLeft = Math.floor(msLeft / 60000);

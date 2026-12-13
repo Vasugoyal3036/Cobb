@@ -17,8 +17,17 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
+async function isStaffSilentDevice() {
+  try {
+    const modeCache = await caches.open('cobb-device-mode');
+    if (await modeCache.match('/staff-silent')) return true;
+  } catch (e) {}
+  return false;
+}
+
 // Handle background FCM messages — this fires when the tab is in background / closed
-messaging.onBackgroundMessage((payload) => {
+messaging.onBackgroundMessage(async (payload) => {
+  if (await isStaffSilentDevice()) return;
   const notif = payload.notification || {};
   const data = payload.data || {};
 

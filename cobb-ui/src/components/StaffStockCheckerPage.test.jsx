@@ -601,4 +601,16 @@ describe('StaffStockCheckerPage [Floor Mobile Stock Checker]', () => {
       expect(screen.getAllByText('FALLBACK-99').length).toBeGreaterThan(0);
     });
   });
+
+  it('keeps photo barcode mount container in DOM and shows clear fallback when camera API is unavailable', async () => {
+    const { container } = render(<StaffStockCheckerPage onClose={vi.fn()} />);
+
+    expect(container.querySelector('#staff-file-scanner-hidden')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Open Camera Scanner/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Camera Access Issue/i)).toBeDefined();
+    });
+  });
 });

@@ -20,6 +20,40 @@ app.use(cors({
 }));
 app.use(express.json());
 
+// Event-driven Auto-Sync: push operational/standard updates to Cloud immediately after POS mutations
+let instantSyncTimer = null;
+let pendingIncludeStandard = false;
+function scheduleInstantCloudSync(includeStandard = false, source = 'mutation') {
+    if (includeStandard) pendingIncludeStandard = true;
+    if (instantSyncTimer) return;
+    instantSyncTimer = setTimeout(() => {
+        const sendStandard = pendingIncludeStandard;
+        pendingIncludeStandard = false;
+        instantSyncTimer = null;
+        if (cloudSyncProcess && !cloudSyncProcess.killed && typeof cloudSyncProcess.send === 'function') {
+            try {
+                cloudSyncProcess.send({ type: 'instant_sync', includeStandard: sendStandard, source });
+            } catch (e) {}
+        }
+    }, 800);
+}
+
+app.use((req, res, next) => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+        res.on('finish', () => {
+            if (res.statusCode >= 200 && res.statusCode < 400) {
+                const url = req.originalUrl || '';
+                const isOp = /^\/api\/(expenses|khata|alterations|config|reconciliation)/.test(url);
+                const isStd = /^\/api\/(pending-tags|damages|holds|staff)/.test(url);
+                if (isOp || isStd) {
+                    scheduleInstantCloudSync(isStd, url.split('?')[0]);
+                }
+            }
+        });
+    }
+    next();
+});
+
 const { router: authRouter, checkRole } = require('./routes/auth');
 app.use('/api/auth', authRouter);
 
@@ -2260,6 +2294,71 @@ function formatWhatsAppNumber(phone) {
     return digits;
 }
 
+app.get('/api/whatsapp/groups', async (req, res) => {
+    try {
+        const response = await fetch('http://localhost:3000/groups', { signal: AbortSignal.timeout(8000) });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+            return res.status(response.status || 503).json({
+                success: false,
+                error: data.error || 'WhatsApp Gateway not ready yet.',
+                groups: []
+            });
+        }
+        // Mirror group list to Firestore best-effort so remote Phone Link can also pick groups
+        if (ratingsFirestoreDb && Array.isArray(data.groups)) {
+            const storeId = process.env.STORE_ID || 'STORE_NIGDHU_002';
+            ratingsFirestoreDb.collection('stores').doc(storeId).collection('data').doc('whatsapp_groups').set({
+                groups: data.groups,
+                connectedPhone: data.connectedPhone || '',
+                connectedName: data.connectedName || '',
+                updatedAt: new Date().toISOString()
+            }, { merge: true }).catch(() => {});
+        }
+        return res.json({
+            success: true,
+            connectedPhone: data.connectedPhone || '',
+            connectedName: data.connectedName || '',
+            groups: data.groups || []
+        });
+    } catch (err) {
+        return res.status(503).json({
+            success: false,
+            error: 'WhatsApp Gateway is offline or still connecting. Wait a few seconds and retry.',
+            groups: []
+        });
+    }
+});
+
+app.post('/api/whatsapp/test-owner-group', async (req, res) => {
+    const cfg = loadConfig()?.storeProfile || {};
+    const groupId = String(req.body?.groupId || cfg.ownerGroupId || '').trim();
+    const groupName = String(req.body?.groupName || cfg.ownerGroupName || 'Nigdhu Alert Group').trim();
+    if (!groupId || !groupId.endsWith('@g.us')) {
+        return res.status(400).json({ success: false, error: 'Valid WhatsApp Group must be selected first.' });
+    }
+    const testMessage =
+        `🏷️ *【 COBB NIGDHU 】*\n━━━━━━━━━━━━━━━━━━━━\n` +
+        `✅ *Nigdhu WhatsApp Group Linked!*\n\n` +
+        `📌 *Group:* ${groupName}\n` +
+        `🧾 All *Cobb Nigdhu* live bills, cancelled alerts, and closing reports will now arrive strictly in this group (separate from Pundri).`;
+    try {
+        const response = await fetch('http://localhost:3000/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ number: groupId, message: testMessage }),
+            signal: AbortSignal.timeout(8000)
+        });
+        const data = await response.json();
+        if (response.ok && data.success) {
+            return res.json({ success: true, message: `Test alert sent to "${groupName}"` });
+        }
+        return res.status(response.status || 500).json({ success: false, error: data.error || 'Failed to message group' });
+    } catch (err) {
+        return res.status(503).json({ success: false, error: 'WhatsApp Gateway offline or connecting.' });
+    }
+});
+
 app.post('/api/whatsapp/send', async (req, res) => {
     const { phone, message } = req.body;
     if (!phone || !message) return res.status(400).json({ error: 'Phone and message required.' });
@@ -2724,7 +2823,6 @@ app.get('/api/analytics/top-movers', async (req, res) => {
 // Today's Best-Selling Articles (Live Store Intelligence Ribbon)
 app.get('/api/analytics/today-top-articles', async (req, res) => {
     try {
-        await connectDB();
         const result = await sql.query(`
             SELECT TOP 5
                 RTRIM(d.ARTICLE_NO) as ArticleNo,
@@ -3743,7 +3841,6 @@ app.post('/api/inventory/generate-indent', (req, res) => {
 // ===================================================================
 
 async function buildEodReport(targetDateStr) {
-    await connectDB();
     const dateStr = targetDateStr || new Date().toISOString().split('T')[0];
     
     // 1. Core sales metrics
@@ -3936,36 +4033,76 @@ app.get('/api/reports/eod-summary', async (req, res) => {
     }
 });
 
-// 2. Dispatch EOD Summary via WhatsApp to Store Owners
-app.post('/api/reports/eod-summary/send', async (req, res) => {
+async function dispatchEodToConfiguredOwners(rawText, overrideNumbers = null) {
+    const cfgProfile = loadConfig()?.storeProfile || {};
+    const ownerGroupId = String(cfgProfile.ownerGroupId || process.env.OWNER_WHATSAPP_GROUP_ID || '').trim();
+    const ownerGroupName = String(cfgProfile.ownerGroupName || process.env.OWNER_WHATSAPP_GROUP_NAME || '').trim();
+    const text = String(rawText || '').includes('COBB NIGDHU')
+        ? String(rawText || '')
+        : `🏷️ *【 COBB NIGDHU 】*\n━━━━━━━━━━━━━━━━━━━━\n${String(rawText || '')}`;
+
+    // Route strictly to the dedicated Nigdhu WhatsApp Group when configured
+    if ((!Array.isArray(overrideNumbers) || overrideNumbers.length === 0) && ownerGroupId.endsWith('@g.us')) {
+        try {
+            const waRes = await axios.post('http://localhost:3000/send', {
+                number: ownerGroupId,
+                message: text
+            }, { timeout: 6000 });
+            return {
+                mode: 'group',
+                groupId: ownerGroupId,
+                groupName: ownerGroupName,
+                results: [{ target: ownerGroupId, status: 'sent', data: waRes.data }]
+            };
+        } catch (waErr) {
+            return {
+                mode: 'group',
+                groupId: ownerGroupId,
+                groupName: ownerGroupName,
+                results: [{ target: ownerGroupId, status: 'error', error: waErr.message }]
+            };
+        }
+    }
+
+    const fallbackPhones = (Array.isArray(cfgProfile.ownerPhones) && cfgProfile.ownerPhones.length > 0)
+        ? cfgProfile.ownerPhones
+        : (process.env.OWNER_WHATSAPP_NUMBERS
+            ? process.env.OWNER_WHATSAPP_NUMBERS.split(',').map(s => s.trim()).filter(Boolean)
+            : ['9138122820', '8708788707', '9034522000', '9466422821']);
+
+    const recipients = (Array.isArray(overrideNumbers) && overrideNumbers.length > 0)
+        ? overrideNumbers
+        : fallbackPhones;
+
+    const sendPromises = recipients.map(async (rawPhone) => {
+        const phone = String(rawPhone).replace(/\D/g, '').slice(-10);
+        if (phone.length === 10) {
+            try {
+                const waRes = await axios.post('http://localhost:3000/send', {
+                    number: phone,
+                    message: text
+                }, { timeout: 5000 });
+                return { phone, status: 'sent', data: waRes.data };
+            } catch (waErr) {
+                return { phone, status: 'error', error: waErr.message };
+            }
+        }
+        return { phone: rawPhone, status: 'invalid' };
+    });
+
+    const settled = await Promise.allSettled(sendPromises);
+    return {
+        mode: 'phones',
+        results: settled.map(s => s.status === 'fulfilled' ? s.value : { status: 'error', error: s.reason?.message })
+    };
+}
+
+// 2. Dispatch EOD Summary via WhatsApp to Store Owners (or dedicated Nigdhu Group)
+app.post(['/api/reports/eod-summary/send', '/api/automation/send-eod-report'], async (req, res) => {
     try {
         const { date, numbers } = req.body || {};
         const report = await buildEodReport(date);
-        
-        const recipients = (Array.isArray(numbers) && numbers.length > 0)
-            ? numbers
-            : (process.env.OWNER_WHATSAPP_NUMBERS
-                ? process.env.OWNER_WHATSAPP_NUMBERS.split(',').map(s => s.trim()).filter(Boolean)
-                : ['9138122820', '8708788707', '9034522000', '9466422821']);
-            
-        const sendPromises = recipients.map(async (rawPhone) => {
-            const phone = String(rawPhone).replace(/\D/g, '').slice(-10);
-            if (phone.length === 10) {
-                try {
-                    const waRes = await axios.post('http://localhost:3000/send', {
-                        number: phone,
-                        message: report.text
-                    }, { timeout: 5000 });
-                    return { phone, status: 'sent', data: waRes.data };
-                } catch (waErr) {
-                    return { phone, status: 'error', error: waErr.message };
-                }
-            }
-            return { phone: rawPhone, status: 'invalid' };
-        });
-
-        const settled = await Promise.allSettled(sendPromises);
-        const results = settled.map(s => s.status === 'fulfilled' ? s.value : { status: 'error', error: s.reason?.message });
+        const dispatch = await dispatchEodToConfiguredOwners(report.text, numbers);
 
         const todayStr = date || new Date().toISOString().split('T')[0];
         try {
@@ -3974,8 +4111,10 @@ app.post('/api/reports/eod-summary/send', async (req, res) => {
 
         res.json({
             success: true,
+            mode: dispatch.mode,
+            groupName: dispatch.groupName || '',
             report,
-            recipients: results
+            recipients: dispatch.results
         });
     } catch (err) {
         console.error('[EOD SEND ERROR]:', err.message);
@@ -3986,29 +4125,9 @@ app.post('/api/reports/eod-summary/send', async (req, res) => {
 async function dispatchEodReportToOwners(targetDateStr, labelSuffix = '') {
     try {
         const report = await buildEodReport(targetDateStr);
-        const recipients = process.env.OWNER_WHATSAPP_NUMBERS
-            ? process.env.OWNER_WHATSAPP_NUMBERS.split(',').map(s => s.trim()).filter(Boolean)
-            : ['9138122820', '8708788707', '9034522000', '9466422821'];
+        const fullText = report.text + (labelSuffix ? `\n\n📌 *Tag:* ${labelSuffix}` : '');
+        await dispatchEodToConfiguredOwners(fullText);
 
-        const sendPromises = recipients.map(async (rawPhone) => {
-            const phone = String(rawPhone).replace(/\D/g, '').slice(-10);
-            if (phone.length === 10) {
-                try {
-                    await axios.post('http://localhost:3000/send', {
-                        number: phone,
-                        message: report.text + (labelSuffix ? `\n\n📌 *Tag:* ${labelSuffix}` : '')
-                    }, { timeout: 5000 });
-                    console.log(`[AUTO EOD DISPATCH] Sent to ${phone}`);
-                    return true;
-                } catch (e) {
-                    console.warn(`[AUTO EOD DISPATCH WARN] Could not send to ${phone}: ${e.message}`);
-                    return false;
-                }
-            }
-            return false;
-        });
-
-        await Promise.allSettled(sendPromises);
         const todayStr = targetDateStr || new Date().toISOString().split('T')[0];
         try {
             fs.writeFileSync(path.join(__dirname, 'sent_eod_date.txt'), todayStr, 'utf8');
@@ -4610,7 +4729,7 @@ async function startCloudSyncHelper() {
             cwd: __dirname, 
             shell: false, 
             windowsHide: true,
-            stdio: 'ignore' 
+            stdio: ['ignore', 'ignore', 'ignore', 'ipc']
         });
         cloudSyncProcess.on('close', () => { cloudSyncProcess = null; });
         console.log("Auto-spawned Cloud Sync Agent silently.");
@@ -5021,11 +5140,27 @@ app.post('/api/system/backup-now', async (req, res) => {
 // --- PILLAR 8: MANUAL FORCE SYNC TRIGGER API ---
 app.post('/api/sync/trigger', async (req, res) => {
     try {
+        const source = req.body?.source || 'dashboard_force_sync';
+        invalidateSalesCache();
+
+        // 1. Instant direct IPC trigger to local cloud_sync.js (sub-millisecond, no Firestore wait)
+        if (cloudSyncProcess && !cloudSyncProcess.killed && typeof cloudSyncProcess.send === 'function') {
+            try {
+                cloudSyncProcess.send({ type: 'force_sync', forceAll: true, deepSync: true, source });
+                console.log(`[SYNC API] ⚡ Instant IPC Force Sync sent to cloud_sync.js (${source}).`);
+            } catch (ipcErr) {
+                console.warn('[SYNC API] IPC trigger note:', ipcErr.message);
+            }
+        } else {
+            startCloudSyncHelper();
+        }
+
+        // 2. Also write Firestore sync_trigger for remote Phone Link / fallback
         if (ratingsFirestoreDb) {
             const storeId = process.env.STORE_ID || "STORE_NIGDHU_002";
             await ratingsFirestoreDb.collection("stores").doc(storeId).collection("data").doc("sync_trigger").set({
                 triggeredAt: new Date().toISOString(),
-                source: req.body?.source || 'dashboard_force_sync',
+                source,
                 forceAll: true,
                 deepSync: true
             }, { merge: true });
@@ -5187,7 +5322,6 @@ app.listen(PORT, () => {
             // Automated EOD digest disabled per user request
             const isAutomatedEodEnabled = false;
             if (isAutomatedEodEnabled && lastSentDate !== todayStr && (isEveningSchedule || isEveningInactivity)) {
-                await connectDB();
                 const activityQuery = await sql.query(`
                     SELECT 
                         COUNT(CM_ID) as billCount,

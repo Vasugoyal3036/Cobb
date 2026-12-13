@@ -154,51 +154,119 @@ const OWNER_WHATSAPP_NUMBERS = (process.env.OWNER_WHATSAPP_NUMBERS
     : ['9138122820', '8708788707', '9034522000', '9466422821']);
 const WHATSAPP_GATEWAY_URL = process.env.WHATSAPP_GATEWAY_URL || 'http://localhost:3000/send';
 
-async function sendWhatsAppToOwners(message, tag = 'ALERT', targetNumbers = null) {
-    const recipients = targetNumbers || OWNER_WHATSAPP_NUMBERS;
-    if (!recipients || recipients.length === 0) return;
-    for (const phone of recipients) {
+const NIGDHU_OWNER_BADGE = '🏷️ *【 COBB NIGDHU 】*\n━━━━━━━━━━━━━━━━━━━━\n';
+const OWNER_ALERT_LOG_FILE = path.join(__dirname, 'cloud_sync_alerts.log');
+const SENT_OWNER_ALERTS_FILE = path.join(__dirname, 'sent_owner_alerts.txt');
+
+function appendOwnerAlertLog(line) {
+    try {
+        const entry = `[${new Date().toLocaleTimeString()}] ${line}`;
+        console.log(`[SYNC AGENT] ${line}`);
+        let lines = [];
+        if (fs.existsSync(OWNER_ALERT_LOG_FILE)) {
+            lines = fs.readFileSync(OWNER_ALERT_LOG_FILE, 'utf8').split(/\r?\n/).filter(Boolean);
+        }
+        lines.push(entry);
+        fs.writeFileSync(OWNER_ALERT_LOG_FILE, lines.slice(-200).join('\n') + '\n', 'utf8');
+    } catch (_) {}
+}
+
+function getLocalOwnerRouting() {
+    let ownerGroupId = (process.env.OWNER_WHATSAPP_GROUP_ID || '').trim();
+    let ownerGroupName = (process.env.OWNER_WHATSAPP_GROUP_NAME || '').trim();
+    let ownerPhones = OWNER_WHATSAPP_NUMBERS;
+    try {
+        const cfgPath = path.join(__dirname, 'store_config.json');
+        if (fs.existsSync(cfgPath)) {
+            const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+            const sp = cfg?.storeProfile || {};
+            if (typeof sp.ownerGroupId === 'string') ownerGroupId = sp.ownerGroupId.trim();
+            if (typeof sp.ownerGroupName === 'string') ownerGroupName = sp.ownerGroupName.trim();
+            if (Array.isArray(sp.ownerPhones) && sp.ownerPhones.length > 0) {
+                ownerPhones = sp.ownerPhones.map(p => String(p).replace(/\D/g, '').slice(-10)).filter(p => p.length === 10);
+            }
+        }
+    } catch (e) {}
+    return {
+        ownerGroupId: ownerGroupId.endsWith('@g.us') ? ownerGroupId : '',
+        ownerGroupName,
+        ownerPhones
+    };
+}
+
+async function sendWhatsAppToOwners(message, tag = 'ALERT', targetNumbers = null, dedupeKey = null) {
+    const rawMsg = String(message || '');
+    const taggedMessage = rawMsg.includes('COBB NIGDHU') ? rawMsg : `${NIGDHU_OWNER_BADGE}${rawMsg}`;
+    const { ownerGroupId, ownerGroupName, ownerPhones } = getLocalOwnerRouting();
+
+    // When a dedicated branch WhatsApp Group is set (and no explicit one-off test number was passed),
+    // route ALL Nigdhu alerts strictly to that Group ONLY (stopping personal owner DMs).
+    if (!targetNumbers && ownerGroupId) {
         try {
-            await axios.post(WHATSAPP_GATEWAY_URL, {
-                number: phone,
-                message: message
-            }, { timeout: 8000 });
-            console.log(`[SYNC AGENT] 📲 WhatsApp [${tag}] dispatched to ${phone}`);
+            const payload = { number: ownerGroupId, message: taggedMessage };
+            if (dedupeKey) payload.dedupeKey = dedupeKey;
+            const res = await axios.post(WHATSAPP_GATEWAY_URL, payload, { timeout: 25000 });
+            if (res.data && res.data.success === false) {
+                appendOwnerAlertLog(`WhatsApp [${tag}] rejected for group ${ownerGroupId}: ${res.data.error || 'unknown error'}`);
+                return false;
+            }
+            appendOwnerAlertLog(`📲 WhatsApp [${tag}] dispatched to Branch Group: ${ownerGroupName || ownerGroupId}`);
+            return true;
         } catch (err) {
-            console.warn(`[SYNC AGENT] WhatsApp dispatch to ${phone} note:`, err.response?.data?.error || err.message);
+            const errMsg = err.response?.data?.error || err.message;
+            appendOwnerAlertLog(`⚠️ WhatsApp group [${tag}] (${ownerGroupId}) failed (will retry): ${errMsg}`);
+            return false;
         }
     }
+
+    const recipients = targetNumbers || ownerPhones;
+    if (!recipients || recipients.length === 0) return false;
+    let sentAny = false;
+    for (const phone of recipients) {
+        try {
+            const payload = { number: phone, message: taggedMessage };
+            if (dedupeKey) payload.dedupeKey = `${dedupeKey}:${phone}`;
+            const res = await axios.post(WHATSAPP_GATEWAY_URL, payload, { timeout: 25000 });
+            if (!res.data || res.data.success !== false) {
+                sentAny = true;
+                appendOwnerAlertLog(`📲 WhatsApp [${tag}] dispatched to ${phone}`);
+            }
+        } catch (err) {
+            appendOwnerAlertLog(`⚠️ WhatsApp [${tag}] to ${phone} note: ${err.response?.data?.error || err.message}`);
+        }
+    }
+    return sentAny;
 }
 
 // --- SMART TIERED SYNC ENDPOINTS ---
-// Tier 1: Real-Time Operational Data (Every 2 minutes)
-// Key daily numbers that need frequent updates for store owner visibility
+// Tier 1: Ultra-Fast Real-Time Operational Data (Every 30 seconds)
+// Keep lightweight so SQLEXPRESS never saturates on an 8GB counter PC
 const operationalEndpoints = [
     "/api/sales/overview",
     { url: "/api/sales/live?days=7", docName: "sales_live" },
-    { url: "/api/sales/daily-month", docName: "sales_daily-month", aliasDocs: ["sales_daily_month"] },
     "/api/analytics/hourly",
-    "/api/analytics/today-top-articles",
-    "/api/reconciliation/latest",
-    "/api/reconciliation/denomination-data",
-    "/api/gateway/status",
-    "/api/system/health",
+    { url: "/api/expenses/today", docName: "expenses_today" },
     { url: "/api/sales/cancelled?limit=15", docName: "sales_cancelled" },
+    "/api/reconciliation/latest",
+    "/api/gateway/status",
+    "/api/system/health"
+];
+
+// Tier 2: Standard Daily Operations (Every 2 minutes)
+// Data that shifts occasionally throughout the business day
+const standardEndpoints = [
+    { url: "/api/sales/daily-month", docName: "sales_daily-month", aliasDocs: ["sales_daily_month"] },
+    "/api/analytics/today-top-articles",
+    "/api/reconciliation/denomination-data",
     "/api/alterations",
     "/api/parcels/transit",
     "/api/ratings",
     "/api/whatsapp/inbound-alerts",
     { url: "/api/config/current", docName: "store_config" },
-    { url: "/api/expenses/today", docName: "expenses_today" },
     { url: "/api/financials/dynamic-breakeven", docName: "dynamic_breakeven", aliasDocs: ["financials_dynamic-breakeven"] },
     { url: "/api/reports/eod-summary", docName: "reports_eod-summary", aliasDocs: ["eod_summary"] },
     { url: "/api/khata/customers", docName: "khata_customers" },
-    { url: "/api/khata/summary", docName: "khata_summary" }
-];
-
-// Tier 2: Standard Daily Operations (Every 15 minutes)
-// Data that shifts occasionally throughout the business day
-const standardEndpoints = [
+    { url: "/api/khata/summary", docName: "khata_summary" },
     { url: "/api/sales/history?days=30&limit=300", docName: "sales_history" },
     "/api/analytics/top-movers",
     "/api/sales/returns",
@@ -242,12 +310,23 @@ const deepAnalyticsEndpoints = [
 ];
 
 const lastPayloadHash = new Map();
+const inFlightTiers = new Set();
 
 async function syncEndpointList(items, tierName = 'Sync') {
     if (!db) {
         console.log(`[SYNC AGENT] Firebase not configured yet. Skipping ${tierName}.`);
         return;
     }
+    const tierKey =
+        items === operationalEndpoints ? 'operational' :
+        items === standardEndpoints ? 'standard' :
+        items === deepAnalyticsEndpoints ? 'deep' :
+        tierName;
+    if (inFlightTiers.has(tierKey)) {
+        return;
+    }
+    inFlightTiers.add(tierKey);
+    try {
 
     console.log(`\n[SYNC AGENT] ⚡ Starting [${tierName}] for Store: ${STORE_ID} (${items.length} endpoints) at ${new Date().toLocaleTimeString()}`);
     
@@ -357,19 +436,126 @@ async function syncEndpointList(items, tierName = 'Sync') {
         }
     };
 
-    const CONCURRENCY = 4;
+    const CONCURRENCY = 2;
     for (let i = 0; i < items.length; i += CONCURRENCY) {
         const chunk = items.slice(i, i + CONCURRENCY);
         await Promise.allSettled(chunk.map(syncSingleItem));
+    }
+
+    } finally {
+        inFlightTiers.delete(tierKey);
+    }
+}
+
+function normalizeIbtCode(code) {
+    const clean = String(code || '').trim().toUpperCase();
+    return clean ? (clean.replace(/^0+/, '') || clean) : '';
+}
+
+let isIbtReconcileRunning = false;
+async function reconcileIbtWithLocalPos() {
+    if (!db || isIbtReconcileRunning) return;
+    isIbtReconcileRunning = true;
+    try {
+        const snap = await db.collection('ibt_requests').where('from', '==', STORE_ID).get();
+        if (!snap || snap.empty) return;
+        const activeDocs = [];
+        snap.forEach(d => {
+            const data = d.data() || {};
+            if (['active_brought', 'requested', 'dispatched'].includes(data.status)) {
+                activeDocs.push({ id: d.id, ...data });
+            }
+        });
+        if (activeDocs.length === 0) return;
+
+        const liveRes = await axios.get(`${LOCAL_API}/api/sales/live?days=14`, { timeout: 10000 });
+        const bills = Array.isArray(liveRes.data) ? liveRes.data : [];
+        if (bills.length === 0) return;
+
+        for (const item of activeDocs) {
+            const targetCodes = new Set();
+            if (item.barcode) targetCodes.add(normalizeIbtCode(item.barcode));
+            if (Array.isArray(item.items)) {
+                item.items.forEach(sub => {
+                    if (sub?.barcode) targetCodes.add(normalizeIbtCode(sub.barcode));
+                });
+            }
+            targetCodes.delete('');
+            if (targetCodes.size === 0) continue;
+
+            const sinceMs = Number(item.timestamp || 0) - (5 * 60 * 1000);
+            let matchedBill = null;
+            let netQty = 0;
+
+            for (const b of bills) {
+                if (Number(b.Cancelled || 0) === 1) continue;
+                const bMs = b.BillTime ? new Date(b.BillTime).getTime() : 0;
+                if (sinceMs > 0 && bMs > 0 && bMs < sinceMs) continue;
+                for (const bi of (b.Items || [])) {
+                    const code = normalizeIbtCode(bi.Barcode);
+                    if (code && targetCodes.has(code)) {
+                        netQty += Number(bi.Quantity || 1);
+                        if (Number(bi.Quantity || 1) > 0 && !matchedBill) {
+                            matchedBill = b;
+                        }
+                    }
+                }
+            }
+
+            if (netQty > 0 && matchedBill) {
+                const billNo = String(matchedBill.BillNumber || matchedBill.BillId || 'POS').trim();
+                await db.collection('ibt_requests').doc(item.id).set({
+                    status: 'billed',
+                    autoCleared: true,
+                    billedInBillNo: billNo,
+                    billedBranch: STORE_ID,
+                    billedAt: new Date().toISOString()
+                }, { merge: true });
+                console.log(`[SYNC AGENT] 🔄 Auto-cleared IBT item ${item.id} (billed at ${STORE_ID} in Bill #${billNo})`);
+            }
+        }
+    } catch (err) {
+        console.warn('[SYNC AGENT] IBT reconcile note:', err.message);
+    } finally {
+        isIbtReconcileRunning = false;
     }
 }
 
 // --- FAST REAL-TIME CHECKOUT PUSH ALERTS ---
 const knownBillIds = new Set();
+const sentOwnerWaIds = new Set();
+try {
+    if (fs.existsSync(SENT_OWNER_ALERTS_FILE)) {
+        fs.readFileSync(SENT_OWNER_ALERTS_FILE, 'utf8')
+            .split(/\r?\n/)
+            .map(l => l.trim())
+            .filter(Boolean)
+            .forEach(id => sentOwnerWaIds.add(id));
+    }
+} catch (_) {}
+
+function markOwnerAlertSent(id) {
+    if (!id || sentOwnerWaIds.has(id)) return;
+    sentOwnerWaIds.add(id);
+    try {
+        fs.appendFileSync(SENT_OWNER_ALERTS_FILE, `${id}\n`, 'utf8');
+    } catch (_) {}
+}
+
+function getLocalDateKey() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
 let isFirstLiveBillsRun = true;
+let isCheckoutPollRunning = false;
 
 async function checkAndDispatchCheckoutAlerts() {
-    if (!db) return;
+    if (!db || isCheckoutPollRunning) return;
+    isCheckoutPollRunning = true;
     try {
         const response = await axios.get(`${LOCAL_API}/api/sales/live?limit=15`, { timeout: 10000 });
         const bills = Array.isArray(response.data) ? response.data : [];
@@ -377,58 +563,73 @@ async function checkAndDispatchCheckoutAlerts() {
         if (isFirstLiveBillsRun) {
             isFirstLiveBillsRun = false;
             const now = Date.now();
+            const todayKey = getLocalDateKey();
             bills.forEach(b => {
                 const id = String(b.BillId || b.BillNumber).trim();
+                if (!id) return;
+                const billDateStr = b.BillDate ? String(b.BillDate).slice(0, 10) : '';
                 let billTimeMillis = 0;
                 if (b.BillTime) billTimeMillis = new Date(b.BillTime).getTime();
                 else if (b.BillDate) billTimeMillis = new Date(b.BillDate).getTime();
 
-                // Only seed as historical if it is older than 5 minutes
+                // Seed Firestore/FCM push deduplication for bills older than 5 minutes
                 if (billTimeMillis && (now - billTimeMillis > 5 * 60 * 1000)) {
-                    if (id) knownBillIds.add(id);
+                    knownBillIds.add(id);
+                }
+                // Only seed previous days into sentOwnerWaIds; never drop today's un-sent group alerts across restarts
+                if (billDateStr && billDateStr < todayKey) {
+                    markOwnerAlertSent(id);
                 }
             });
-            console.log(`[SYNC AGENT] 🔔 Checkout alert engine armed with ${knownBillIds.size} historical baseline bills.`);
+            appendOwnerAlertLog(`🔔 Checkout alert engine armed (${knownBillIds.size} push baseline, ${sentOwnerWaIds.size} persisted WA alerts).`);
         }
 
         if (bills.length === 0) return;
 
-        // Process newly detected bills in chronological order
-        const newBills = [];
+        // Process newly detected or WA-pending bills in chronological order
+        const pendingBills = [];
         for (let i = bills.length - 1; i >= 0; i--) {
             const b = bills[i];
             const id = String(b.BillId || b.BillNumber).trim();
-            if (id && !knownBillIds.has(id)) {
-                knownBillIds.add(id);
-                newBills.push(b);
+            if (!id) continue;
+            const needsPush = !knownBillIds.has(id);
+            const needsWa = !sentOwnerWaIds.has(id);
+            if (needsPush || needsWa) {
+                pendingBills.push({ bill: b, id, needsPush, needsWa });
             }
         }
 
-        if (newBills.length === 0) return;
+        if (pendingBills.length === 0) return;
 
-        // Invalidate backend sales & VIP cache so overview stats and VIP profiles refresh immediately
-        try {
-            await axios.post(`${LOCAL_API}/api/cache/invalidate-sales`, {}, { timeout: 3000 });
-            lastPayloadHash.delete('customers_vip');
-            lastPayloadHash.delete('loyalty_leaderboard');
-        } catch (cacheErr) {}
-
-        // Fetch registered FCM device tokens for this store
-        let fcmTokens = [];
-        try {
-            const tokenSnap = await db.collection("stores").doc(STORE_ID).collection("fcm_tokens").get();
-            tokenSnap.forEach(docSnap => {
-                const data = docSnap.data();
-                const tok = data?.token || docSnap.id;
-                if (tok && typeof tok === 'string' && tok.length > 20) {
-                    fcmTokens.push({ id: docSnap.id, token: tok });
-                }
-            });
-        } catch (tokErr) {
-            console.warn("[SYNC AGENT] Could not read fcm_tokens:", tokErr.message);
+        const hasNewPush = pendingBills.some(p => p.needsPush);
+        if (hasNewPush) {
+            // Invalidate backend sales & VIP cache so overview stats and VIP profiles refresh immediately
+            try {
+                await axios.post(`${LOCAL_API}/api/cache/invalidate-sales`, {}, { timeout: 3000 });
+                lastPayloadHash.delete('customers_vip');
+                lastPayloadHash.delete('loyalty_leaderboard');
+            } catch (cacheErr) {}
         }
 
-        for (const bill of newBills) {
+        // Fetch registered FCM device tokens only when we have a new push alert
+        let fcmTokens = [];
+        if (hasNewPush) {
+            try {
+                const tokenSnap = await db.collection("stores").doc(STORE_ID).collection("fcm_tokens").get();
+                tokenSnap.forEach(docSnap => {
+                    const data = docSnap.data();
+                    const tok = data?.token || docSnap.id;
+                    if (tok && typeof tok === 'string' && tok.length > 20) {
+                        fcmTokens.push({ id: docSnap.id, token: tok });
+                    }
+                });
+            } catch (tokErr) {
+                console.warn("[SYNC AGENT] Could not read fcm_tokens:", tokErr.message);
+            }
+        }
+
+        for (const entry of pendingBills) {
+            const { bill, id, needsPush, needsWa } = entry;
             const amount = Math.round(Number(bill.Amount || bill.NET_AMOUNT || 0));
             const billNo = String(bill.BillNumber || bill.CM_NO || 'N/A').trim();
             const qty = Number(bill.TotalQty) || (Array.isArray(bill.Items) ? bill.Items.reduce((s, it) => s + (Number(it.Quantity) || 1), 0) : 1);
@@ -538,77 +739,83 @@ async function checkAndDispatchCheckoutAlerts() {
                 createdAt: Date.now()
             };
 
-            // 1. Write to Firestore checkout_notifications (triggers real-time onSnapshot in cobb-ui)
-            await writeCheckoutNotification(String(bill.BillId || billNo), notificationPayload);
-            console.log(`[SYNC AGENT] 📢 New Checkout Alert written to Firestore [${alertType}]: ${title}`);
+            if (needsPush) {
+                knownBillIds.add(id);
+                // 1. Write to Firestore checkout_notifications (triggers real-time onSnapshot in cobb-ui)
+                await writeCheckoutNotification(id, notificationPayload);
+                console.log(`[SYNC AGENT] 📢 New Checkout Alert written to Firestore [${alertType}]: ${title}`);
 
-            // 1b. Immediately resolve billed pending tags & push operational dashboard metrics to Firestore
-            axios.post(`${LOCAL_API}/api/pending-tags/sync-pos`, {}, { timeout: 8000 }).catch(() => {});
-            syncEndpointList(operationalEndpoints, 'Checkout Instant Sync').catch(() => {});
+                // 1b. Immediately resolve billed pending tags, auto-clear IBT items & push operational dashboard metrics to Firestore
+                axios.post(`${LOCAL_API}/api/pending-tags/sync-pos`, {}, { timeout: 8000 }).catch(() => {});
+                reconcileIbtWithLocalPos().catch(() => {});
+                syncEndpointList(operationalEndpoints, 'Checkout Instant Sync').catch(() => {});
 
-            // 2. Dispatch FCM Web Push to registered devices
-            if (messaging && fcmTokens.length > 0) {
-                const rawTokens = fcmTokens.map(t => t.token);
-                try {
-                    const pushRes = await messaging.sendEachForMulticast({
-                        tokens: rawTokens,
-                        notification: {
-                            title: title,
-                            body: body
-                        },
-                        data: {
-                            type: alertType,
-                            title: title,
-                            body: body,
-                            billNumber: billNo,
-                            billId: String(bill.BillId || ''),
-                            amount: String(amount),
-                            customer: custDisplay,
-                            customerName: custName,
-                            customerPhone: custPhone,
-                            discountAmount: String(discountAmt),
-                            discountPercent: String(discountPct),
-                            url: clickUrl
-                        },
-                        webpush: {
-                            headers: {
-                                Urgency: 'high'
-                            },
-                            fcmOptions: {
-                                link: clickUrl
-                            },
+                // 2. Dispatch FCM Web Push to registered devices
+                if (messaging && fcmTokens.length > 0) {
+                    const rawTokens = fcmTokens.map(t => t.token);
+                    try {
+                        const pushRes = await messaging.sendEachForMulticast({
+                            tokens: rawTokens,
                             notification: {
                                 title: title,
+                                body: body
+                            },
+                            data: {
+                                type: alertType,
+                                title: title,
                                 body: body,
-                                icon: '/ors-logo.png',
-                                badge: '/ors-logo.png',
-                                tag: tag,
-                                requireInteraction: 'true'
-                            }
-                        }
-                    });
-
-                    console.log(`[SYNC AGENT] 📲 FCM Push sent to ${rawTokens.length} devices (Success: ${pushRes.successCount}, Fail: ${pushRes.failureCount})`);
-
-                    // Clean up unregistered tokens
-                    if (pushRes.failureCount > 0) {
-                        pushRes.responses.forEach(async (resp, idx) => {
-                            if (!resp.success) {
-                                const errCode = resp.error?.code;
-                                if (errCode === 'messaging/registration-token-not-registered' || errCode === 'messaging/invalid-argument') {
-                                    const staleId = fcmTokens[idx].id;
-                                    try {
-                                        await db.collection("stores").doc(STORE_ID).collection("fcm_tokens").doc(staleId).delete();
-                                        console.log(`[SYNC AGENT] 🧹 Removed stale FCM token: ${staleId}`);
-                                    } catch (e) {}
+                                billNumber: billNo,
+                                billId: String(bill.BillId || ''),
+                                amount: String(amount),
+                                customer: custDisplay,
+                                customerName: custName,
+                                customerPhone: custPhone,
+                                discountAmount: String(discountAmt),
+                                discountPercent: String(discountPct),
+                                url: clickUrl
+                            },
+                            webpush: {
+                                headers: {
+                                    Urgency: 'high'
+                                },
+                                fcmOptions: {
+                                    link: clickUrl
+                                },
+                                notification: {
+                                    title: title,
+                                    body: body,
+                                    icon: '/ors-logo.png',
+                                    badge: '/ors-logo.png',
+                                    tag: tag,
+                                    requireInteraction: 'true'
                                 }
                             }
                         });
+
+                        console.log(`[SYNC AGENT] 📲 FCM Push sent to ${rawTokens.length} devices (Success: ${pushRes.successCount}, Fail: ${pushRes.failureCount})`);
+
+                        // Clean up unregistered tokens
+                        if (pushRes.failureCount > 0) {
+                            pushRes.responses.forEach(async (resp, idx) => {
+                                if (!resp.success) {
+                                    const errCode = resp.error?.code;
+                                    if (errCode === 'messaging/registration-token-not-registered' || errCode === 'messaging/invalid-argument') {
+                                        const staleId = fcmTokens[idx].id;
+                                        try {
+                                            await db.collection("stores").doc(STORE_ID).collection("fcm_tokens").doc(staleId).delete();
+                                            console.log(`[SYNC AGENT] 🧹 Removed stale FCM token: ${staleId}`);
+                                        } catch (e) {}
+                                    }
+                                }
+                            });
+                        }
+                    } catch (pushErr) {
+                        console.error("[SYNC AGENT] FCM multicast error:", pushErr.message);
                     }
-                } catch (pushErr) {
-                    console.error("[SYNC AGENT] FCM multicast error:", pushErr.message);
                 }
             }
+
+            if (!needsWa) continue;
 
             // 3. Format detailed Purchased Articles list with BARCODE numbers
             let purchasedArticlesText = '';
@@ -728,110 +935,140 @@ async function checkAndDispatchCheckoutAlerts() {
                     `👉 *View Live Bill:* ${PHONE_LINK_URL}/?tab=livebills`;
             }
 
-            sendWhatsAppToOwners(waCheckoutText, `Checkout #${billNo}`).catch(() => {});
+            const waDelivered = await sendWhatsAppToOwners(
+                waCheckoutText,
+                `Checkout #${billNo}`,
+                null,
+                `owner-bill-${id}`
+            );
+            if (waDelivered) {
+                markOwnerAlertSent(id);
+            }
         }
     } catch (err) {
-        // Silently skip if local server is busy or momentarily reloading
+        appendOwnerAlertLog(`Checkout poll note: ${err.message}`);
+    } finally {
+        isCheckoutPollRunning = false;
     }
 }
 
 // --- FAST REAL-TIME CANCELLED / VOID BILL ALERTS (FRAUD PREVENTION) ---
 const knownCancelledBillIds = new Set();
 let isFirstCancelledBillsRun = true;
+let isCancelledPollRunning = false;
 
 async function checkAndDispatchCancelledBillAlerts() {
-    if (!db) return;
+    if (!db || isCancelledPollRunning) return;
+    isCancelledPollRunning = true;
     try {
         const response = await axios.get(`${LOCAL_API}/api/sales/cancelled?limit=10`, { timeout: 10000 });
         const cancelledBills = Array.isArray(response.data) ? response.data : [];
         if (isFirstCancelledBillsRun) {
             isFirstCancelledBillsRun = false;
+            const todayKey = getLocalDateKey();
             cancelledBills.forEach(b => {
                 const id = String(b.BillId || b.BillNumber).trim();
-                if (id) knownCancelledBillIds.add(id);
+                if (!id) return;
+                knownCancelledBillIds.add(id);
+                const billDateStr = b.BillDate ? String(b.BillDate).slice(0, 10) : '';
+                if (!billDateStr || billDateStr < todayKey) {
+                    markOwnerAlertSent(`cancelled:${id}`);
+                }
             });
         }
 
         if (cancelledBills.length === 0) return;
 
-        const newlyCancelled = [];
+        const pendingCancelled = [];
         for (let i = cancelledBills.length - 1; i >= 0; i--) {
             const b = cancelledBills[i];
             const id = String(b.BillId || b.BillNumber).trim();
-            if (id && !knownCancelledBillIds.has(id)) {
-                knownCancelledBillIds.add(id);
-                newlyCancelled.push(b);
+            if (!id) continue;
+            const needsPush = !knownCancelledBillIds.has(id);
+            const waKey = `cancelled:${id}`;
+            const needsWa = !sentOwnerWaIds.has(waKey);
+            if (needsPush || needsWa) {
+                pendingCancelled.push({ bill: b, id, waKey, needsPush, needsWa });
             }
         }
 
-        if (newlyCancelled.length === 0) return;
+        if (pendingCancelled.length === 0) return;
 
+        const hasNewPush = pendingCancelled.some(p => p.needsPush);
         let fcmTokens = [];
-        try {
-            const tokenSnap = await db.collection("stores").doc(STORE_ID).collection("fcm_tokens").get();
-            tokenSnap.forEach(docSnap => {
-                const tok = docSnap.data()?.token || docSnap.id;
-                if (tok && typeof tok === 'string' && tok.length > 20) {
-                    fcmTokens.push({ id: docSnap.id, token: tok });
-                }
-            });
-        } catch (e) {}
+        if (hasNewPush) {
+            try {
+                const tokenSnap = await db.collection("stores").doc(STORE_ID).collection("fcm_tokens").get();
+                tokenSnap.forEach(docSnap => {
+                    const tok = docSnap.data()?.token || docSnap.id;
+                    if (tok && typeof tok === 'string' && tok.length > 20) {
+                        fcmTokens.push({ id: docSnap.id, token: tok });
+                    }
+                });
+            } catch (e) {}
+        }
 
-        for (const bill of newlyCancelled) {
+        for (const entry of pendingCancelled) {
+            const { bill, id, waKey, needsPush, needsWa } = entry;
             const amount = Math.round(Number(bill.Amount || bill.NET_AMOUNT || 0));
             const billNo = String(bill.BillNumber || bill.CM_NO || 'N/A').trim();
             const staff = bill.Salesperson || 'Counter Staff';
             const cust = bill.CustomerName && bill.CustomerName.trim() ? bill.CustomerName.trim() : (bill.Phone ? `Cust (${bill.Phone})` : 'Walk-in');
 
-            const title = `🚫 ₹${amount.toLocaleString('en-IN')} CANCELLED — ${cust}`;
-            const body = `👤 Customer: ${cust} • Bill #${billNo}\n⚠️ Warning: Bill #${billNo} worth ₹${amount.toLocaleString('en-IN')} was cancelled at POS counter by ${staff}!`;
-            const alertId = `cancelled_${bill.BillId || billNo}_${Date.now()}`;
+            if (needsPush) {
+                knownCancelledBillIds.add(id);
+                const title = `🚫 ₹${amount.toLocaleString('en-IN')} CANCELLED — ${cust}`;
+                const body = `👤 Customer: ${cust} • Bill #${billNo}\n⚠️ Warning: Bill #${billNo} worth ₹${amount.toLocaleString('en-IN')} was cancelled at POS counter by ${staff}!`;
+                const alertId = `cancelled_${bill.BillId || billNo}_${Date.now()}`;
 
-            const payload = {
-                billId: alertId,
-                billNumber: billNo,
-                type: 'cancelled_bill',
-                amount,
-                salesperson: staff,
-                customer: cust,
-                title,
-                body,
-                url: '/?tab=livebills',
-                createdAt: Date.now(),
-                timestamp: FieldValue.serverTimestamp()
-            };
+                const payload = {
+                    billId: alertId,
+                    billNumber: billNo,
+                    type: 'cancelled_bill',
+                    amount,
+                    salesperson: staff,
+                    customer: cust,
+                    title,
+                    body,
+                    url: '/?tab=livebills',
+                    createdAt: Date.now(),
+                    timestamp: FieldValue.serverTimestamp()
+                };
 
-            await writeCheckoutNotification(alertId, payload);
-            console.log(`[SYNC AGENT] 📢 Cancelled Bill Alert written to Firestore: ${title}`);
+                await writeCheckoutNotification(alertId, payload);
+                console.log(`[SYNC AGENT] 📢 Cancelled Bill Alert written to Firestore: ${title}`);
 
-            if (messaging && fcmTokens.length > 0) {
-                const rawTokens = fcmTokens.map(t => t.token);
-                await messaging.sendEachForMulticast({
-                    tokens: rawTokens,
-                    notification: { title, body },
-                    data: {
-                        type: 'cancelled_bill',
-                        title,
-                        body,
-                        billNumber: billNo,
-                        amount: String(amount),
-                        customer: cust,
-                        url: '/?tab=livebills'
-                    },
-                    webpush: {
-                        fcmOptions: { link: '/?tab=livebills' },
-                        notification: {
+                if (messaging && fcmTokens.length > 0) {
+                    const rawTokens = fcmTokens.map(t => t.token);
+                    await messaging.sendEachForMulticast({
+                        tokens: rawTokens,
+                        notification: { title, body },
+                        data: {
+                            type: 'cancelled_bill',
                             title,
                             body,
-                            icon: '/ors-logo.png',
-                            badge: '/ors-logo.png',
-                            tag: `cobb-cancelled-${billNo}`
+                            billNumber: billNo,
+                            amount: String(amount),
+                            customer: cust,
+                            url: '/?tab=livebills'
+                        },
+                        webpush: {
+                            fcmOptions: { link: '/?tab=livebills' },
+                            notification: {
+                                title,
+                                body,
+                                icon: '/ors-logo.png',
+                                badge: '/ors-logo.png',
+                                tag: `cobb-cancelled-${billNo}`
+                            }
                         }
-                    }
-                }).catch(e => console.warn('[SYNC AGENT] Cancelled bill FCM push notice:', e.message));
+                    }).catch(e => console.warn('[SYNC AGENT] Cancelled bill FCM push notice:', e.message));
+                }
             }
 
-            // Dispatch WhatsApp cancelled bill alert to 4 store owners — Amount and Customer on Priority
+            if (!needsWa) continue;
+
+            // Dispatch WhatsApp cancelled bill alert to Branch Group / owners — Amount and Customer on Priority
             const waCancelledText = 
                 `🚫 *CANCELLED BILL: ₹${amount.toLocaleString('en-IN')}*\n` +
                 `👤 *Customer:* *${cust}*\n` +
@@ -844,10 +1081,20 @@ async function checkAndDispatchCancelledBillAlerts() {
                 `──────────────────────\n` +
                 `⚠️ _Alert: Bill #${billNo} worth ₹${amount.toLocaleString('en-IN')} was cancelled at POS counter._`;
 
-            sendWhatsAppToOwners(waCancelledText, `Cancelled #${billNo}`).catch(() => {});
+            const waDelivered = await sendWhatsAppToOwners(
+                waCancelledText,
+                `Cancelled #${billNo}`,
+                null,
+                `owner-cancelled-${id}`
+            );
+            if (waDelivered) {
+                markOwnerAlertSent(waKey);
+            }
         }
     } catch (err) {
-        // Silently skip if endpoint momentarily busy
+        appendOwnerAlertLog(`Cancelled bill poll note: ${err.message}`);
+    } finally {
+        isCancelledPollRunning = false;
     }
 }
 
@@ -1068,6 +1315,27 @@ async function dispatchSystemStatusAlert(status, reason = '') {
 }
 
 // Real-time listener for manual Force Sync triggers from Desktop or Phone Link
+let isForceSyncRunning = false;
+async function runFullForceSync(source = 'Dashboard') {
+    if (isForceSyncRunning) {
+        console.log(`[SYNC AGENT] Force Sync already in progress (ignoring duplicate ${source}).`);
+        return;
+    }
+    isForceSyncRunning = true;
+    const t0 = Date.now();
+    console.log(`[SYNC AGENT] ⚡ Force Sync triggered from ${source}! Syncing whole app (all 3 tiers)...`);
+    try {
+        await syncEndpointList(operationalEndpoints, 'Force Sync Operational');
+        await syncEndpointList(standardEndpoints, 'Force Sync Standard');
+        await syncEndpointList(deepAnalyticsEndpoints, 'Force Sync Deep Analytics');
+        console.log(`[SYNC AGENT] ✅ Force Sync completed in ${((Date.now() - t0) / 1000).toFixed(1)}s (all tiers).`);
+    } catch (err) {
+        console.warn('[SYNC AGENT] Force Sync notice:', err.message);
+    } finally {
+        isForceSyncRunning = false;
+    }
+}
+
 function listenForForceSyncTriggers() {
     if (!db) return;
     let isSeeded = false;
@@ -1090,15 +1358,7 @@ function listenForForceSyncTriggers() {
                 if (Date.now() - trigMs > 30000) return; // Ignore stale triggers older than 30s
 
                 lastHandledTrigger = trigMs;
-                console.log(`[SYNC AGENT] ⚡ Manual Force Sync triggered from ${data.source || 'Dashboard'} (${sid})! Syncing whole app (all 3 tiers)...`);
-                try {
-                    await syncEndpointList(operationalEndpoints, 'Force Sync Operational');
-                    await syncEndpointList(standardEndpoints, 'Force Sync Standard');
-                    await syncEndpointList(deepAnalyticsEndpoints, 'Force Sync Deep Analytics');
-                    console.log(`[SYNC AGENT] ✅ Manual Force Sync completed successfully (all tiers).`);
-                } catch (err) {
-                    console.warn('[SYNC AGENT] Manual Force Sync notice:', err.message);
-                }
+                await runFullForceSync(data.source || `Firestore:${sid}`);
             }, (err) => {
                 console.warn(`[SYNC AGENT] sync_trigger listener warning (${sid}):`, err.message);
             });
@@ -1243,6 +1503,8 @@ function listenForStoreConfigChanges() {
                 if (
                     cp.storeName !== lp.storeName ||
                     cp.branch !== lp.branch ||
+                    (cp.ownerGroupId || '') !== (lp.ownerGroupId || '') ||
+                    (cp.ownerGroupName || '') !== (lp.ownerGroupName || '') ||
                     JSON.stringify(cp.ownerPhones) !== JSON.stringify(lp.ownerPhones)
                 ) {
                     localConfig.storeProfile = { ...lp, ...cp };
@@ -1502,16 +1764,27 @@ async function handleGracefulShutdown(signal) {
     process.on(sig, () => handleGracefulShutdown(sig));
 });
 process.on('message', (msg) => {
-    if (msg === 'shutdown') handleGracefulShutdown('pm2:shutdown');
+    if (msg === 'shutdown') {
+        handleGracefulShutdown('pm2:shutdown');
+    } else if (msg && msg.type === 'force_sync') {
+        runFullForceSync(msg.source || 'IPC');
+    } else if (msg && msg.type === 'instant_sync') {
+        const src = msg.source || 'IPC_MUTATION';
+        syncEndpointList(operationalEndpoints, 'Operational Tier').catch(() => {});
+        if (msg.includeStandard) {
+            syncEndpointList(standardEndpoints, 'Standard Tier').catch(() => {});
+        }
+        console.log(`[SYNC AGENT] ⚡ Instant Auto-Sync triggered (${src})`);
+    }
 });
 
-// Balanced Tiered Sync Intervals:
-const OPERATIONAL_INTERVAL = 3 * 60 * 1000;      // 3 minutes (Sales, Live, Hourly, Status)
-const STANDARD_INTERVAL = 20 * 60 * 1000;        // 20 minutes (Staff, Returns, Top Movers)
-const DEEP_ANALYTICS_INTERVAL = 120 * 60 * 1000; // 2 hours (Heavy Inventory, GST, PnL)
+// Ultra-Fast Real-Time Showroom Sync Intervals (8 AM - 11 PM):
+const OPERATIONAL_INTERVAL = 30 * 1000;          // 30 seconds (Sales, Live Bills, Hourly, Expenses, Khata)
+const STANDARD_INTERVAL = 2 * 60 * 1000;         // 2 minutes (Pending Tags, Staff Leaderboard, Stock Health, Damages)
+const DEEP_ANALYTICS_INTERVAL = 15 * 60 * 1000;  // 15 minutes (Inventory, Dead Stock, PnL, GST)
 
-// Balanced real-time notifications (30s checkout/cancelled bills, 60s watchdog heartbeat)
-const CHECKOUT_INTERVAL = 10 * 1000;              // 10 seconds for instant live checkout alerts & pending tag clear
+// Real-time alert & heartbeat intervals
+const CHECKOUT_INTERVAL = 10 * 1000;             // 10 seconds for instant checkout alerts & pending tag clear
 const CANCELLED_INTERVAL = 30 * 1000;
 const HEARTBEAT_INTERVAL = 60 * 1000;
 
@@ -1616,24 +1889,25 @@ function startSyncAgent() {
         // 1. Check if the PC physically booted up recently before dispatching alert
         checkAndDispatchPcBootAlert();
 
-        // 2. Fast staggered baseline sync (Operational at +1s, Standard at +4s, Deep Analytics at +10s)
+        // 2. Staggered baseline sync (Operational at +2s, Standard at +20s, Deep Analytics at +45s)
         setTimeout(() => {
             syncEndpointList(operationalEndpoints, 'Operational Tier').catch(err => {
                 console.warn('[SYNC AGENT] Initial operational sync notice:', err.message);
             });
-        }, 1000);
+        }, 2000);
         setTimeout(() => {
             syncEndpointList(standardEndpoints, 'Standard Tier').catch(err => {
                 console.warn('[SYNC AGENT] Initial standard sync notice:', err.message);
             });
-        }, 4000);
+            axios.get(`${LOCAL_API}/api/whatsapp/groups`, { timeout: 9000 }).catch(() => {});
+        }, 20000);
         setTimeout(() => {
             syncEndpointList(deepAnalyticsEndpoints, 'Deep Analytics Tier').catch(err => {
                 console.warn('[SYNC AGENT] Initial deep analytics sync notice:', err.message);
             });
-        }, 10000);
+        }, 45000);
 
-        // 3. Start balanced tiered intervals & remote test listeners
+        // 3. Start ultra-fast showroom-hours intervals (8 AM - 11 PM) & remote listeners
         checkAndDispatchCheckoutAlerts();
         checkAndDispatchCancelledBillAlerts();
         listenForTestAlertsAndDispatchFcm();
@@ -1647,14 +1921,16 @@ function startSyncAgent() {
         setInterval(() => {
             if (isClosedNight(23, 8)) return;
             syncEndpointList(operationalEndpoints, 'Operational Tier');
+            reconcileIbtWithLocalPos().catch(() => {});
         }, OPERATIONAL_INTERVAL);
         setInterval(() => {
             if (isClosedNight(23, 8)) return;
             syncEndpointList(standardEndpoints, 'Standard Tier');
+            axios.get(`${LOCAL_API}/api/whatsapp/groups`, { timeout: 9000 }).catch(() => {});
         }, STANDARD_INTERVAL);
         setInterval(() => {
-            if (isClosedNight(22, 9)) {
-                console.log(`[SYNC AGENT] 🌙 Store closed. Skipping heavy catalog sync.`);
+            if (isClosedNight(23, 8)) {
+                console.log(`[SYNC AGENT] 🌙 Store closed (11 PM - 8 AM). Skipping catalog sync.`);
                 return;
             }
             syncEndpointList(deepAnalyticsEndpoints, 'Deep Analytics Tier');
