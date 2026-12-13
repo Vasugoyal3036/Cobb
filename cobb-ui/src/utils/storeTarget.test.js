@@ -58,8 +58,8 @@ describe('storeTarget (Dual Phone Link Store Isolation)', () => {
   });
 
   it('resolves store doc ID cleanly without leaking Pundri on Nigdhu domain or empty/ALL state', () => {
-    expect(resolveStoreDocId('', { hostname: 'localhost', env: {} })).toBe(NIGDHU_STORE_ID);
-    expect(resolveStoreDocId('ALL', { hostname: 'localhost', env: {} })).toBe(NIGDHU_STORE_ID);
+    expect(resolveStoreDocId('', { hostname: 'localhost', env: {} })).toBe(PUNDRI_STORE_ID);
+    expect(resolveStoreDocId('ALL', { hostname: 'localhost', env: {} })).toBe(PUNDRI_STORE_ID);
     expect(resolveStoreDocId('DEMO_STORE_001', { hostname: 'localhost', env: {} })).toBe(PUNDRI_STORE_ID);
     expect(resolveStoreDocId(PUNDRI_STORE_ID, { hostname: 'cobb-nigdhu.web.app', env: {} })).toBe(NIGDHU_STORE_ID);
     expect(resolveStoreDocId(NIGDHU_STORE_ID, { hostname: 'cobb-store.web.app', env: {} })).toBe(PUNDRI_STORE_ID);

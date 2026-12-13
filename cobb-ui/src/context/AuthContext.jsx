@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useCallback, useEffect } fr
 import { logAuthEvent } from '../utils/auditLogger';
 import { db } from '../utils/firebase';
 import { doc, getDoc, setDoc, updateDoc, collection, onSnapshot } from 'firebase/firestore';
-import { resolveStoreTarget } from '../utils/storeTarget';
+import { resolveStoreTarget, getLockedStoreId } from '../utils/storeTarget';
 
 export const FIRM_NAME = 'Cobb Apparels';
 
@@ -172,7 +172,7 @@ export const AuthProvider = ({ children }) => {
     // Security: Automatically lock non-owners out of 'ALL' (Consolidated Multi-Store HQ) view
     if (newRole !== 'owner') {
       setActiveStore(prev => {
-        const locked = (!prev || prev === 'ALL') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : prev;
+        const locked = (!prev || prev === 'ALL') ? getLockedStoreId() : prev;
         try { localStorage.setItem('cobb_active_store', locked); } catch {}
         return locked;
       });
@@ -267,7 +267,7 @@ export const AuthProvider = ({ children }) => {
     // Security: Automatically lock non-owners out of 'ALL' view
     if (targetRole !== 'owner') {
       setActiveStore(prev => {
-        const locked = (!prev || prev === 'ALL') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : prev;
+        const locked = (!prev || prev === 'ALL') ? getLockedStoreId() : prev;
         try { localStorage.setItem('cobb_active_store', locked); } catch {}
         return locked;
       });
@@ -323,7 +323,7 @@ export const AuthProvider = ({ children }) => {
 
     if (loggedUser.role !== 'owner') {
       setActiveStore(prev => {
-        const locked = (!prev || prev === 'ALL') ? (import.meta.env.VITE_DEFAULT_STORE_ID || 'STORE_NIGDHU_002') : prev;
+        const locked = (!prev || prev === 'ALL') ? getLockedStoreId() : prev;
         try { localStorage.setItem('cobb_active_store', locked); } catch {}
         return locked;
       });

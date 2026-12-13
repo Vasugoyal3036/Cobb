@@ -66,7 +66,7 @@ export function resolveStoreTarget(options = {}) {
     return { storeId: PUNDRI_STORE_ID, isLocked: true, source: 'host-pundri' };
   }
 
-  const defaultStore = String(env.VITE_DEFAULT_STORE_ID || '').trim() || NIGDHU_STORE_ID;
+  const defaultStore = String(env.VITE_DEFAULT_STORE_ID || '').trim() || PUNDRI_STORE_ID;
   const allowSwitch = String(env.VITE_ALLOW_STORE_SWITCH || '').toLowerCase() === 'true';
   return {
     storeId: defaultStore,

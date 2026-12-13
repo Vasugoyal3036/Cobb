@@ -25,10 +25,33 @@ function emitVersionJsonPlugin() {
   };
 }
 
+function detectLocalStoreId() {
+  if (process.env.VITE_DEFAULT_STORE_ID) return process.env.VITE_DEFAULT_STORE_ID.trim();
+  try {
+    const cfgPath = path.resolve(__dirname, '../CobbDashboard/store_config.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      const sid = cfg?.storeProfile?.storeId;
+      if (sid && sid !== 'ALL') return String(sid).trim();
+    }
+  } catch {}
+  try {
+    const envPath = path.resolve(__dirname, '../CobbDashboard/.env');
+    if (fs.existsSync(envPath)) {
+      const m = fs.readFileSync(envPath, 'utf8').match(/^STORE_ID\s*=\s*['"]?([^'"\r\n]+)['"]?/m);
+      if (m && m[1] && m[1].trim() !== 'ALL') return m[1].trim();
+    }
+  } catch {}
+  return 'DEMO_STORE_001';
+}
+
+const DETECTED_STORE_ID = detectLocalStoreId();
+
 export default defineConfig({
   base: './',
   define: {
-    __COBB_BUILD_ID__: JSON.stringify(BUILD_ID)
+    __COBB_BUILD_ID__: JSON.stringify(BUILD_ID),
+    'import.meta.env.VITE_DEFAULT_STORE_ID': JSON.stringify(DETECTED_STORE_ID),
   },
   plugins: [
     react(),
