@@ -257,7 +257,13 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
     [passes]
   );
   const historyItems = useMemo(
-    () => passes.filter(p => ['billed', 'received', 'cancelled'].includes(p.status)),
+    () => passes
+      .filter(p => ['billed', 'received', 'cancelled'].includes(p.status))
+      .sort((a, b) => {
+        const aTime = new Date(a.billedAt || a.receivedAt || a.cancelledAt || a.timestamp || 0).getTime() || 0;
+        const bTime = new Date(b.billedAt || b.receivedAt || b.cancelledAt || b.timestamp || 0).getTime() || 0;
+        return bTime - aTime;
+      }),
     [passes]
   );
 
@@ -298,7 +304,8 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
             autoCleared: true,
             billedInBillNo: billed.billNo,
             billedBranch: item.from,
-            billedAt: new Date().toISOString()
+            billedAt: billed.billTime || new Date().toISOString(),
+            billedSyncedAt: new Date().toISOString()
           });
           clearedCount++;
         } catch (err) {
@@ -316,10 +323,10 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
   }, [activeItems, salesByStore, API_BASE, currentStoreId, showNotice]);
 
   useEffect(() => {
-    if (activeItems.length > 0 && Object.keys(salesByStore).length > 0) {
+    if (activeItems.length > 0 && (Object.keys(salesByStore).length > 0 || API_BASE)) {
       reconcileActiveWithSales(salesByStore, false);
     }
-  }, [salesByStore, activeItems.length, reconcileActiveWithSales]);
+  }, [salesByStore, activeItems.length, API_BASE, reconcileActiveWithSales]);
 
   // Add a scanned/entered barcode into Brought / Sent items list
   const addBroughtBarcode = async (rawCode, forceAllowManual = false) => {
@@ -1648,11 +1655,18 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
                   <span>• {fromLabel} → {toLabel}</span>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col items-start md:items-end gap-1">
                 {tr.status === 'billed' ? (
-                  <span className="px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 font-bold text-xs border border-emerald-500/30">
-                    ✅ Auto-Cleared • Billed at {fromLabel} {tr.billedInBillNo ? `(#${tr.billedInBillNo})` : ''}
-                  </span>
+                  <>
+                    <span className="px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 font-bold text-xs border border-emerald-500/30">
+                      ✅ Auto-Cleared • Billed at {fromLabel} {tr.billedInBillNo ? `(#${tr.billedInBillNo})` : ''}
+                    </span>
+                    {tr.billedAt && (
+                      <span className="text-[11px] font-semibold text-slate-400 px-1">
+                        🕒 Billed on {new Date(tr.billedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}
+                      </span>
+                    )}
+                  </>
                 ) : (
                   <span className="px-3 py-1.5 rounded-lg bg-slate-700/40 text-slate-300 font-bold text-xs border border-white/10 uppercase">
                     {tr.status}

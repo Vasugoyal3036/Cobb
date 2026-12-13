@@ -509,7 +509,8 @@ async function reconcileIbtWithLocalPos() {
                     autoCleared: true,
                     billedInBillNo: billNo,
                     billedBranch: STORE_ID,
-                    billedAt: new Date().toISOString()
+                    billedAt: matchedBill.BillTime || new Date().toISOString(),
+                    billedSyncedAt: new Date().toISOString()
                 }, { merge: true });
                 console.log(`[SYNC AGENT] 🔄 Auto-cleared IBT item ${item.id} (billed at ${STORE_ID} in Bill #${billNo})`);
             }
