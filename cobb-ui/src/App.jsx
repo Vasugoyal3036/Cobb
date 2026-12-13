@@ -1019,6 +1019,37 @@ export default function App() {
     if (typeof window === 'undefined' || isSilentStandaloneRoute()) return false;
     return 'Notification' in window && Notification.permission === 'default';
   });
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+
+  // Automatic live-update check (Electron & Phone Link): checks /version.json every 5m when visible
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (import.meta.env?.MODE === 'test') return;
+    if (window.location.protocol === 'app:' || window.location.protocol === 'file:') return;
+    const currentBuildId = typeof __COBB_BUILD_ID__ !== 'undefined' ? __COBB_BUILD_ID__ : null;
+    if (!currentBuildId) return;
+
+    let cancelled = false;
+    const checkVersion = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try {
+        const res = await fetch(`${window.location.origin}/version.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && data?.buildId && data.buildId !== currentBuildId) {
+          setUpdateAvailable(true);
+        }
+      } catch {}
+    };
+
+    const initialTimer = setTimeout(checkVersion, 15000);
+    const interval = setInterval(checkVersion, 5 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
+  }, []);
 
   // On Staff Stock Checker / public routes: never register notifications and clear any old staff device push token.
   // On owner/CRM routes: automatically ensure service worker and FCM token registration if permission is granted.
@@ -3123,6 +3154,39 @@ export default function App() {
               </button>
             </div>
           </div>
+        </aside>
+      )}
+
+      {updateAvailable && (
+        <aside className="fixed bottom-20 right-4 z-50 max-w-sm rounded-2xl border border-emerald-500/40 bg-slate-950/95 text-white shadow-2xl px-4 py-3 flex items-center gap-3 backdrop-blur-xl">
+          <Sparkles className="w-5 h-5 text-emerald-400 shrink-0 animate-pulse" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-black text-emerald-300">New App Update Live</p>
+            <p className="text-[11px] text-slate-300">Refresh to load the latest features & fixes.</p>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                if ('caches' in window) {
+                  const keys = await caches.keys();
+                  await Promise.all(keys.map(k => caches.delete(k)));
+                }
+              } catch {}
+              window.location.reload();
+            }}
+            className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black cursor-pointer shrink-0"
+          >
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={() => setUpdateAvailable(false)}
+            className="p-1 text-slate-400 hover:text-white text-xs cursor-pointer"
+            title="Later"
+          >
+            ✕
+          </button>
         </aside>
       )}
 

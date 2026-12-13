@@ -5184,6 +5184,22 @@ app.listen(PORT, () => {
         console.log("[SUPERVISOR] Store closed (22:00-09:00): skipping WhatsApp Chrome launch overnight to save CPU/RAM.");
     }
     setTimeout(() => startCloudSyncHelper(), 1000);
+    setTimeout(() => {
+        try {
+            const { execFile } = require('child_process');
+            const repoRoot = path.join(__dirname, '..');
+            const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+            const gitOpts = { cwd: repoRoot, timeout: 10000, windowsHide: true, env: gitEnv };
+            execFile('git', ['status', '--porcelain'], gitOpts, (stErr, stOut) => {
+                if (stErr || String(stOut || '').trim()) return;
+                execFile('git', ['-c', 'credential.helper=', 'pull', '--rebase', 'origin', 'main'], gitOpts, (pullErr, pullOut) => {
+                    if (!pullErr && pullOut && !pullOut.includes('Already up to date')) {
+                        console.log('[AUTO-UPDATE] Pulled latest unified updates from origin/main:\n' + pullOut.trim());
+                    }
+                });
+            });
+        } catch (e) {}
+    }, 15000);
 
     // Inject WhatsApp sender into Hold Desk router for courtesy pings
     holdsRouter.setSendWhatsApp(async (phone, message) => {
