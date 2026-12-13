@@ -470,7 +470,6 @@ export const triggerTestSystemStatusAlert = async (status = 'online', storeId = 
   const title = isOnline 
     ? `🟢 Test: Store System Online | ${timeStr}`
     : `🔴 Test: Store System Turned OFF | ${timeStr}`;
-  const storeLabel = storeId === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu';
   const body = isOnline
     ? `${storeLabel} POS booted up on ${dateStr} at ${timeStr}. Store system is now active.`
     : `${storeLabel} POS shut down on ${dateStr} at ${timeStr} (Clean Shutdown). Store system is now closed.`;

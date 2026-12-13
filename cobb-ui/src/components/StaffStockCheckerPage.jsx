@@ -671,7 +671,7 @@ export default function StaffStockCheckerPage({
       return;
     }
     const targetSize = sizeVal || selectedSizeFilter || 'Standard';
-    const targetColor = colorVal || activeColor || 'Standard';
+    const targetColor = colorVal || (selectedColorFilter && selectedColorFilter !== 'ALL' ? selectedColorFilter : '') || 'Standard';
 
     let targetBarcode = stockData.scannedBarcode || stockData.articleNo;
     const colorGrp = (stockData.colorGroups || []).find(cg => cg.color === targetColor);
@@ -700,7 +700,7 @@ export default function StaffStockCheckerPage({
       return;
     }
     const targetSize = sizeVal || selectedSizeFilter || 'Standard';
-    const targetColor = colorVal || activeColor || 'Standard';
+    const targetColor = colorVal || (selectedColorFilter && selectedColorFilter !== 'ALL' ? selectedColorFilter : '') || 'Standard';
 
     let targetBarcode = stockData.scannedBarcode || stockData.articleNo;
     const colorGrp = (stockData.colorGroups || []).find(cg => cg.color === targetColor);
@@ -1774,7 +1774,7 @@ export default function StaffStockCheckerPage({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setThermalTagModalData({ isQuickCategoryMrp: true })}
+                  onClick={() => setThermalTagData({ isQuickCategoryMrp: true })}
                   className={`px-2.5 py-1 rounded-xl border font-black text-[11px] flex items-center gap-1.5 shadow-xs active:scale-95 transition-all cursor-pointer ${isObsidian
                       ? 'bg-neutral-900 border-neutral-800 text-amber-400 hover:bg-neutral-800'
                       : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-100'
@@ -1829,7 +1829,7 @@ export default function StaffStockCheckerPage({
                   <div className="mt-2.5 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setThermalTagModalData({ isQuickCategoryMrp: true, barcode: query })}
+                      onClick={() => setThermalTagData({ isQuickCategoryMrp: true, barcode: query })}
                       className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all"
                     >
                       <Printer className="w-3.5 h-3.5" />

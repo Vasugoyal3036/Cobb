@@ -1,9 +1,33 @@
 export const PUNDRI_STORE_ID = 'DEMO_STORE_001';
 export const NIGDHU_STORE_ID = 'STORE_NIGDHU_002';
+export const HQ_STORE_ID = 'ALL';
 
 export const PUNDRI_PHONE_LINK = 'https://cobb-store.web.app';
 export const NIGDHU_PHONE_LINK = 'https://cobb-nigdhu.web.app';
 export const HQ_PHONE_LINK = 'https://cobb-hq.web.app';
+
+export const STORE_METADATA = {
+  [PUNDRI_STORE_ID]: {
+    id: PUNDRI_STORE_ID,
+    name: 'Cobb Pundri',
+    shortName: 'Cobb Pundri',
+    code: 'GHOF01',
+    city: 'Pundri',
+    phoneLink: PUNDRI_PHONE_LINK,
+  },
+  [NIGDHU_STORE_ID]: {
+    id: NIGDHU_STORE_ID,
+    name: 'Cobb Nigdhu',
+    shortName: 'Cobb Nigdhu',
+    code: 'CNIG02',
+    city: 'Nigdhu',
+    phoneLink: NIGDHU_PHONE_LINK,
+  },
+};
+
+export function getStoreMeta(storeId) {
+  return STORE_METADATA[storeId] || STORE_METADATA[PUNDRI_STORE_ID];
+}
 
 /**
  * Resolves the locked store target from runtime hostname or Vite environment config.

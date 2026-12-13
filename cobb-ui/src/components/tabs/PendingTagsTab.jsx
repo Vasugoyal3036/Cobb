@@ -2424,6 +2424,7 @@ export default function PendingTagsTab({ darkMode, activeStore = resolveStoreDoc
       setBulkAddScanError(`Active Duplicate: "${candidate}" is already on the pending rack (Tag #${activeExisting.id})!`);
       return;
     }
+    const unreturnedBilled = tags.find(t => t.status === 'billed' && !t.returnedToStock && isBarcodeDuplicate(t.barcode, candidate));
 
     setBulkAddScanLoading(true);
     setBulkAddScanError('');
@@ -2431,6 +2432,7 @@ export default function PendingTagsTab({ darkMode, activeStore = resolveStoreDoc
 
     try {
       let matchedData = null;
+      let posConfirmedUnbilled = false;
       try {
         const res = await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(candidate)}&mode=single`, { timeout: 12000 });
         if (res.data?.isBilled || res.data?.variants?.[0]?.isBilled) {
@@ -2440,12 +2442,23 @@ export default function PendingTagsTab({ darkMode, activeStore = resolveStoreDoc
         }
         if (res.data?.success && res.data.variants?.length > 0) {
           matchedData = res.data.variants.find(v => isBarcodeDuplicate(v.barcode, candidate)) || res.data.variants[0];
+          posConfirmedUnbilled = true;
         }
       } catch (err) {
         matchedData = await lookupBarcodeInCloudFallback(candidate, activeStore);
       }
+      if (!posConfirmedUnbilled && unreturnedBilled) {
+        setBulkAddScanError(`Already Billed: "${candidate}" was already billed (${unreturnedBilled.billedInBillNo || 'POS'}) and cannot be added!`);
+        setBulkAddScanLoading(false);
+        return;
+      }
       if (!matchedData) {
         matchedData = await lookupBarcodeInCloudFallback(candidate, activeStore);
+      }
+      if (!matchedData) {
+        setBulkAddScanError(`Invalid Barcode: "${candidate}" was not found in POS or store inventory.`);
+        setBulkAddScanLoading(false);
+        return;
       }
 
       const mrpVal = Number(matchedData?.mrp || 0);
@@ -2492,18 +2505,23 @@ export default function PendingTagsTab({ darkMode, activeStore = resolveStoreDoc
     for (const code of lines) {
       if (bulkAddItems.some(it => isBarcodeDuplicate(it.barcode, code))) { skipped++; continue; }
       if (tags.find(t => t.status === 'active' && isBarcodeDuplicate(t.barcode, code))) { skipped++; continue; }
+      const unreturnedBilled = tags.find(t => t.status === 'billed' && !t.returnedToStock && isBarcodeDuplicate(t.barcode, code));
 
       let matchedData = null;
+      let posConfirmedUnbilled = false;
       try {
         const res = await axios.get(`${API_BASE}/api/inventory/quick-scan?q=${encodeURIComponent(code)}&mode=single`, { timeout: 8000 });
         if (res.data?.isBilled || res.data?.variants?.[0]?.isBilled) { skipped++; continue; }
         if (res.data?.success && res.data.variants?.length > 0) {
           matchedData = res.data.variants.find(v => isBarcodeDuplicate(v.barcode, code)) || res.data.variants[0];
+          posConfirmedUnbilled = true;
         }
       } catch (err) {
         matchedData = await lookupBarcodeInCloudFallback(code, activeStore);
       }
+      if (!posConfirmedUnbilled && unreturnedBilled) { skipped++; continue; }
       if (!matchedData) matchedData = await lookupBarcodeInCloudFallback(code, activeStore);
+      if (!matchedData) { skipped++; continue; }
 
       const mrpVal = Number(matchedData?.mrp || 0);
       const discVal = Number(bulkAddShared.discountPercent || 60);

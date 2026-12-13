@@ -129,7 +129,7 @@ export default function AlterationSlipModal({
         </head>
         <body>
           <div class="header">
-            <h1 class="title">${(targetStore === 'DEMO_STORE_001' ? 'COBB GARMENTS PUNDRI' : 'COBB GARMENTS NIGDHU')}</h1>
+            <h1 class="title">${(storeId === 'DEMO_STORE_001' ? 'COBB GARMENTS PUNDRI' : 'COBB GARMENTS NIGDHU')}</h1>
             <p class="subtitle">ALTERATION SLIP</p>
           </div>
           
