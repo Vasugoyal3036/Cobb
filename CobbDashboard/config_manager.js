@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { readJsonSafe, writeJsonAtomic } = require('./json_storage');
 require('dotenv').config();
 
 const CONFIG_FILE = path.join(__dirname, 'store_config.json');
@@ -117,9 +118,8 @@ function getDefaultConfig() {
 
 function loadConfig() {
     try {
-        if (fs.existsSync(CONFIG_FILE)) {
-            const raw = fs.readFileSync(CONFIG_FILE, 'utf8');
-            const parsed = JSON.parse(raw);
+        const parsed = readJsonSafe(CONFIG_FILE, null);
+        if (parsed && typeof parsed === 'object') {
             const defaults = getDefaultConfig();
             return {
                 ...defaults,
@@ -152,7 +152,7 @@ function saveConfig(newConfig) {
             configured: true,
             lastUpdated: new Date().toISOString()
         };
-        fs.writeFileSync(CONFIG_FILE, JSON.stringify(merged, null, 2), 'utf8');
+        writeJsonAtomic(CONFIG_FILE, merged);
         return { success: true, config: getSanitizedConfig(merged) };
     } catch (err) {
         console.error('Error writing store_config.json:', err.message);

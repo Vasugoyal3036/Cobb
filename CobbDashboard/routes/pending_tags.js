@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { sql, createRequest } = require('../db');
 const { resolveStoreIdentity } = require('../store_identity');
+const { readJsonSafe, writeJsonAtomic, createDailyBackupSnapshot } = require('../json_storage');
 
 const TAGS_FILE = path.join(__dirname, '..', 'pending_tags.json');
 const BACKUP_FILE = path.join(__dirname, '..', 'pending_tags.backup.json');
@@ -27,6 +28,49 @@ function withTagsLock(fn) {
     const next = tagsLockChain.then(wrapped, wrapped);
     tagsLockChain = next.catch(() => { });
     return next;
+}
+
+let lastCloudBackupDay = '';
+function getLocalDayKey() {
+    const now = new Date();
+    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+    return local.toISOString().split('T')[0];
+}
+
+async function syncDailyCloudBackup(tags, force = false) {
+    const dayKey = getLocalDayKey();
+    if (!force && lastCloudBackupDay === dayKey) return { skipped: true, dayKey };
+
+    const safeTags = Array.isArray(tags) ? tags : [];
+    const baseDir = path.join(__dirname, '..');
+    createDailyBackupSnapshot(baseDir, ['pending_tags.json', 'pending_tags_audit.jsonl', 'damage_records.json', 'holds.json']);
+
+    if (!firestoreDb) {
+        lastCloudBackupDay = dayKey;
+        return { skipped: false, dayKey, cloudSaved: false };
+    }
+
+    try {
+        const activeStoreId = resolveStoreIdentity().storeId;
+        const payload = buildCloudTagsPayload(safeTags);
+        await firestoreDb
+            .collection('stores')
+            .doc(activeStoreId)
+            .collection('data')
+            .doc(`pending_tags_backup_${dayKey}`)
+            .set({
+                backupDate: dayKey,
+                tags: payload,
+                totalCount: safeTags.length,
+                activeCount: safeTags.filter(t => t.status === 'active').length,
+                createdAt: new Date().toISOString(),
+            }, { merge: true });
+        lastCloudBackupDay = dayKey;
+        return { skipped: false, dayKey, cloudSaved: true, totalCount: safeTags.length };
+    } catch (e) {
+        console.warn('[PENDING TAGS] Cloud daily backup warning:', e.message);
+        return { skipped: false, dayKey, cloudSaved: false, error: e.message };
+    }
 }
 
 // --- Immutable Audit Logger ---
@@ -80,9 +124,7 @@ function writeTags(tags) {
             } catch (bakErr) { }
         }
 
-        const tmp = TAGS_FILE + '.tmp';
-        fs.writeFileSync(tmp, JSON.stringify(safeTags, null, 2), 'utf8');
-        fs.renameSync(tmp, TAGS_FILE);
+        writeJsonAtomic(TAGS_FILE, safeTags, { backup: false });
 
         // Sync ALL active tags + latest 250 history to Cloud Firestore for Phone Link
         if (firestoreDb) {
@@ -442,9 +484,9 @@ async function checkAndResolveBilledTags(tags, customQueryFn = null) {
     }
 }
 
-// Background auto-resolver runs every 20 seconds under strict mutex lock + re-entrancy guard
+// Background auto-resolver runs every 20 seconds WITHOUT holding withTagsLock across slow SQL/cloud I/O
 const PENDING_SYNC_STALE_MS = 20000; // 20 seconds stale threshold
-let pendingBackgroundSyncActive = false;
+let pendingReconcilePromise = null;
 let lastPendingSyncAt = 0;
 let lastPendingSyncMeta = {
     resolvedTags: [],
@@ -453,32 +495,66 @@ let lastPendingSyncMeta = {
     syncedAt: null
 };
 
-const pendingSyncInterval = setInterval(() => {
-    if (pendingBackgroundSyncActive) return;
-    pendingBackgroundSyncActive = true;
-    withTagsLock(async () => {
-        try {
-            const localTags = readTags();
-            const { tags, mergedFromCloudCount = 0, cloudChanged } = await mergeTagsWithCloud(localTags);
+async function runPendingTagsReconcile({ forceSync = false } = {}) {
+    if (pendingReconcilePromise) {
+        return pendingReconcilePromise;
+    }
 
-            // Only run POS query if there are active tags or recently auto-resolved tags
-            const hasActiveTags = tags.some(t => t.status === 'active' && t.barcode);
-            const hasRecentAutoResolved = tags.some(t => t.status === 'billed' && t.autoResolved && (Date.now() - new Date(t.resolvedAt || 0).getTime()) < 86400000);
+    pendingReconcilePromise = (async () => {
+        try {
+            const snapshotTags = await withTagsLock(() => readTags());
+            const cloudRes = await mergeTagsWithCloud(snapshotTags);
+            const cloudTags = cloudRes.tags;
+            const mergedFromCloudCount = cloudRes.mergedFromCloudCount || 0;
+
+            const hasActiveTags = cloudTags.some(t => t.status === 'active' && t.barcode);
+            const hasRecentAutoResolved = cloudTags.some(
+                t => t.status === 'billed' && t.autoResolved && (Date.now() - new Date(t.resolvedAt || 0).getTime()) < 86400000
+            );
 
             let posChanged = false;
             let resolvedTags = [];
             let restoredTags = [];
 
-            if (hasActiveTags || hasRecentAutoResolved) {
-                const posRes = await checkAndResolveBilledTags(tags);
+            if (forceSync || hasActiveTags || hasRecentAutoResolved) {
+                // Work on a cloned snapshot outside the file mutex so live adds/edits are never blocked
+                const workingCopy = JSON.parse(JSON.stringify(cloudTags));
+                const posRes = await checkAndResolveBilledTags(workingCopy);
                 posChanged = posRes.changed;
                 resolvedTags = posRes.resolvedTags || [];
                 restoredTags = posRes.restoredTags || [];
+
+                if (cloudRes.cloudChanged || posChanged) {
+                    const resolvedById = new Map(resolvedTags.map(rt => [rt.id, workingCopy.find(t => t.id === rt.id)]));
+                    const restoredById = new Map(restoredTags.map(rt => [rt.id, workingCopy.find(t => t.id === rt.id)]));
+
+                    await withTagsLock(() => {
+                        let latest = readTags();
+                        if (cloudRes.cloudChanged) {
+                            latest = mergeTagsList(latest, workingCopy).merged;
+                        }
+                        if (resolvedById.size > 0 || restoredById.size > 0) {
+                            latest = latest.map(tag => {
+                                if (resolvedById.has(tag.id) && resolvedById.get(tag.id)) {
+                                    return resolvedById.get(tag.id);
+                                }
+                                if (restoredById.has(tag.id) && restoredById.get(tag.id)) {
+                                    return restoredById.get(tag.id);
+                                }
+                                return tag;
+                            });
+                        }
+                        writeTags(latest);
+                    });
+                }
+            } else if (cloudRes.cloudChanged) {
+                await withTagsLock(() => {
+                    const latest = readTags();
+                    const { merged } = mergeTagsList(latest, cloudTags);
+                    writeTags(merged);
+                });
             }
 
-            if (cloudChanged || posChanged) {
-                writeTags(tags);
-            }
             lastPendingSyncAt = Date.now();
             lastPendingSyncMeta = {
                 resolvedTags,
@@ -486,54 +562,46 @@ const pendingSyncInterval = setInterval(() => {
                 mergedFromCloudCount,
                 syncedAt: new Date(lastPendingSyncAt).toISOString()
             };
-        } catch (e) { }
-    }).finally(() => {
-        pendingBackgroundSyncActive = false;
-    });
+            syncDailyCloudBackup(cloudTags).catch(() => {});
+        } catch (e) {
+            console.warn('[PENDING TAGS] Reconcile warning:', e.message);
+            lastPendingSyncAt = Date.now();
+        } finally {
+            pendingReconcilePromise = null;
+        }
+        return lastPendingSyncMeta;
+    })();
+
+    return pendingReconcilePromise;
+}
+
+const pendingSyncInterval = setInterval(() => {
+    runPendingTagsReconcile().catch(() => {});
 }, 20000);
 if (typeof pendingSyncInterval.unref === 'function') pendingSyncInterval.unref();
 
 // --- ROUTES ---
 
-// GET /api/pending-tags — fast local read when synced recently; full cloud + POS reconciliation on ?sync=true or stale (>45s)
+// GET /api/pending-tags — fast local read; non-blocking background reconcile when stale, bounded wait on ?sync=true
 router.get('/', async (req, res) => {
     try {
         const forceSync = req.query.sync === 'true';
         const isStale = (Date.now() - lastPendingSyncAt) > PENDING_SYNC_STALE_MS;
 
+        if (forceSync) {
+            await Promise.race([
+                runPendingTagsReconcile({ forceSync: true }),
+                new Promise((resolve) => setTimeout(resolve, 5500))
+            ]);
+        } else if (isStale) {
+            runPendingTagsReconcile().catch(() => {});
+        }
+
         const resultPayload = await withTagsLock(async () => {
-            let currentTags = readTags();
-            let resolvedTags = lastPendingSyncMeta.resolvedTags;
-            let restoredTags = lastPendingSyncMeta.restoredTags;
-            let mergedFromCloudCount = 0;
-
-            if (forceSync || isStale) {
-                const cloudRes = await mergeTagsWithCloud(currentTags);
-                currentTags = cloudRes.tags;
-                mergedFromCloudCount = cloudRes.mergedFromCloudCount || 0;
-
-                const hasActiveTags = currentTags.some(t => t.status === 'active' && t.barcode);
-                let posChanged = false;
-
-                if (forceSync || hasActiveTags) {
-                    const posRes = await checkAndResolveBilledTags(currentTags);
-                    resolvedTags = posRes.resolvedTags || [];
-                    restoredTags = posRes.restoredTags || [];
-                    posChanged = posRes.changed;
-                }
-
-                if (cloudRes.cloudChanged || posChanged) {
-                    writeTags(currentTags);
-                }
-
-                lastPendingSyncAt = Date.now();
-                lastPendingSyncMeta = {
-                    resolvedTags,
-                    restoredTags,
-                    mergedFromCloudCount,
-                    syncedAt: new Date(lastPendingSyncAt).toISOString()
-                };
-            }
+            const currentTags = readTags();
+            const resolvedTags = lastPendingSyncMeta.resolvedTags || [];
+            const restoredTags = lastPendingSyncMeta.restoredTags || [];
+            const mergedFromCloudCount = lastPendingSyncMeta.mergedFromCloudCount || 0;
 
             const tags = currentTags.filter(t => t.status !== 'void');
             const activeTags = tags.filter(t => t.status === 'active');
@@ -1612,6 +1680,173 @@ router.post('/bill-customer-hold', async (req, res) => {
             success: true,
             message: `Billed ${billedCount} tag(s) for customer hold in ${billNo}`,
             billedCount
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// ===================================================================
+// BACKUP & RESTORE ENDPOINTS (Daily Local + Cloud Firestore Archives)
+// ===================================================================
+
+// GET /api/pending-tags/backups — List available local & Cloud daily snapshots
+router.get('/backups', async (req, res) => {
+    try {
+        const snapshots = [];
+        const baseDir = path.join(__dirname, '..');
+        const backupsRoot = path.join(baseDir, 'backups');
+
+        if (fs.existsSync(backupsRoot)) {
+            const entries = fs.readdirSync(backupsRoot, { withFileTypes: true })
+                .filter(e => e.isDirectory() && /^\d{4}-\d{2}-\d{2}$/.test(e.name))
+                .sort((a, b) => b.name.localeCompare(a.name))
+                .slice(0, 14);
+
+            for (const entry of entries) {
+                const file = path.join(backupsRoot, entry.name, 'pending_tags.json');
+                if (!fs.existsSync(file)) continue;
+                const parsed = readJsonSafe(file, []);
+                if (!Array.isArray(parsed)) continue;
+                const nonVoid = parsed.filter(t => t && t.status !== 'void');
+                const stat = fs.statSync(file);
+                snapshots.push({
+                    id: `local_${entry.name}`,
+                    date: entry.name,
+                    source: 'local',
+                    totalCount: nonVoid.length,
+                    activeCount: nonVoid.filter(t => t.status === 'active').length,
+                    createdAt: stat.mtime.toISOString(),
+                });
+            }
+        }
+
+        if (firestoreDb) {
+            try {
+                const activeStoreId = resolveStoreIdentity().storeId;
+                const snapList = await Promise.race([
+                    firestoreDb.collection('stores').doc(activeStoreId).collection('data').get(),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('Cloud backups list timeout')), 3500))
+                ]);
+                if (snapList && !snapList.empty) {
+                    snapList.forEach(d => {
+                        if (!d.id.startsWith('pending_tags_backup_')) return;
+                        const data = d.data() || {};
+                        const dateKey = data.backupDate || d.id.replace('pending_tags_backup_', '');
+                        const tagsArr = Array.isArray(data.tags) ? data.tags : [];
+                        snapshots.push({
+                            id: `cloud_${dateKey}`,
+                            docId: d.id,
+                            date: dateKey,
+                            source: 'cloud',
+                            totalCount: Number(data.totalCount ?? tagsArr.length),
+                            activeCount: Number(data.activeCount ?? tagsArr.filter(t => t && t.status === 'active').length),
+                            createdAt: data.createdAt || null,
+                        });
+                    });
+                }
+            } catch (cloudErr) {
+                console.warn('[PENDING TAGS] Cloud backup list note:', cloudErr.message);
+            }
+        }
+
+        snapshots.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (a.source === 'local' ? -1 : 1));
+        res.json({ success: true, backups: snapshots });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/pending-tags/backups/create — Trigger immediate local + cloud snapshot
+router.post('/backups/create', async (req, res) => {
+    try {
+        const currentTags = await withTagsLock(() => readTags());
+        const result = await syncDailyCloudBackup(currentTags, true);
+        appendAuditLog('BACKUP_CREATED', { dayKey: result.dayKey, totalCount: currentTags.length, cloudSaved: result.cloudSaved });
+        res.json({
+            success: true,
+            message: `Backup saved for ${result.dayKey} (${currentTags.length} tag records${result.cloudSaved ? ' + Cloud' : ''}).`,
+            ...result
+        });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// POST /api/pending-tags/backups/restore — Owner/Admin safe restore with pre-restore snapshot
+router.post('/backups/restore', async (req, res) => {
+    try {
+        const role = String(req.headers['x-user-role'] || req.body?.userRole || '').toLowerCase().trim();
+        if (!['owner', 'admin', 'manager'].includes(role)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Only Owner, Admin, or Manager can restore a Pending Tags backup.'
+            });
+        }
+
+        const { date, source = 'local' } = req.body || {};
+        if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(String(date))) {
+            return res.status(400).json({ success: false, error: 'Valid backup date (YYYY-MM-DD) is required.' });
+        }
+
+        const baseDir = path.join(__dirname, '..');
+        let restoredTags = null;
+
+        if (source === 'cloud') {
+            if (!firestoreDb) {
+                return res.status(503).json({ success: false, error: 'Cloud Firestore not initialized on backend.' });
+            }
+            const activeStoreId = resolveStoreIdentity().storeId;
+            const docSnap = await firestoreDb
+                .collection('stores')
+                .doc(activeStoreId)
+                .collection('data')
+                .doc(`pending_tags_backup_${date}`)
+                .get();
+            if (!docSnap.exists || !Array.isArray(docSnap.data()?.tags)) {
+                return res.status(404).json({ success: false, error: `Cloud backup for ${date} not found.` });
+            }
+            restoredTags = docSnap.data().tags;
+        } else {
+            const localFile = path.join(baseDir, 'backups', date, 'pending_tags.json');
+            if (!fs.existsSync(localFile)) {
+                return res.status(404).json({ success: false, error: `Local backup for ${date} not found.` });
+            }
+            const parsed = readJsonSafe(localFile, null);
+            if (!Array.isArray(parsed)) {
+                return res.status(422).json({ success: false, error: `Local backup for ${date} is unreadable.` });
+            }
+            restoredTags = parsed;
+        }
+
+        const summary = await withTagsLock(() => {
+            const current = readTags();
+            const preRestoreDir = path.join(baseDir, 'backups');
+            if (!fs.existsSync(preRestoreDir)) fs.mkdirSync(preRestoreDir, { recursive: true });
+            const preRestorePath = path.join(preRestoreDir, `pending_tags.pre_restore_${Date.now()}.json`);
+            writeJsonAtomic(preRestorePath, current, { backup: false });
+
+            writeTags(restoredTags);
+            appendAuditLog('BACKUP_RESTORED', {
+                date,
+                source,
+                restoredBy: role,
+                previousCount: current.length,
+                restoredCount: restoredTags.length,
+                preRestoreFile: path.basename(preRestorePath),
+            });
+            return {
+                previousCount: current.length,
+                restoredCount: restoredTags.length,
+                activeCount: restoredTags.filter(t => t && t.status === 'active').length,
+                preRestoreFile: path.basename(preRestorePath),
+            };
+        });
+
+        res.json({
+            success: true,
+            message: `Restored ${summary.restoredCount} tags (${summary.activeCount} active) from ${source} backup (${date}). Safety copy saved as ${summary.preRestoreFile}.`,
+            ...summary
         });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });

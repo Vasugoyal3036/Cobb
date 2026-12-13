@@ -204,7 +204,7 @@ export default function PocketKhataTab(props) {
       // 2. Save full voucher (including image) to Cloud Firestore for Owner Approval
       const voucherId = `ev_${Date.now()}`;
       if (db) {
-        await setDoc(doc(db, `stores/${storeDocId}/data/expense_vouchers/${voucherId}`), {
+        await setDoc(doc(db, 'stores', storeDocId, 'expense_vouchers', voucherId), {
           ...expenseData,
           id: voucherId,
           timestamp: serverTimestamp(),

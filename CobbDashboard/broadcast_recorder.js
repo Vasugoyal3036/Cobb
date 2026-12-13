@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { readJsonSafe, writeJsonAtomic } = require('./json_storage');
 
 const LEDGER_PATH = path.join(__dirname, 'broadcast_sent_ledger.json');
 
@@ -9,12 +10,8 @@ async function syncLedger() {
         const data = await res.json();
         const logs = data.logs || [];
 
-        let ledger = {};
-        if (fs.existsSync(LEDGER_PATH)) {
-            try {
-                ledger = JSON.parse(fs.readFileSync(LEDGER_PATH, 'utf8'));
-            } catch (e) {}
-        }
+        let ledger = readJsonSafe(LEDGER_PATH, {});
+        if (!ledger || typeof ledger !== 'object') ledger = {};
 
         let newCount = 0;
         logs.forEach(log => {
@@ -36,7 +33,7 @@ async function syncLedger() {
         });
 
         if (newCount > 0) {
-            fs.writeFileSync(LEDGER_PATH, JSON.stringify(ledger, null, 2), 'utf8');
+            writeJsonAtomic(LEDGER_PATH, ledger);
             console.log(`[LEDGER SYNC] Recorded ${newCount} new contacts. Total saved: ${Object.keys(ledger).length}`);
         }
 

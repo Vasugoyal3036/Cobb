@@ -71,6 +71,17 @@ if (fs.existsSync(appDataProg)) {
 }
 
 console.log('[3/4] Packing asar archive to target(s)...');
+// Ensure no live ORS.exe / Goyal desktop instance holds a stale app.asar lock before repacking
+if (process.platform === 'win32') {
+  for (const exeName of ['ORS.exe', 'Goyal - House Of Fashion.exe']) {
+    try {
+      execSync(`taskkill /F /IM "${exeName}" /T`, { stdio: 'ignore' });
+      console.log(` -> Stopped running ${exeName} before packing`);
+    } catch {
+      // Not currently running
+    }
+  }
+}
 for (const targetAsar of targets) {
   console.log(` -> Packing: ${targetAsar}`);
   try {

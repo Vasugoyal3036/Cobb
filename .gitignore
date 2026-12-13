@@ -53,6 +53,7 @@ find_b*.js
 reconciliations.json
 scratch/
 CobbDashboard/backups/
+CobbDashboard/*.bak
 CobbDashboard/.env
 CobbRetailCRM_Package/
 *.old.jsx

@@ -15,6 +15,8 @@ export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist');
 
 process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 'public') : RENDERER_DIST;
 
+const isBackgroundLaunch = process.argv.includes('--background');
+
 // --- SINGLE INSTANCE ENFORCEMENT ---
 const gotTheLock = app.requestSingleInstanceLock();
 
@@ -100,18 +102,44 @@ function stopBackendServer() {
   }
 }
 
-function createWindow() {
+function focusOrCreateWindow() {
+  if (!win || win.isDestroyed()) {
+    createWindow({ showImmediately: true });
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.setSkipTaskbar(false);
+  if (!win.isVisible()) win.show();
+  if (typeof win.moveTop === 'function') win.moveTop();
+  win.focus();
+  app.focus({ steal: true });
+}
+
+function loadImageFromAsarSafe(imgPath) {
+  try {
+    if (!imgPath || !fs.existsSync(imgPath)) return null;
+    const buf = fs.readFileSync(imgPath);
+    const img = nativeImage.createFromBuffer(buf);
+    return img && !img.isEmpty() ? img : null;
+  } catch {
+    return null;
+  }
+}
+
+function createWindow({ showImmediately = !isBackgroundLaunch } = {}) {
   const iconIco = path.join(process.env.VITE_PUBLIC, 'app.ico');
   const iconPng = path.join(process.env.VITE_PUBLIC, 'cobb-icon-512.png');
   const iconLegacy = path.join(process.env.VITE_PUBLIC, 'cobb-logo.png');
   const iconPath = fs.existsSync(iconIco) ? iconIco : (fs.existsSync(iconPng) ? iconPng : iconLegacy);
+  const windowIcon = loadImageFromAsarSafe(iconPng) || loadImageFromAsarSafe(iconLegacy);
   win = new BrowserWindow({
     title: 'COBB ITALY | Showroom POS & Intelligence Command Center',
     width: 1280,
     height: 800,
     minWidth: 1024,
     minHeight: 768,
-    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    show: showImmediately,
+    icon: windowIcon || (fs.existsSync(iconPath) ? iconPath : undefined),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: true,
@@ -122,9 +150,16 @@ function createWindow() {
     },
   });
 
+  win.once('ready-to-show', () => {
+    if (showImmediately && win && !win.isDestroyed()) {
+      win.show();
+      win.focus();
+    }
+  });
+
   // Release memory back to OS when minimized
   win.on('minimize', () => {
-    if (win && win.webContents) {
+    if (win && !win.isDestroyed() && win.webContents) {
       win.webContents.session.clearCache().catch(() => {});
     }
   });
@@ -135,6 +170,10 @@ function createWindow() {
       event.preventDefault();
       win.hide();
     }
+  });
+
+  win.on('closed', () => {
+    win = null;
   });
 
   // POS Optimization: Hide default OS menu bar to prevent hotkey conflicts
@@ -179,6 +218,13 @@ function createWindow() {
   win.webContents.on('did-fail-load', (event, errorCode, errorDescription) => {
     console.error('[Electron] Failed to load:', errorCode, errorDescription);
   });
+
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[Electron] Renderer process gone:', details?.reason || 'unknown');
+    if (!isQuitting && win && !win.isDestroyed()) {
+      win.reload();
+    }
+  });
 }
 
 app.on('window-all-closed', () => {
@@ -192,93 +238,12 @@ app.on('window-all-closed', () => {
 });
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow();
-
-  // If launched at Windows login with --background, start hidden in tray so sync runs silently
-  if (process.argv.includes('--background') && win) {
-    win.hide();
-  }
-
-  // Create System Tray icon so closing the window keeps Cloud Sync & WhatsApp alive in background
-  try {
-    const iconIco = path.join(process.env.VITE_PUBLIC, 'app.ico');
-    const iconPng = path.join(process.env.VITE_PUBLIC, 'cobb-icon-512.png');
-    const iconLegacy = path.join(process.env.VITE_PUBLIC, 'cobb-logo.png');
-    const trayIconPath = fs.existsSync(iconIco) ? iconIco : (fs.existsSync(iconPng) ? iconPng : iconLegacy);
-    let trayIcon = fs.existsSync(trayIconPath) ? nativeImage.createFromPath(trayIconPath) : nativeImage.createEmpty();
-    if (trayIcon && !trayIcon.isEmpty()) {
-      trayIcon = trayIcon.resize({ width: 16, height: 16 });
-    }
-    tray = new Tray(trayIcon);
-    let storeDisplay = process.env.STORE_NAME || 'Cobb POS';
-    try {
-      const cfgCandidate = [
-        path.join(process.env.APP_ROOT, '..', 'CobbDashboard', 'store_config.json'),
-        'D:\\cobbbb\\CobbDashboard\\store_config.json',
-      ].find(p => fs.existsSync(p));
-      if (cfgCandidate) {
-        const cfg = JSON.parse(fs.readFileSync(cfgCandidate, 'utf8'));
-        if (cfg?.storeProfile?.storeName) storeDisplay = cfg.storeProfile.storeName;
-      }
-    } catch {}
-    tray.setToolTip(`${storeDisplay} — Background Cloud Sync Active`);
-    const showApp = () => {
-      if (!win) {
-        createWindow();
-      } else {
-        if (win.isMinimized()) win.restore();
-        if (!win.isVisible()) win.show();
-        win.focus();
-      }
-    };
-    const contextMenu = Menu.buildFromTemplate([
-      { label: 'Open Cobb POS Dashboard', click: showApp },
-      {
-        label: 'Sync Cloud Now',
-        click: () => {
-          const req = http.request({ hostname: '127.0.0.1', port: 5000, path: '/api/sync/trigger', method: 'POST', headers: { 'Content-Type': 'application/json' } }, () => {});
-          req.on('error', () => {});
-          req.write(JSON.stringify({ source: 'tray_manual_sync' }));
-          req.end();
-        }
-      },
-      { type: 'separator' },
-      {
-        label: 'Quit Completely (Stops Sync)',
-        click: () => {
-          isQuitting = true;
-          app.quit();
-        }
-      }
-    ]);
-    tray.setContextMenu(contextMenu);
-    tray.on('click', showApp);
-    tray.on('double-click', showApp);
-  } catch (trayErr) {
-    console.warn('[Electron Tray Warning]:', trayErr.message);
-  }
-
-  // Auto-start in background at Windows login when packaged
-  if (app.isPackaged) {
-    try {
-      app.setLoginItemSettings({ openAtLogin: true, args: ['--background'] });
-    } catch (loginErr) {
-      console.warn('[Electron LoginItem Warning]:', loginErr.message);
-    }
-  }
-  }
+  focusOrCreateWindow();
 });
 
 app.on('second-instance', () => {
   // Focus or restore window when another instance tries to launch (e.g. via Windows desktop shortcut)
-  if (win) {
-    if (win.isMinimized()) win.restore();
-    if (!win.isVisible()) win.show();
-    win.focus();
-  } else {
-    createWindow();
-  }
+  focusOrCreateWindow();
 });
 
 app.on('before-quit', () => {
@@ -357,6 +322,8 @@ ipcMain.handle('show-desktop-notification', async (_event, { title, body, icon }
 });
 
 app.whenReady().then(() => {
+  if (!gotTheLock) return;
+
   // Start backend & sync agent automatically
   startBackendServices();
 
@@ -375,68 +342,65 @@ app.whenReady().then(() => {
     return net.fetch('file://' + filePath);
   });
 
-  createWindow();
-
-  // If launched at Windows login with --background, start hidden in tray so sync runs silently
-  if (process.argv.includes('--background') && win) {
-    win.hide();
-  }
+  createWindow({ showImmediately: !isBackgroundLaunch });
 
   // Create System Tray icon so closing the window keeps Cloud Sync & WhatsApp alive in background
   try {
-    const iconIco = path.join(process.env.VITE_PUBLIC, 'app.ico');
-    const iconPng = path.join(process.env.VITE_PUBLIC, 'cobb-icon-512.png');
-    const iconLegacy = path.join(process.env.VITE_PUBLIC, 'cobb-logo.png');
-    const trayIconPath = fs.existsSync(iconIco) ? iconIco : (fs.existsSync(iconPng) ? iconPng : iconLegacy);
-    let trayIcon = fs.existsSync(trayIconPath) ? nativeImage.createFromPath(trayIconPath) : nativeImage.createEmpty();
-    if (trayIcon && !trayIcon.isEmpty()) {
-      trayIcon = trayIcon.resize({ width: 16, height: 16 });
+    const iconCandidates = [
+      path.join(process.env.VITE_PUBLIC, 'cobb-icon-32.png'),
+      path.join(process.env.VITE_PUBLIC, 'cobb-icon-16.png'),
+      path.join(process.env.VITE_PUBLIC, 'cobb-icon-512.png'),
+      path.join(process.env.VITE_PUBLIC, 'cobb-logo.png'),
+    ];
+    let trayIcon = null;
+    for (const candidate of iconCandidates) {
+      const loaded = loadImageFromAsarSafe(candidate);
+      if (loaded) {
+        trayIcon = loaded.resize({ width: 16, height: 16 });
+        break;
+      }
     }
-    tray = new Tray(trayIcon);
-    let storeDisplay = process.env.STORE_NAME || 'Cobb POS';
-    try {
-      const cfgCandidate = [
-        path.join(process.env.APP_ROOT, '..', 'CobbDashboard', 'store_config.json'),
-        'D:\\cobbbb\\CobbDashboard\\store_config.json',
-      ].find(p => fs.existsSync(p));
-      if (cfgCandidate) {
-        const cfg = JSON.parse(fs.readFileSync(cfgCandidate, 'utf8'));
-        if (cfg?.storeProfile?.storeName) storeDisplay = cfg.storeProfile.storeName;
-      }
-    } catch {}
-    tray.setToolTip(`${storeDisplay} — Background Cloud Sync Active`);
-    const showApp = () => {
-      if (!win) {
-        createWindow();
-      } else {
-        if (win.isMinimized()) win.restore();
-        if (!win.isVisible()) win.show();
-        win.focus();
-      }
-    };
-    const contextMenu = Menu.buildFromTemplate([
-      { label: 'Open Cobb POS Dashboard', click: showApp },
-      {
-        label: 'Sync Cloud Now',
-        click: () => {
-          const req = http.request({ hostname: '127.0.0.1', port: 5000, path: '/api/sync/trigger', method: 'POST', headers: { 'Content-Type': 'application/json' } }, () => {});
-          req.on('error', () => {});
-          req.write(JSON.stringify({ source: 'tray_manual_sync' }));
-          req.end();
+    if (!trayIcon || trayIcon.isEmpty()) {
+      console.warn('[Electron Tray Warning]: No valid PNG tray icon found in', process.env.VITE_PUBLIC);
+    } else {
+      tray = new Tray(trayIcon);
+      let storeDisplay = process.env.STORE_NAME || 'Cobb POS';
+      try {
+        const cfgCandidate = [
+          path.join(process.env.APP_ROOT, '..', 'CobbDashboard', 'store_config.json'),
+          'D:\\cobbbb\\CobbDashboard\\store_config.json',
+        ].find(p => fs.existsSync(p));
+        if (cfgCandidate) {
+          const cfg = JSON.parse(fs.readFileSync(cfgCandidate, 'utf8'));
+          if (cfg?.storeProfile?.storeName) storeDisplay = cfg.storeProfile.storeName;
         }
-      },
-      { type: 'separator' },
-      {
-        label: 'Quit Completely (Stops Sync)',
-        click: () => {
-          isQuitting = true;
-          app.quit();
+      } catch {}
+      tray.setToolTip(`${storeDisplay} — Background Cloud Sync Active`);
+      const showApp = () => focusOrCreateWindow();
+      const contextMenu = Menu.buildFromTemplate([
+        { label: 'Open Cobb POS Dashboard', click: showApp },
+        {
+          label: 'Sync Cloud Now',
+          click: () => {
+            const req = http.request({ hostname: '127.0.0.1', port: 5000, path: '/api/sync/trigger', method: 'POST', headers: { 'Content-Type': 'application/json' } }, () => {});
+            req.on('error', () => {});
+            req.write(JSON.stringify({ source: 'tray_manual_sync' }));
+            req.end();
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Quit Completely (Stops Sync)',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          }
         }
-      }
-    ]);
-    tray.setContextMenu(contextMenu);
-    tray.on('click', showApp);
-    tray.on('double-click', showApp);
+      ]);
+      tray.setContextMenu(contextMenu);
+      tray.on('click', showApp);
+      tray.on('double-click', showApp);
+    }
   } catch (trayErr) {
     console.warn('[Electron Tray Warning]:', trayErr.message);
   }
@@ -455,21 +419,21 @@ app.whenReady().then(() => {
     const hotkey = 'CommandOrControl+Shift+X';
     const registered = globalShortcut.register(hotkey, () => {
       console.log(`[Electron Hotkey] ${hotkey} triggered`);
-      if (win) {
-        if (win.isMinimized()) {
-          win.restore();
-          win.focus();
-        } else if (win.isFocused()) {
-          // Boss-key toggle: minimize if already active and in focus
-          win.minimize();
-        } else {
-          if (!win.isVisible()) win.show();
-          win.restore();
-          win.focus();
-        }
+      if (!win || win.isDestroyed()) {
+        focusOrCreateWindow();
+      } else if (win.isMinimized()) {
+        win.restore();
+        win.focus();
+      } else if (win.isFocused()) {
+        // Boss-key toggle: minimize if already active and in focus
+        win.minimize();
+      } else {
+        focusOrCreateWindow();
       }
     });
-    console.log(`[Electron Hotkey] ${hotkey} registration: ${registered ? 'SUCCESS' : 'FAILED'}`);
+    if (!registered) {
+      console.log(`[Electron Hotkey] ${hotkey} already claimed by OS shortcut; skipping duplicate global hook.`);
+    }
   } catch (hkErr) {
     console.warn('[Electron Hotkey Error]', hkErr.message);
   }

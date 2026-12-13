@@ -54,6 +54,11 @@ const testSuites = [
         name: 'Suite 10: Chaos, Watchdog Recovery & Load Stress',
         cmd: 'node --test tests/suite10_chaos_and_stress.test.js',
         cwd: ROOT_DIR
+    },
+    {
+        name: 'Suite 11: Schema Contracts, Atomic Storage & Rules',
+        cmd: 'node --test tests/suite11_schema_contracts_and_storage.test.js',
+        cwd: ROOT_DIR
     }
 ];
 

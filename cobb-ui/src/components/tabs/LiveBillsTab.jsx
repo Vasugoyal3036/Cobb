@@ -92,6 +92,61 @@ const LiveBillsTab = (props) => {
   const todayStr = useMemo(() => getLocalDateString(0), []);
   const yesterdayStr = useMemo(() => getLocalDateString(-1), []);
 
+  // Sold Barcode Finder States
+  const [showItemFinder, setShowItemFinder] = useState(false);
+  const [finderCategory, setFinderCategory] = useState('');
+  const [finderColor, setFinderColor] = useState('');
+  const [finderSize, setFinderSize] = useState('');
+  const [finderMonth, setFinderMonth] = useState(() => todayStr.slice(0, 7));
+  const [finderQuery, setFinderQuery] = useState('');
+  const [finderResults, setFinderResults] = useState([]);
+  const [finderLoading, setFinderLoading] = useState(false);
+  const [finderError, setFinderError] = useState('');
+  const [finderSearched, setFinderSearched] = useState(false);
+  const [copiedFinderBarcode, setCopiedFinderBarcode] = useState('');
+
+  const handleSearchSoldBarcodes = async (e) => {
+    if (e) e.preventDefault();
+    if (!API_BASE) {
+      setFinderError('Sold Barcode Finder requires live POS PC / tunnel connection.');
+      return;
+    }
+    if (!finderCategory.trim() && !finderColor.trim() && !finderSize.trim() && !finderQuery.trim() && !finderMonth) {
+      setFinderError('Enter at least one filter (e.g. Category, Color, Size, or Month).');
+      return;
+    }
+    setFinderLoading(true);
+    setFinderError('');
+    setFinderSearched(true);
+    try {
+      const res = await axios.get(`${API_BASE}/api/sales/item-search`, {
+        params: {
+          category: finderCategory.trim(),
+          color: finderColor.trim(),
+          size: finderSize.trim(),
+          month: finderMonth,
+          q: finderQuery.trim(),
+          limit: 80,
+        },
+        timeout: 8000,
+      });
+      setFinderResults(Array.isArray(res.data?.items) ? res.data.items : []);
+    } catch (err) {
+      setFinderError(err?.response?.data?.error || err.message || 'Search failed');
+      setFinderResults([]);
+    } finally {
+      setFinderLoading(false);
+    }
+  };
+
+  const handleCopyFoundBarcode = (barcode) => {
+    try {
+      navigator.clipboard?.writeText(barcode);
+      setCopiedFinderBarcode(barcode);
+      setTimeout(() => setCopiedFinderBarcode(''), 1800);
+    } catch {}
+  };
+
   // Filter States
   const [dateFilter, setDateFilter] = useState('today'); // 'today' | 'yesterday' | '7days' | 'custom'
   const [customDate, setCustomDate] = useState(yesterdayStr);
@@ -774,7 +829,7 @@ const LiveBillsTab = (props) => {
           </div>
 
           {/* Payment Mode Selector */}
-          <div className="flex items-center">
+          <div className="flex items-center gap-2">
             <select
               value={paymentFilter}
               onChange={(e) => setPaymentFilter(e.target.value)}
@@ -788,9 +843,166 @@ const LiveBillsTab = (props) => {
               <option value="Debit / Credit Card">💳 Card Only</option>
               <option value="Split">🔀 Split Payment</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setShowItemFinder((prev) => !prev)}
+              className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition cursor-pointer ${
+                showItemFinder
+                  ? 'bg-blue-600 text-white border-blue-500 shadow-lg shadow-blue-500/20'
+                  : (darkMode ? 'bg-[#161922] border-[#2e3342] text-blue-400 hover:bg-blue-950/40' : 'bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100')
+              }`}
+            >
+              <Barcode className="w-3.5 h-3.5" />
+              <span>Find Sold Barcode</span>
+            </button>
           </div>
         </div>
       </div>
+
+      {/* SOLD ITEM & BARCODE FINDER PANEL */}
+      {showItemFinder && (
+        <div className={`mb-6 p-4 rounded-2xl border ${darkMode ? 'bg-[#0f1117] border-blue-500/30 text-white' : 'bg-white border-blue-200 text-slate-800 shadow-sm'}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 className="text-sm font-black flex items-center gap-2">
+                <Barcode className="w-4 h-4 text-blue-500" />
+                Sold Item & Barcode Finder
+              </h3>
+              <p className={`text-[11px] ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                Search past sold barcodes by category, color, size (e.g. XL auto-matches 42), and month.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowItemFinder(false)}
+              className={`p-1.5 rounded-lg ${darkMode ? 'text-slate-400 hover:bg-white/10' : 'text-slate-400 hover:bg-slate-100'}`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSearchSoldBarcodes} className="grid grid-cols-2 md:grid-cols-6 gap-2.5 items-end">
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Category / Style</label>
+              <input
+                type="text"
+                placeholder="e.g. CASUAL FULL SL"
+                value={finderCategory}
+                onChange={(e) => setFinderCategory(e.target.value)}
+                className={`w-full px-3 py-2 rounded-xl text-xs border outline-none ${darkMode ? 'bg-[#161922] border-[#2e3342] text-white' : 'bg-slate-50 border-slate-200'}`}
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Color</label>
+              <input
+                type="text"
+                placeholder="e.g. WHITE"
+                value={finderColor}
+                onChange={(e) => setFinderColor(e.target.value)}
+                className={`w-full px-3 py-2 rounded-xl text-xs border outline-none ${darkMode ? 'bg-[#161922] border-[#2e3342] text-white' : 'bg-slate-50 border-slate-200'}`}
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Size</label>
+              <input
+                type="text"
+                placeholder="e.g. XL or 42"
+                value={finderSize}
+                onChange={(e) => setFinderSize(e.target.value)}
+                className={`w-full px-3 py-2 rounded-xl text-xs border outline-none ${darkMode ? 'bg-[#161922] border-[#2e3342] text-white' : 'bg-slate-50 border-slate-200'}`}
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Month</label>
+              <input
+                type="month"
+                value={finderMonth}
+                onChange={(e) => setFinderMonth(e.target.value)}
+                style={{ colorScheme: darkMode ? 'dark' : 'light' }}
+                className={`w-full px-3 py-2 rounded-xl text-xs border outline-none ${darkMode ? 'bg-[#161922] border-[#2e3342] text-white' : 'bg-slate-50 border-slate-200'}`}
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Article / Customer</label>
+              <input
+                type="text"
+                placeholder="Optional..."
+                value={finderQuery}
+                onChange={(e) => setFinderQuery(e.target.value)}
+                className={`w-full px-3 py-2 rounded-xl text-xs border outline-none ${darkMode ? 'bg-[#161922] border-[#2e3342] text-white' : 'bg-slate-50 border-slate-200'}`}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={finderLoading}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>{finderLoading ? 'Searching...' : 'Search Barcodes'}</span>
+            </button>
+          </form>
+
+          {finderError && (
+            <div className="mt-3 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-bold">
+              {finderError}
+            </div>
+          )}
+
+          {finderSearched && !finderLoading && !finderError && (
+            <div className="mt-4 overflow-x-auto max-h-80 overflow-y-auto rounded-xl border border-slate-700/40">
+              {finderResults.length === 0 ? (
+                <div className="p-4 text-center text-xs text-slate-400">
+                  No sold items matched those filters. Try broadening Category, Color, or Size.
+                </div>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className={darkMode ? 'bg-[#161922] text-slate-400' : 'bg-slate-100 text-slate-600'}>
+                    <tr>
+                      <th className="px-3 py-2 font-bold">Date</th>
+                      <th className="px-3 py-2 font-bold">Bill No</th>
+                      <th className="px-3 py-2 font-bold">Barcode</th>
+                      <th className="px-3 py-2 font-bold">Article</th>
+                      <th className="px-3 py-2 font-bold">Category</th>
+                      <th className="px-3 py-2 font-bold">Color / Size</th>
+                      <th className="px-3 py-2 font-bold text-right">MRP / Net</th>
+                      <th className="px-3 py-2 font-bold">Customer</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/40">
+                    {finderResults.map((item, idx) => (
+                      <tr key={`${item.BillId}-${item.Barcode}-${idx}`} className={darkMode ? 'hover:bg-white/[0.03]' : 'hover:bg-slate-50'}>
+                        <td className="px-3 py-2 whitespace-nowrap font-mono">{item.BillDate}</td>
+                        <td className="px-3 py-2 whitespace-nowrap font-mono font-bold text-blue-400">{item.BillNo}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono font-black text-emerald-400">{item.Barcode}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyFoundBarcode(item.Barcode)}
+                              title="Copy Barcode"
+                              className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                            >
+                              {copiedFinderBarcode === item.Barcode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                            </button>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap font-mono">{item.ArticleNo}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{item.SubSection}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{item.Color} • {item.Size}</td>
+                        <td className="px-3 py-2 whitespace-nowrap text-right font-mono">
+                          {formatCurrency(item.MRP)} / <span className="text-emerald-400 font-bold">{formatCurrency(item.NetAmt)}</span>
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">{item.CustomerName || item.Phone || 'Walk-in'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ENHANCED 5-CARD KPI METRICS SUMMARY BAR */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 mb-6">

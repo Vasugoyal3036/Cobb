@@ -46,6 +46,8 @@ function requireAdminRole(req, res, next) {
 }
 
 const { resolveStoreIdentity } = require('../store_identity');
+const { readJsonSafe, writeJsonAtomic } = require('../json_storage');
+const { sql, createRequest } = require('../db');
 
 // --- Firestore Cloud Sync Initialization (for Phone Link) ---
 let firestoreDb = null;
@@ -57,20 +59,13 @@ try {
 
 // --- Atomic File Read / Write Helpers ---
 function readDamages() {
-    try {
-        if (!fs.existsSync(DAMAGES_FILE)) return [];
-        const raw = fs.readFileSync(DAMAGES_FILE, 'utf8');
-        return JSON.parse(raw);
-    } catch (e) {
-        return [];
-    }
+    const parsed = readJsonSafe(DAMAGES_FILE, []);
+    return Array.isArray(parsed) ? parsed : [];
 }
 
 function writeDamages(damages) {
     try {
-        const tmp = DAMAGES_FILE + '.tmp';
-        fs.writeFileSync(tmp, JSON.stringify(damages, null, 2), 'utf8');
-        fs.renameSync(tmp, DAMAGES_FILE);
+        writeJsonAtomic(DAMAGES_FILE, damages);
 
         // Sync to Cloud Firestore for Phone Link
         if (firestoreDb) {
@@ -88,6 +83,44 @@ function writeDamages(damages) {
     }
 }
 
+async function mergeDamagesWithCloud(localDamages) {
+    if (!firestoreDb) return { damages: localDamages, mergedCount: 0 };
+    try {
+        const activeStoreId = resolveStoreIdentity().storeId;
+        const snap = await Promise.race([
+            firestoreDb.collection('stores').doc(activeStoreId).collection('data').doc('damage_records').get(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Firestore damage sync timeout')), 4000))
+        ]);
+        const cloudDamages = (snap && snap.exists && Array.isArray(snap.data()?.damages)) ? snap.data().damages : [];
+        if (cloudDamages.length === 0) return { damages: localDamages, mergedCount: 0 };
+
+        const byId = new Map();
+        for (const d of localDamages) {
+            if (d && d.id) byId.set(d.id, d);
+        }
+        let mergedCount = 0;
+        for (const cd of cloudDamages) {
+            if (!cd || !cd.id) continue;
+            const existing = byId.get(cd.id);
+            if (!existing) {
+                byId.set(cd.id, cd);
+                mergedCount++;
+            } else {
+                const cTs = new Date(cd.settledAt || cd.dispatchedAt || cd.repairedAt || cd.updatedAt || cd.reportedAt || 0).getTime();
+                const lTs = new Date(existing.settledAt || existing.dispatchedAt || existing.repairedAt || existing.updatedAt || existing.reportedAt || 0).getTime();
+                if (cTs > lTs) {
+                    byId.set(cd.id, { ...existing, ...cd });
+                    mergedCount++;
+                }
+            }
+        }
+        return { damages: Array.from(byId.values()), mergedCount };
+    } catch (e) {
+        console.warn('[DAMAGES] Cloud merge warning:', e.message);
+        return { damages: localDamages, mergedCount: 0 };
+    }
+}
+
 function generateId() {
     return 'dmg_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
 }
@@ -101,10 +134,77 @@ function normalizeBarcode(val) {
  * GET /api/damages
  * Query: status ('quarantine' | 'dispatched_rtv' | 'settled' | 'repaired' | 'all')
  */
-router.get('/', (req, res) => {
+async function reconcileDamagesWithPosStock(damages) {
+    const quarantined = damages.filter(d => d && d.status === 'quarantine' && d.barcode);
+    if (quarantined.length === 0) return { damages, clearedCount: 0 };
+
+    try {
+        const uniqueBarcodes = [...new Set(quarantined.map(d => String(d.barcode).trim()).filter(Boolean))];
+        const request = createRequest();
+        const placeholders = uniqueBarcodes.map((bc, idx) => {
+            const p = `dmgBc${idx}`;
+            request.input(p, sql.NVarChar, bc);
+            return `@${p}`;
+        });
+
+        const res = await Promise.race([
+            request.query(`
+                SELECT LTRIM(RTRIM(product_code)) AS Barcode, SUM(quantity_in_stock) AS Stock
+                FROM PMT01106 WITH (NOLOCK)
+                WHERE LTRIM(RTRIM(product_code)) IN (${placeholders.join(',')})
+                GROUP BY LTRIM(RTRIM(product_code))
+            `),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('POS damage stock query timeout')), 4500))
+        ]);
+
+        const stockMap = new Map((res.recordset || []).map(r => [String(r.Barcode).trim().toUpperCase(), Number(r.Stock || 0)]));
+        const nowIso = new Date().toISOString();
+        let clearedCount = 0;
+
+        const updated = damages.map(d => {
+            if (!d || d.status !== 'quarantine' || !d.barcode) return d;
+            const key = String(d.barcode).trim().toUpperCase();
+            const posStock = stockMap.has(key) ? stockMap.get(key) : 0;
+            if (posStock <= 0) {
+                clearedCount++;
+                return {
+                    ...d,
+                    status: 'dispatched_rtv',
+                    dispatchedAt: d.dispatchedAt || nowIso,
+                    updatedAt: nowIso,
+                    autoResolvedFromPos: true,
+                    resolutionNote: d.resolutionNote || 'Auto-cleared on Sync Damages: POS stock is 0'
+                };
+            }
+            return d;
+        });
+
+        return { damages: updated, clearedCount };
+    } catch (e) {
+        console.warn('[DAMAGES] POS stock check warning:', e.message);
+        return { damages, clearedCount: 0 };
+    }
+}
+
+router.get('/', async (req, res) => {
     try {
         const statusFilter = req.query.status || 'all';
-        const all = readDamages();
+        const forceSync = req.query.sync === 'true';
+        let all = readDamages();
+        let mergedFromCloudCount = 0;
+        let autoClearedCount = 0;
+
+        if (forceSync) {
+            const mergedRes = await mergeDamagesWithCloud(all);
+            all = mergedRes.damages;
+            mergedFromCloudCount = mergedRes.mergedCount;
+
+            const posRes = await reconcileDamagesWithPosStock(all);
+            all = posRes.damages;
+            autoClearedCount = posRes.clearedCount;
+
+            writeDamages(all);
+        }
 
         let filtered = all;
         if (statusFilter !== 'all') {
@@ -120,6 +220,8 @@ router.get('/', (req, res) => {
         res.json({
             success: true,
             damages: filtered,
+            mergedFromCloudCount,
+            autoClearedCount,
             summary: {
                 totalCount: all.length,
                 quarantinedCount: quarantined.length,

@@ -10,7 +10,27 @@ const { checkPort } = require('./scanner');
 const compression = require('compression');
 const axios = require('axios');
 const { resolveStoreIdentity } = require('./store_identity');
+const { readJsonSafe, writeJsonAtomic, writeTextAtomic, createDailyBackupSnapshot } = require('./json_storage');
 require('dotenv').config();
+
+const CRITICAL_JSON_FILES = [
+    'store_config.json',
+    'khata.json',
+    'expenses.json',
+    'daily_tea_records.json',
+    'reconciliation_records.json',
+    'denomination_records.json',
+    'customer_ratings.json',
+    'inbound_alerts.json',
+    'broadcast_sent_ledger.json',
+    'billed_customer_group.json',
+    'automation_dispatches.json',
+    'pending_tags.json',
+    'pending_tags_audit.jsonl',
+    'damage_records.json',
+    'holds.json',
+];
+createDailyBackupSnapshot(__dirname, CRITICAL_JSON_FILES);
 
 const app = express();
 app.use(compression());
@@ -1459,6 +1479,106 @@ app.get('/api/sales/bill-lookup/:query', async (req, res) => {
     }
 });
 
+// Sold Item & Barcode Finder (Search past sold items by Category, Color, Size, Month, or Article)
+app.get('/api/sales/item-search', async (req, res) => {
+    const category = String(req.query.category || '').trim();
+    const color = String(req.query.color || '').trim();
+    const size = String(req.query.size || '').trim();
+    const month = String(req.query.month || '').trim(); // YYYY-MM
+    const q = String(req.query.q || '').trim();
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 60, 1), 150);
+
+    if (!category && !color && !size && !q && !month) {
+        return res.status(400).json({ error: 'Provide at least one filter (category, color, size, month, or search query)' });
+    }
+
+    try {
+        const request = createRequest();
+        request.input('limitVal', sql.Int, limit);
+        const whereClauses = ['ISNULL(m.CANCELLED, 0) = 0'];
+
+        if (category) {
+            request.input('category', sql.NVarChar, category);
+            whereClauses.push("(ISNULL(s.sub_section_name, '') LIKE '%' + @category + '%' OR ISNULL(s.section_name, '') LIKE '%' + @category + '%' OR ISNULL(s.article_name, '') LIKE '%' + @category + '%')");
+        }
+
+        if (color) {
+            request.input('color', sql.NVarChar, color);
+            whereClauses.push("(ISNULL(s.para1_name, '') LIKE '%' + @color + '%' OR ISNULL(s.article_name, '') LIKE '%' + @color + '%')");
+        }
+
+        if (size) {
+            const sizeUpper = size.toUpperCase();
+            const sizeAliasMap = {
+                S: ['S', '36'],
+                M: ['M', '38'],
+                L: ['L', '40'],
+                XL: ['XL', '42'],
+                XXL: ['XXL', '2XL', '44'],
+                '2XL': ['2XL', 'XXL', '44'],
+                '3XL': ['3XL', 'XXXL', '46'],
+                '36': ['36', 'S'],
+                '38': ['38', 'M'],
+                '40': ['40', 'L'],
+                '42': ['42', 'XL'],
+                '44': ['44', 'XXL', '2XL'],
+                '46': ['46', '3XL'],
+            };
+            const variants = sizeAliasMap[sizeUpper] || [size];
+            const sizeConds = variants.map((v, idx) => {
+                const paramName = `sizeVar${idx}`;
+                request.input(paramName, sql.NVarChar, v);
+                if (v.length === 1) {
+                    // Single letter sizes (S/M/L) avoid matching inside 'XL'/'XXL' or 'SL'
+                    return `(UPPER(LTRIM(RTRIM(ISNULL(s.para2_name, '')))) = @${paramName} OR UPPER(ISNULL(s.para2_name, '')) LIKE @${paramName} + ' %' OR UPPER(ISNULL(s.para2_name, '')) LIKE '%/' + @${paramName} + '%')`;
+                }
+                return `UPPER(ISNULL(s.para2_name, '')) LIKE '%' + @${paramName} + '%'`;
+            });
+            whereClauses.push(`(${sizeConds.join(' OR ')})`);
+        }
+
+        if (/^\d{4}-\d{2}$/.test(month)) {
+            const [yr, mo] = month.split('-').map(Number);
+            request.input('targetYear', sql.Int, yr);
+            request.input('targetMonth', sql.Int, mo);
+            whereClauses.push('YEAR(m.CM_DT) = @targetYear AND MONTH(m.CM_DT) = @targetMonth');
+        }
+
+        if (q) {
+            request.input('q', sql.NVarChar, q);
+            whereClauses.push("(d.PRODUCT_CODE LIKE '%' + @q + '%' OR ISNULL(s.article_no, '') LIKE '%' + @q + '%' OR m.CM_NO LIKE '%' + @q + '%' OR m.CUSTOMER_CODE LIKE '%' + @q + '%' OR (ISNULL(c.CUSTOMER_FNAME, '') + ' ' + ISNULL(c.CUSTOMER_LNAME, '')) LIKE '%' + @q + '%')");
+        }
+
+        const result = await request.query(`
+            SELECT TOP (@limitVal)
+                m.CM_ID AS BillId,
+                LTRIM(RTRIM(m.CM_NO)) AS BillNo,
+                CONVERT(varchar(10), m.CM_DT, 120) AS BillDate,
+                LTRIM(RTRIM(d.PRODUCT_CODE)) AS Barcode,
+                ISNULL(s.article_no, '') AS ArticleNo,
+                ISNULL(s.sub_section_name, ISNULL(s.article_name, 'Apparel')) AS SubSection,
+                ISNULL(s.para1_name, 'Standard') AS Color,
+                ISNULL(s.para2_name, 'Standard') AS Size,
+                d.QUANTITY AS Qty,
+                d.MRP AS MRP,
+                d.NET AS NetAmt,
+                LTRIM(RTRIM(ISNULL(m.CUSTOMER_CODE, ''))) AS Phone,
+                LTRIM(RTRIM(ISNULL(c.CUSTOMER_FNAME, '') + ' ' + ISNULL(c.CUSTOMER_LNAME, ''))) AS CustomerName
+            FROM cmd01106 d WITH (NOLOCK)
+            JOIN cmm01106 m WITH (NOLOCK) ON d.CM_ID = m.CM_ID
+            LEFT JOIN sku_names s WITH (NOLOCK) ON d.PRODUCT_CODE = s.product_code
+            LEFT JOIN CUSTDYM c WITH (NOLOCK) ON m.CUSTOMER_CODE = c.CUSTOMER_CODE
+            WHERE ${whereClauses.join(' AND ')}
+            ORDER BY m.CM_DT DESC, m.CM_NO DESC
+        `);
+
+        res.json({ items: result.recordset || [], count: (result.recordset || []).length });
+    } catch (err) {
+        console.error('Sold item barcode search error:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
 const handleSalesLiveOrHistory = async (req, res) => {
     try {
         const { date, startDate, endDate, days, search, limit: reqLimit } = req.query;
@@ -2327,19 +2447,13 @@ const GROUP_FILE_PATH = path.join(__dirname, 'billed_customer_group.json');
 const BROADCAST_SENT_LEDGER_PATH = path.join(__dirname, 'broadcast_sent_ledger.json');
 
 function loadBroadcastSentLedger() {
-    if (fs.existsSync(BROADCAST_SENT_LEDGER_PATH)) {
-        try {
-            return JSON.parse(fs.readFileSync(BROADCAST_SENT_LEDGER_PATH, 'utf8'));
-        } catch (e) {
-            console.error("Error reading broadcast_sent_ledger.json:", e);
-        }
-    }
-    return {};
+    const data = readJsonSafe(BROADCAST_SENT_LEDGER_PATH, {});
+    return (data && typeof data === 'object' && !Array.isArray(data)) ? data : {};
 }
 
 function saveBroadcastSentLedger(ledger) {
     try {
-        fs.writeFileSync(BROADCAST_SENT_LEDGER_PATH, JSON.stringify(ledger, null, 2), 'utf8');
+        writeJsonAtomic(BROADCAST_SENT_LEDGER_PATH, ledger);
     } catch (e) {
         console.error("Error saving broadcast_sent_ledger.json:", e);
     }
@@ -2358,20 +2472,13 @@ let activeBroadcast = {
 let broadcastShouldStop = false;
 
 function loadCustomerGroupFile() {
-    if (fs.existsSync(GROUP_FILE_PATH)) {
-        try {
-            const data = fs.readFileSync(GROUP_FILE_PATH, 'utf8');
-            return JSON.parse(data);
-        } catch (e) {
-            console.error("Error reading billed_customer_group.json:", e);
-        }
-    }
-    return {};
+    const data = readJsonSafe(GROUP_FILE_PATH, {});
+    return (data && typeof data === 'object' && !Array.isArray(data)) ? data : {};
 }
 
 function saveCustomerGroupFile(groupData) {
     try {
-        fs.writeFileSync(GROUP_FILE_PATH, JSON.stringify(groupData, null, 2), 'utf8');
+        writeJsonAtomic(GROUP_FILE_PATH, groupData);
     } catch (e) {
         console.error("Error saving billed_customer_group.json:", e);
     }
@@ -3553,7 +3660,7 @@ app.post('/api/reconciliation/save', (req, res) => {
             managerName: managerName || 'Manager'
         };
         records.push(newRecord);
-        fs.writeFileSync(RECON_FILE, JSON.stringify(records, null, 2));
+        writeJsonAtomic(RECON_FILE, records);
         res.json({ success: true, record: newRecord });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -3895,7 +4002,7 @@ app.post('/api/reports/eod-summary/send', async (req, res) => {
 
         const todayStr = date || new Date().toISOString().split('T')[0];
         try {
-            fs.writeFileSync(path.join(__dirname, 'sent_eod_date.txt'), todayStr, 'utf8');
+            writeTextAtomic(path.join(__dirname, 'sent_eod_date.txt'), todayStr);
         } catch (e) {}
 
         res.json({
@@ -3937,7 +4044,7 @@ async function dispatchEodReportToOwners(targetDateStr, labelSuffix = '') {
         await Promise.allSettled(sendPromises);
         const todayStr = targetDateStr || new Date().toISOString().split('T')[0];
         try {
-            fs.writeFileSync(path.join(__dirname, 'sent_eod_date.txt'), todayStr, 'utf8');
+            writeTextAtomic(path.join(__dirname, 'sent_eod_date.txt'), todayStr);
         } catch (e) {}
         return true;
     } catch (err) {
@@ -4027,15 +4134,11 @@ app.post('/api/reconciliation/denomination-save', (req, res) => {
             managerName: managerName || 'Manager'
         };
 
-        let records = [];
-        try {
-            if (fs.existsSync(DENOMINATION_FILE)) {
-                records = JSON.parse(fs.readFileSync(DENOMINATION_FILE, 'utf8'));
-            }
-        } catch (e) {}
+        let records = readJsonSafe(DENOMINATION_FILE, []);
+        if (!Array.isArray(records)) records = [];
 
         records.push(record);
-        fs.writeFileSync(DENOMINATION_FILE, JSON.stringify(records, null, 2));
+        writeJsonAtomic(DENOMINATION_FILE, records);
 
         // Generate WhatsApp report text
         const reportText = `💵 *NIGHT CLOSING REPORT — COBB PUNDRI*
@@ -4562,22 +4665,15 @@ function loadInboundAlerts() {
 
 function saveInboundAlerts(alerts) {
     try {
-        fs.writeFileSync(INBOUND_ALERTS_FILE, JSON.stringify(alerts.slice(0, 300), null, 2), 'utf-8');
+        writeJsonAtomic(INBOUND_ALERTS_FILE, alerts.slice(0, 300));
     } catch (e) {
         console.warn('[INBOUND ALERTS] Could not save alerts to file:', e.message);
     }
 }
 
 function loadCustomerRatings() {
-    try {
-        if (fs.existsSync(CUSTOMER_RATINGS_FILE)) {
-            const raw = fs.readFileSync(CUSTOMER_RATINGS_FILE, 'utf-8');
-            return JSON.parse(raw);
-        }
-    } catch (e) {
-        console.warn('[CUSTOMER RATINGS] Could not load ratings from file:', e.message);
-    }
-    return [];
+    const data = readJsonSafe(CUSTOMER_RATINGS_FILE, []);
+    return Array.isArray(data) ? data : [];
 }
 
 let ratingsFirestoreDb = null;
@@ -4639,7 +4735,7 @@ async function syncRatingsToCloudFirestore(ratings) {
 
 function saveCustomerRatings(ratings) {
     try {
-        fs.writeFileSync(CUSTOMER_RATINGS_FILE, JSON.stringify(ratings.slice(0, 500), null, 2), 'utf-8');
+        writeJsonAtomic(CUSTOMER_RATINGS_FILE, ratings.slice(0, 500));
     } catch (e) {
         console.warn('[CUSTOMER RATINGS] Could not save ratings to file:', e.message);
     }
@@ -5154,7 +5250,7 @@ app.listen(PORT, () => {
             if (isMorningRecovery && lastSentDate !== yesterdayStr && lastSentDate !== todayStr) {
                 console.log(`[AUTO EOD] Morning boot detected (${hour}:${String(minute).padStart(2, '0')}). Silently marking yesterday (${yesterdayStr}) without sending to prevent morning digest spam.`);
                 try {
-                    fs.writeFileSync(sentFilePath, yesterdayStr, 'utf8');
+                    writeTextAtomic(sentFilePath, yesterdayStr);
                 } catch (e) {}
             }
         } catch (err) {
@@ -5168,6 +5264,7 @@ app.listen(PORT, () => {
         const todayStr = now.toISOString().split('T')[0];
         if (now.getHours() >= 23 && lastBackupDate !== todayStr) {
             lastBackupDate = todayStr;
+            createDailyBackupSnapshot(__dirname, CRITICAL_JSON_FILES);
             const backupScript = path.join(__dirname, 'scripts', 'backup_db.js');
             if (fs.existsSync(backupScript)) {
                 console.log(`[SUPERVISOR] Executing scheduled nightly database backup for ${todayStr}...`);

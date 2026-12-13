@@ -13,12 +13,13 @@ rules_version = '2';
 // 1. /stores/{storeId}/data/{docName}
 //    - Store analytics snapshots, sales overviews, inventory, staff leaderboard & system state.
 //    - Read: Authenticated store clients.
-//    - Write: Authenticated store clients (updating config & system heartbeat).
+//    - Write (create, update): Authenticated store clients for client-managed docs
+//      (e.g. system_status, parcels_transit, staff_leaderboard, config);
+//      Admin-SDK-owned SQL/backend snapshots are READ-ONLY for clients.
 //
 // 2. /stores/{storeId}/checkout_notifications/{notificationId}
-//    - Real-time sales checkout alerts, system online/offline alerts.
-//    - Read: Authenticated store clients (listening to real-time checkout feed).
-//    - Create: Authenticated clients (test alerts, cashier checkouts) and Admin SDK.
+//    - Real-time sales checkout alerts, auth access alerts, system online/offline alerts.
+//    - Read/Write: Authenticated store clients with payload size/type validation.
 //
 // 3. /stores/{storeId}/fcm_tokens/{tokenId}
 //    - Web Push / mobile device tokens for checkout notifications.
@@ -28,10 +29,30 @@ rules_version = '2';
 //    - Tailor alteration jobs, customer tickets, status tracking.
 //    - Read/Write/Delete: Authenticated store associates.
 //
-// 5. /whatsapp_queue/{messageId}
+// 5. /stores/{storeId}/login_logs/{logId}
+//    - Owner & Manager login/security audit logs.
+//    - Read/Write: Authenticated store clients.
+//
+// 6. /stores/{storeId}/ratings/{ratingId}
+//    - Customer feedback ratings & compliments submitted from web feedback page / CRM.
+//    - Read/Write/Delete: Authenticated store clients with size/type validation.
+//
+// 7. /stores/{storeId}/grievances/{grievanceId}
+//    - Low-NPS customer grievance tickets.
+//    - Read/Write/Delete: Authenticated store clients with size/type validation.
+//
+// 8. /stores/{storeId}/expense_vouchers/{voucherId}
+//    - Petty cash / Pocket Khata expense vouchers awaiting owner approval.
+//    - Read/Write/Delete: Authenticated store clients with size/type validation.
+//
+// 9. /ibt_requests/{requestId}
+//    - Cross-branch Inter-Branch Transfer (IBT) stock requests & gate passes.
+//    - Read/Write/Delete: Authenticated store clients with size/type validation.
+//
+// 10. /whatsapp_queue/{messageId}
 //    - Outbound customer notification queue (e.g. receipts, alteration ready alerts).
 //    - Create: Authenticated store clients.
-//    - Read/Update: Admin SDK / WhatsApp Gateway.
+//    - Read/Update/Delete: Authenticated store clients / Admin SDK.
 //
 // ===============================================================
 
@@ -50,6 +71,104 @@ service cloud.firestore {
       return storeId is string && storeId.size() > 0 && storeId.size() <= 64;
     }
 
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) || (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isBackendSnapshotDoc(docName) {
+      return docName in [
+        'inventory',
+        'inventory_master',
+        'sales_overview',
+        'live_bills',
+        'analytics_hourly',
+        'daily_sales',
+        'dynamic_breakeven',
+        'automation_status',
+        'loyalty_leaderboard'
+      ] || docName.matches('^inventory_part_.*');
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidCheckoutNotification(data) {
+      return data.keys().hasAny(['title', 'body', 'createdAt'])
+        && isValidOptionalString(data, 'title', 200)
+        && isValidOptionalString(data, 'body', 1000)
+        && isValidOptionalString(data, 'type', 64)
+        && isValidOptionalString(data, 'status', 32)
+        && isValidOptionalString(data, 'role', 32)
+        && isValidOptionalString(data, 'url', 500)
+        && isValidOptionalString(data, 'billId', 128);
+    }
+
+    function isValidRating(data) {
+      return isValidOptionalString(data, 'customerName', 120)
+        && isValidOptionalString(data, 'phone', 32)
+        && isValidOptionalString(data, 'billNo', 64)
+        && isValidOptionalString(data, 'comment', 2000)
+        && isValidOptionalString(data, 'category', 64)
+        && isValidOptionalString(data, 'source', 64)
+        && isValidOptionalString(data, 'createdAt', 64)
+        && isValidOptionalList(data, 'compliments', 20)
+        && isValidOptionalList(data, 'issues', 20)
+        && (!('rating' in data) || (data.rating is number && data.rating >= 1 && data.rating <= 5));
+    }
+
+    function isValidGrievance(data) {
+      return isValidOptionalString(data, 'ticketId', 64)
+        && isValidOptionalString(data, 'customerName', 120)
+        && isValidOptionalString(data, 'phone', 32)
+        && isValidOptionalString(data, 'billNo', 64)
+        && isValidOptionalString(data, 'comment', 2000)
+        && isValidOptionalString(data, 'category', 64)
+        && isValidOptionalString(data, 'source', 64)
+        && isValidOptionalString(data, 'status', 32)
+        && isValidOptionalString(data, 'resolutionNote', 1000)
+        && isValidOptionalString(data, 'createdAt', 64)
+        && isValidOptionalList(data, 'issues', 20)
+        && (!('rating' in data) || (data.rating is number && data.rating >= 1 && data.rating <= 5));
+    }
+
+    function isValidExpenseVoucher(data) {
+      return isValidOptionalString(data, 'id', 64)
+        && isValidOptionalString(data, 'category', 64)
+        && isValidOptionalString(data, 'description', 500)
+        && isValidOptionalString(data, 'loggedBy', 120)
+        && isValidOptionalString(data, 'storeId', 64)
+        && isValidOptionalString(data, 'status', 32)
+        && (!('amount' in data) || (data.amount is number && data.amount >= 0 && data.amount <= 10000000));
+    }
+
+    function isValidIbtRequest(data) {
+      return isValidOptionalString(data, 'status', 32)
+        && isValidOptionalString(data, 'from', 64)
+        && isValidOptionalString(data, 'to', 64)
+        && isValidOptionalString(data, 'fromName', 120)
+        && isValidOptionalString(data, 'toName', 120)
+        && isValidOptionalString(data, 'fromStore', 64)
+        && isValidOptionalString(data, 'toStore', 64)
+        && isValidOptionalString(data, 'itemCode', 64)
+        && isValidOptionalString(data, 'article', 128)
+        && isValidOptionalString(data, 'barcode', 64)
+        && isValidOptionalString(data, 'title', 200)
+        && isValidOptionalString(data, 'category', 64)
+        && isValidOptionalString(data, 'size', 32)
+        && isValidOptionalString(data, 'color', 64)
+        && isValidOptionalString(data, 'reason', 500)
+        && isValidOptionalString(data, 'date', 64)
+        && isValidOptionalString(data, 'dispatchedAt', 64)
+        && isValidOptionalString(data, 'inwardedAt', 64)
+        && (!('qty' in data) || (data.qty is number && data.qty >= 0 && data.qty <= 100000))
+        && (!('mrp' in data) || (data.mrp is number && data.mrp >= 0 && data.mrp <= 1000000));
+    }
+
     // ===============================================================
     // Store Root & Synced Data Docs
     // ===============================================================
@@ -63,17 +182,20 @@ service cloud.firestore {
       }
 
       // Synced Analytics, Inventory, Staff Leaderboard, and System Status
+      // Admin-SDK-owned SQL/backend snapshots are READ-ONLY for clients.
       match /data/{docName} {
         allow read: if isAuthenticated() && isValidStoreId(storeId);
-        allow write: if isAuthenticated() && isValidStoreId(storeId);
+        allow create, update: if isAuthenticated() && isValidStoreId(storeId)
+          && !isBackendSnapshotDoc(docName);
+        allow delete: if false;
       }
 
       // Real-time Checkout & System Status Notifications
       match /checkout_notifications/{notificationId} {
         allow read: if isAuthenticated() && isValidStoreId(storeId);
-        allow create: if isAuthenticated() && isValidStoreId(storeId)
-          && request.resource.data.keys().hasAny(['title', 'body', 'createdAt']);
-        allow update, delete: if isAuthenticated() && isValidStoreId(storeId);
+        allow create, update: if isAuthenticated() && isValidStoreId(storeId)
+          && isValidCheckoutNotification(request.resource.data);
+        allow delete: if isAuthenticated() && isValidStoreId(storeId);
       }
 
       // FCM Web Push Device Tokens
@@ -98,6 +220,41 @@ service cloud.firestore {
         allow create: if isAuthenticated() && isValidStoreId(storeId);
         allow update, delete: if isAuthenticated() && isValidStoreId(storeId);
       }
+
+      // Customer Ratings & Compliments
+      match /ratings/{ratingId} {
+        allow read: if isAuthenticated() && isValidStoreId(storeId);
+        allow create, update: if isAuthenticated() && isValidStoreId(storeId)
+          && isValidRating(request.resource.data);
+        allow delete: if isAuthenticated() && isValidStoreId(storeId);
+      }
+
+      // Customer Grievance Tickets
+      match /grievances/{grievanceId} {
+        allow read: if isAuthenticated() && isValidStoreId(storeId);
+        allow create, update: if isAuthenticated() && isValidStoreId(storeId)
+          && isValidGrievance(request.resource.data);
+        allow delete: if isAuthenticated() && isValidStoreId(storeId);
+      }
+
+      // Pocket Khata / Petty Cash Expense Vouchers
+      match /expense_vouchers/{voucherId} {
+        allow read: if isAuthenticated() && isValidStoreId(storeId);
+        allow create, update: if isAuthenticated() && isValidStoreId(storeId)
+          && isValidExpenseVoucher(request.resource.data);
+        allow delete: if isAuthenticated() && isValidStoreId(storeId);
+      }
+    }
+
+    // ===============================================================
+    // Inter-Branch Transfer (IBT) Requests
+    // ===============================================================
+
+    match /ibt_requests/{requestId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated()
+        && isValidIbtRequest(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     // ===============================================================

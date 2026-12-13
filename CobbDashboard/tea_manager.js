@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const expensesManager = require('./expenses_manager');
 const { resolveStoreIdentity } = require('./store_identity');
+const { readJsonSafe, writeJsonAtomic } = require('./json_storage');
 
 const TEA_RECORDS_FILE = path.join(__dirname, 'daily_tea_records.json');
 const STORE_CONFIG_FILE = path.join(__dirname, 'store_config.json');
@@ -40,12 +41,12 @@ function getActiveSalesmenList() {
 
 function loadRecords() {
     try {
-        if (!fs.existsSync(TEA_RECORDS_FILE)) {
-            fs.writeFileSync(TEA_RECORDS_FILE, JSON.stringify({}, null, 2), 'utf8');
+        if (!fs.existsSync(TEA_RECORDS_FILE) && !fs.existsSync(`${TEA_RECORDS_FILE}.bak`)) {
+            writeJsonAtomic(TEA_RECORDS_FILE, {}, { backup: false });
             return {};
         }
-        const data = fs.readFileSync(TEA_RECORDS_FILE, 'utf8');
-        return JSON.parse(data || '{}');
+        const parsed = readJsonSafe(TEA_RECORDS_FILE, {});
+        return parsed && typeof parsed === 'object' ? parsed : {};
     } catch (err) {
         console.error('[TEA MANAGER] Error reading daily_tea_records.json:', err.message);
         return {};
@@ -69,9 +70,7 @@ function syncToFirestore(record, storeId = resolveStoreIdentity().storeId) {
 
 function saveRecords(records, storeId = resolveStoreIdentity().storeId) {
     try {
-        const tempPath = TEA_RECORDS_FILE + '.tmp';
-        fs.writeFileSync(tempPath, JSON.stringify(records, null, 2), 'utf8');
-        fs.renameSync(tempPath, TEA_RECORDS_FILE);
+        writeJsonAtomic(TEA_RECORDS_FILE, records);
 
         const today = getLocalTodayDate();
         if (records[today]) {

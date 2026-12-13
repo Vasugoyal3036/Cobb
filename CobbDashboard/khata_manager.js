@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { resolveStoreIdentity } = require('./store_identity');
+const { readJsonSafe, writeJsonAtomic } = require('./json_storage');
 
 const KHATA_FILE = path.join(__dirname, 'khata.json');
 
@@ -11,13 +12,12 @@ const EMPTY_KHATA_DATA = {
 
 function loadKhataData() {
     try {
-        if (!fs.existsSync(KHATA_FILE)) {
-            fs.writeFileSync(KHATA_FILE, JSON.stringify(EMPTY_KHATA_DATA, null, 2), 'utf-8');
+        if (!fs.existsSync(KHATA_FILE) && !fs.existsSync(`${KHATA_FILE}.bak`)) {
+            writeJsonAtomic(KHATA_FILE, EMPTY_KHATA_DATA, { backup: false });
             return JSON.parse(JSON.stringify(EMPTY_KHATA_DATA));
         }
-        const content = fs.readFileSync(KHATA_FILE, 'utf-8');
-        const parsed = JSON.parse(content || '{}');
-        if (!Array.isArray(parsed.customers) || !Array.isArray(parsed.transactions)) {
+        const parsed = readJsonSafe(KHATA_FILE, EMPTY_KHATA_DATA);
+        if (!parsed || !Array.isArray(parsed.customers) || !Array.isArray(parsed.transactions)) {
             return JSON.parse(JSON.stringify(EMPTY_KHATA_DATA));
         }
         return parsed;
@@ -29,9 +29,7 @@ function loadKhataData() {
 
 function saveKhataData(data) {
     try {
-        const tempPath = KHATA_FILE + '.tmp';
-        fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
-        fs.renameSync(tempPath, KHATA_FILE);
+        writeJsonAtomic(KHATA_FILE, data);
         return true;
     } catch (err) {
         console.error('[KhataManager] Error writing khata.json:', err.message);

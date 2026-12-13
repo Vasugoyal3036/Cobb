@@ -237,6 +237,13 @@ const deepAnalyticsEndpoints = [
 ];
 
 const lastPayloadHash = new Map();
+const syncTelemetry = {
+    lastStockSyncAt: null,
+    totalSkusSynced: 0,
+    lastSyncError: null,
+    degradedSinceMs: null,
+    lastDegradedAlertAtMs: 0,
+};
 
 async function syncEndpointList(items, tierName = 'Sync') {
     if (!db) {
@@ -291,6 +298,14 @@ async function syncEndpointList(items, tierName = 'Sync') {
                         walkins: payload.today.BillCount || 0,
                         lastUpdated: FieldValue.serverTimestamp()
                     }, true);
+                }
+
+                if (docName === 'inventory' && Array.isArray(payload.items)) {
+                    syncTelemetry.lastStockSyncAt = new Date().toISOString();
+                    syncTelemetry.totalSkusSynced = payload.items.length;
+                    syncTelemetry.lastSyncError = null;
+                } else if (docName === 'sales_overview') {
+                    syncTelemetry.lastSyncError = null;
                 }
 
                 if (docName === 'inventory' && Array.isArray(payload.items) && payload.items.length > 3500) {
@@ -348,6 +363,7 @@ async function syncEndpointList(items, tierName = 'Sync') {
                 console.log(`[SYNC AGENT] ✅ [${tierName}] Synced ${docName}`);
             }
         } catch (err) {
+            syncTelemetry.lastSyncError = `${docName}: ${err.message}`;
             console.error(`[SYNC AGENT] ❌ [${tierName}] Failed to sync ${docName}: ${err.message}`);
         }
     };
@@ -1340,15 +1356,59 @@ function listenForStaffConfigChanges() {
         });
 }
 
-// Periodic heartbeat pulse so Phone Link Watchdog can detect power cuts / crashes within 2 minutes
+// Periodic heartbeat pulse so Phone Link Watchdog can detect power cuts / crashes / DB outages within 2 minutes
 async function updateHeartbeat() {
     if (!db) return;
+    let dbHealthy = true;
+    let waStatus = 'unknown';
+    try {
+        const healthRes = await axios.get(`${LOCAL_API}/api/system/health`, { timeout: 4000 });
+        const svc = healthRes?.data?.services || {};
+        dbHealthy = svc.database?.status === 'healthy';
+        waStatus = svc.whatsapp?.status || 'unknown';
+    } catch {
+        dbHealthy = false;
+        waStatus = 'backend_unreachable';
+    }
+
+    const isDegraded = !dbHealthy;
+    const nowMs = Date.now();
+    if (isDegraded) {
+        if (!syncTelemetry.degradedSinceMs) syncTelemetry.degradedSinceMs = nowMs;
+        const degradedForMs = nowMs - syncTelemetry.degradedSinceMs;
+        // Proactive Phone Link alert if SQL/Backend stays degraded >= 5 minutes (throttled every 30 min)
+        if (degradedForMs >= 5 * 60 * 1000 && nowMs - syncTelemetry.lastDegradedAlertAtMs >= 30 * 60 * 1000) {
+            syncTelemetry.lastDegradedAlertAtMs = nowMs;
+            try {
+                const alertId = `sys_degraded_${nowMs}`;
+                await db.collection('stores').doc(STORE_ID).collection('checkout_notifications').doc(alertId).set({
+                    type: 'system_status',
+                    status: 'degraded',
+                    title: `⚠️ ${STORE_NAME} — SQL / Sync Degraded`,
+                    body: `Store PC is online but SQL/backend health check failed for 5+ min (${syncTelemetry.lastSyncError || 'SQL disconnected'}).`,
+                    storeId: STORE_ID,
+                    storeName: STORE_NAME,
+                    createdAt: FieldValue.serverTimestamp(),
+                    timestamp: nowMs,
+                    read: false,
+                });
+            } catch {}
+        }
+    } else {
+        syncTelemetry.degradedSinceMs = null;
+    }
+
     try {
         await db.collection("stores").doc(STORE_ID).collection("data").doc("system_status").set({
-            status: 'online',
+            status: dbHealthy ? 'online' : 'degraded',
             isOnline: true,
+            dbHealthy,
+            waStatus,
+            lastStockSyncAt: syncTelemetry.lastStockSyncAt,
+            totalSkusSynced: syncTelemetry.totalSkusSynced,
+            lastSyncError: syncTelemetry.lastSyncError,
             lastHeartbeat: FieldValue.serverTimestamp(),
-            lastSeenMillis: Date.now(),
+            lastSeenMillis: nowMs,
             machineName: os.hostname()
         }, { merge: true });
     } catch (e) {

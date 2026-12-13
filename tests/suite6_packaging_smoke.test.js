@@ -34,8 +34,11 @@ describe('Suite 6: Packaging & Deployment Smoke Testing', () => {
             assert.ok(fs.existsSync(firebaseJsonPath), 'cobb-ui/firebase.json missing');
 
             const content = JSON.parse(fs.readFileSync(firebaseJsonPath, 'utf8'));
-            assert.ok(content.hosting, 'hosting block missing in firebase.json');
-            assert.equal(content.hosting.public, 'dist', 'Hosting public dir must point to dist');
+            const hostingEntries = Array.isArray(content.hosting) ? content.hosting : (content.hosting ? [content.hosting] : []);
+            assert.ok(hostingEntries.length > 0, 'hosting block missing in firebase.json');
+            for (const entry of hostingEntries) {
+                assert.equal(entry.public, 'dist', 'Hosting public dir must point to dist');
+            }
         });
 
         it('should have firestore.rules defined for cloud database protection', () => {

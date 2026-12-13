@@ -43,13 +43,15 @@ import {
   RotateCcw,
   ArrowLeftRight,
   Pencil,
-  MessageCircle
+  MessageCircle,
+  Download,
+  Database
 } from 'lucide-react';
 const ThermalTagModal = React.lazy(() => import('../ThermalTagModal'));
 import PaginationControls, { usePagination } from '../PaginationControls';
 const ReportDefectModal = React.lazy(() => import('../ReportDefectModal'));
 import { db } from '../../utils/firebase';
-import { doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, getDoc, getDocs, collection } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
 import { resolveStoreDocId } from '../../utils/storeTarget';
 import { triggerDamageSlipPrint, triggerCustomerHoldBagPrint, renderCustomerHoldBagSlipHtml, DEFECT_TYPES } from '../../utils/thermalTagPrinter';
@@ -280,6 +282,11 @@ export default function PendingTagsTab({ darkMode, activeStore = resolveStoreDoc
   const [whatsAppModal, setWhatsAppModal] = useState(null); // { message, count, phone }
   const [copiedId, setCopiedId] = useState(null);
   const [toast, setToast] = useState(null);
+  const [isSyncingDamages, setIsSyncingDamages] = useState(false);
+  const [showBackupModal, setShowBackupModal] = useState(false);
+  const [backupsList, setBackupsList] = useState([]);
+  const [backupsLoading, setBackupsLoading] = useState(false);
+  const [backupActionLoading, setBackupActionLoading] = useState(false);
 
   // --- Bulk Add Multiple Tags State ---
   const [showBulkAddModal, setShowBulkAddModal] = useState(false);
@@ -1604,17 +1611,224 @@ export default function PendingTagsTab({ darkMode, activeStore = resolveStoreDoc
   }, [targetStoreId]);
 
   // --- 3. Fetch Damage Records (Admin Quarantine Desk) ---
-  const fetchDamages = useCallback(async () => {
+  const fetchDamages = useCallback(async (manualSync = false) => {
+    if (manualSync) setIsSyncingDamages(true);
     try {
-      const res = await axios.get(`${API_BASE}/api/damages`);
-      if (res.data?.success) {
-        setDamages(res.data.damages || []);
-        if (res.data.summary) setDamagesSummary(res.data.summary);
+      let loadedFromLocal = false;
+      if (API_BASE) {
+        try {
+          const url = `${API_BASE}/api/damages${manualSync ? '?sync=true' : ''}`;
+          const res = await axios.get(url, { timeout: 7000 });
+          if (res.data?.success) {
+            const list = res.data.damages || [];
+            setDamages(list);
+            if (res.data.summary) setDamagesSummary(res.data.summary);
+            loadedFromLocal = true;
+            if (manualSync) {
+              const clearedCount = Number(res.data.autoClearedCount || 0);
+              const qCount = res.data.summary?.quarantinedCount ?? list.filter(d => d.status === 'quarantine').length;
+              const clearedNote = clearedCount > 0 ? ` — ${clearedCount} out-of-stock item(s) cleared!` : '';
+              const mergedNote = res.data.mergedFromCloudCount > 0 ? ` (${res.data.mergedFromCloudCount} from Cloud)` : '';
+              showToastMsg(`Damages synced (${qCount} still in quarantine)${clearedNote}${mergedNote}`, 'success');
+            }
+          }
+        } catch (apiErr) {
+          console.warn('[PendingTagsTab] Damages API fallback to Cloud:', apiErr.message);
+        }
+      }
+
+      if (!loadedFromLocal && db) {
+        const snap = await getDoc(doc(db, 'stores', targetStoreId, 'data', 'damage_records'));
+        if (snap.exists()) {
+          const data = snap.data() || {};
+          const all = Array.isArray(data.damages) ? data.damages : [];
+          setDamages(all);
+          const quarantined = all.filter(d => d.status === 'quarantine');
+          setDamagesSummary({
+            totalCount: all.length,
+            quarantinedCount: quarantined.length,
+            quarantinedMrp: quarantined.reduce((sum, d) => sum + (Number(d.mrp) || 0), 0),
+            dispatchedCount: all.filter(d => d.status === 'dispatched_rtv').length,
+            settledCount: all.filter(d => d.status === 'settled').length,
+            repairedCount: all.filter(d => d.status === 'repaired').length
+          });
+          if (manualSync) {
+            showToastMsg(`Synced ${all.length} damage record(s) from Cloud!`, 'success');
+          }
+        } else if (manualSync) {
+          showToastMsg('No cloud damage records found yet.', 'error');
+        }
       }
     } catch (e) {
-      console.warn('[PendingTagsTab] Damages API note:', e.message);
+      console.warn('[PendingTagsTab] Damages sync error:', e.message);
+      if (manualSync) {
+        showToastMsg('Failed to sync damages: ' + e.message, 'error');
+      }
+    } finally {
+      if (manualSync) setIsSyncingDamages(false);
     }
-  }, []);
+  }, [targetStoreId]);
+
+  // --- Backup & Restore Helpers (Local + Cloud Firestore) ---
+  const triggerFileDownload = (filename, content, mimeType) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportPendingTagsBackup = () => {
+    try {
+      const now = new Date();
+      const dayKey = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().split('T')[0];
+      const list = Array.isArray(tags) ? tags : [];
+      const jsonPayload = JSON.stringify({ exportedAt: now.toISOString(), storeId: targetStoreId, count: list.length, tags: list }, null, 2);
+      triggerFileDownload(`cobb_pending_tags_backup_${dayKey}.json`, jsonPayload, 'application/json');
+
+      const csvHeaders = ['ID', 'Status', 'Barcode', 'ArticleNo', 'ItemName', 'Color', 'Size', 'MRP', 'SoldPrice', 'DiscountPct', 'HoldBagNo', 'HoldCustomerName', 'HoldCustomerPhone', 'CreatedAt', 'BilledInBillNo', 'ResolvedAt'];
+      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const csvRows = list.map((t) => [
+        t.id, t.status, t.barcode, t.articleNo, t.itemName || t.category, t.color, t.size,
+        t.mrp, t.soldPrice, t.discountPercent, t.holdBagNo, t.holdCustomerName, t.holdCustomerPhone,
+        t.createdAt, t.billedInBillNo, t.resolvedAt
+      ].map(esc).join(','));
+      triggerFileDownload(`cobb_pending_tags_backup_${dayKey}.csv`, [csvHeaders.join(','), ...csvRows].join('\n'), 'text/csv;charset=utf-8;');
+      showToastMsg(`Exported JSON + CSV backup (${list.length} tags)!`, 'success');
+    } catch (e) {
+      showToastMsg('Export failed: ' + e.message, 'error');
+    }
+  };
+
+  const fetchBackupsList = useCallback(async () => {
+    setBackupsLoading(true);
+    try {
+      let loaded = false;
+      try {
+        const res = await axios.get(`${API_BASE}/api/pending-tags/backups`, { timeout: 6000 });
+        if (res.data?.success && Array.isArray(res.data.backups)) {
+          setBackupsList(res.data.backups);
+          loaded = true;
+        }
+      } catch {}
+
+      if (!loaded && db) {
+        const snap = await getDocs(collection(db, 'stores', targetStoreId, 'data'));
+        const cloudList = [];
+        snap.forEach((d) => {
+          if (!d.id.startsWith('pending_tags_backup_')) return;
+          const data = d.data() || {};
+          const dateKey = data.backupDate || d.id.replace('pending_tags_backup_', '');
+          const arr = Array.isArray(data.tags) ? data.tags : [];
+          cloudList.push({
+            id: `cloud_${dateKey}`,
+            docId: d.id,
+            date: dateKey,
+            source: 'cloud',
+            totalCount: Number(data.totalCount ?? arr.length),
+            activeCount: Number(data.activeCount ?? arr.filter(t => t && t.status === 'active').length),
+            createdAt: data.createdAt || null,
+          });
+        });
+        cloudList.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        setBackupsList(cloudList);
+      }
+    } catch (e) {
+      showToastMsg('Could not load backups: ' + e.message, 'error');
+    } finally {
+      setBackupsLoading(false);
+    }
+  }, [targetStoreId]);
+
+  const handleOpenBackupModal = () => {
+    setShowBackupModal(true);
+    fetchBackupsList();
+  };
+
+  const handleCreateBackupNow = async () => {
+    setBackupActionLoading(true);
+    try {
+      let created = false;
+      try {
+        const res = await axios.post(`${API_BASE}/api/pending-tags/backups/create`, {}, { timeout: 7000 });
+        if (res.data?.success) {
+          showToastMsg(res.data.message || 'Backup snapshot created!', 'success');
+          created = true;
+        }
+      } catch {}
+
+      if (!created && db) {
+        const now = new Date();
+        const dayKey = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().split('T')[0];
+        await setDoc(doc(db, 'stores', targetStoreId, 'data', `pending_tags_backup_${dayKey}`), {
+          backupDate: dayKey,
+          tags: Array.isArray(tags) ? tags : [],
+          totalCount: tags.length,
+          activeCount: tags.filter(t => t.status === 'active').length,
+          createdAt: now.toISOString(),
+        }, { merge: true });
+        showToastMsg(`Cloud backup saved for ${dayKey} (${tags.length} tags)!`, 'success');
+      }
+      await fetchBackupsList();
+    } catch (e) {
+      showToastMsg('Backup failed: ' + e.message, 'error');
+    } finally {
+      setBackupActionLoading(false);
+    }
+  };
+
+  const handleRestoreBackup = async (snap) => {
+    if (!window.confirm(`Restore Pending Tags from ${snap.source.toUpperCase()} backup (${snap.date}) with ${snap.totalCount} records (${snap.activeCount} active)? A safety copy of current tags will be saved first.`)) {
+      return;
+    }
+    setBackupActionLoading(true);
+    try {
+      let restored = false;
+      try {
+        const res = await axios.post(`${API_BASE}/api/pending-tags/backups/restore`, {
+          date: snap.date,
+          source: snap.source,
+          userRole: currentRole,
+        }, {
+          headers: { 'x-user-role': currentRole },
+          timeout: 8000,
+        });
+        if (res.data?.success) {
+          showToastMsg(res.data.message || 'Backup restored!', 'success');
+          restored = true;
+        }
+      } catch (apiErr) {
+        if (apiErr?.response?.status === 403 || apiErr?.response?.status === 404) {
+          throw new Error(apiErr.response?.data?.error || apiErr.message);
+        }
+      }
+
+      if (!restored && db) {
+        const bSnap = await getDoc(doc(db, 'stores', targetStoreId, 'data', snap.docId || `pending_tags_backup_${snap.date}`));
+        if (!bSnap.exists() || !Array.isArray(bSnap.data()?.tags)) {
+          throw new Error(`Cloud backup for ${snap.date} not found.`);
+        }
+        const restoredTags = bSnap.data().tags;
+        await setDoc(doc(db, 'stores', targetStoreId, 'data', 'pending_tags'), {
+          tags: restoredTags,
+          activeCount: restoredTags.filter(t => t && t.status === 'active').length,
+          lastUpdated: new Date().toISOString(),
+        }, { merge: true });
+        showToastMsg(`Restored ${restoredTags.length} tags from Cloud backup (${snap.date})!`, 'success');
+      }
+
+      setShowBackupModal(false);
+      await fetchTags(false);
+    } catch (e) {
+      showToastMsg('Restore failed: ' + e.message, 'error');
+    } finally {
+      setBackupActionLoading(false);
+    }
+  };
 
   useEffect(() => {
     fetchDamages();
@@ -3029,6 +3243,28 @@ export default function PendingTagsTab({ darkMode, activeStore = resolveStoreDoc
               </button>
 
               <button
+                type="button"
+                onClick={handleExportPendingTagsBackup}
+                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 text-xs font-semibold text-emerald-300 transition-all active:scale-95 cursor-pointer"
+                title="Download Pending Tags backup (JSON + CSV)"
+              >
+                <Download className="w-4 h-4" />
+                <span>Export Backup</span>
+              </button>
+
+              {['owner', 'admin', 'manager'].includes(String(currentRole || '').toLowerCase()) && (
+                <button
+                  type="button"
+                  onClick={handleOpenBackupModal}
+                  className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-amber-500/40 text-xs font-semibold text-amber-300 transition-all active:scale-95 cursor-pointer"
+                  title="View daily local & Cloud snapshots or restore"
+                >
+                  <Database className="w-4 h-4" />
+                  <span>Backups</span>
+                </button>
+              )}
+
+              <button
                 onClick={() => setThermalTagModalData({ isQuickCategoryMrp: true })}
                 className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold shadow-lg shadow-blue-500/25 transition-all active:scale-95"
                 title="Print replacement price tag for any garment by Category and MRP"
@@ -3083,12 +3319,13 @@ export default function PendingTagsTab({ darkMode, activeStore = resolveStoreDoc
           ) : (
             <>
               <button
-                onClick={() => fetchDamages()}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 text-xs font-semibold text-slate-200 transition-all active:scale-95"
-                title="Sync damage records from server"
+                onClick={() => fetchDamages(true)}
+                disabled={isSyncingDamages}
+                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-slate-600/60 text-xs font-semibold text-slate-200 transition-all active:scale-95 disabled:opacity-50"
+                title="Sync damage records between POS & Cloud"
               >
-                <RefreshCw className="w-4 h-4" />
-                <span>Sync Damages</span>
+                <RefreshCw className={`w-4 h-4 ${isSyncingDamages ? 'animate-spin' : ''}`} />
+                <span>{isSyncingDamages ? 'Syncing...' : 'Sync Damages'}</span>
               </button>
 
               <button
@@ -7438,6 +7675,86 @@ export default function PendingTagsTab({ darkMode, activeStore = resolveStoreDoc
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Open WhatsApp (8708788707)</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BACKUP & RESTORE MODAL (Local + Cloud Daily Snapshots) */}
+      {showBackupModal && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[120] flex items-center justify-center p-4">
+          <div className={`w-full max-w-2xl rounded-2xl border shadow-2xl overflow-hidden ${darkMode ? 'bg-[#0f1117] border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-800'}`}>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800/60">
+              <div>
+                <h3 className="text-base font-black flex items-center gap-2">
+                  <Database className="w-5 h-5 text-amber-400" />
+                  Pending Tags Backup & Restore
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Daily local snapshots (14-day retention) & Cloud Firestore archives. Restoring saves a safety copy first.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBackupModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={handleCreateBackupNow}
+                  disabled={backupActionLoading}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  <span>{backupActionLoading ? 'Saving...' : 'Create Backup Now'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportPendingTagsBackup}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download JSON + CSV</span>
+                </button>
+              </div>
+
+              <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-800/80 divide-y divide-slate-800/60">
+                {backupsLoading ? (
+                  <div className="p-6 text-center text-xs text-slate-400">Loading available snapshots...</div>
+                ) : backupsList.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-400">No snapshots yet. Click "Create Backup Now" to create today's snapshot.</div>
+                ) : (
+                  backupsList.map((snap) => (
+                    <div key={snap.id} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.02]">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-sm">{snap.date}</span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${snap.source === 'cloud' ? 'bg-blue-500/20 text-blue-300' : 'bg-emerald-500/20 text-emerald-300'}`}>
+                            {snap.source}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          {snap.totalCount} total records • {snap.activeCount} active
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={backupActionLoading}
+                        onClick={() => handleRestoreBackup(snap)}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 border border-slate-700 hover:border-rose-500 text-xs font-bold text-slate-200 hover:text-white transition cursor-pointer disabled:opacity-50"
+                      >
+                        Restore
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
         </div>

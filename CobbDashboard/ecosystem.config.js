@@ -36,6 +36,14 @@ module.exports = {
       env: {
         NODE_ENV: "production"
       }
+    },
+    {
+      name: "cobb-updater",
+      script: "auto_updater.js",
+      watch: false,
+      env: {
+        NODE_ENV: "production"
+      }
     }
   ]
 };

@@ -115,7 +115,47 @@ export default function MultiStoreFleetMatrix({
       })
       .finally(() => setRebalanceLoading(false));
 
-    return () => {
+    const renderBranchStatusBadge = (statusDoc, branchData, storeIdLabel, awaitingText) => {
+    const isOffline = statusDoc?.isOnline === false;
+    const isSqlDegraded = !isOffline && statusDoc?.dbHealthy === false;
+    const isWaQr = !isOffline && !isSqlDegraded && statusDoc?.waStatus === 'awaiting_qr';
+    const textCls = isOffline
+      ? 'text-rose-500'
+      : (isSqlDegraded || isWaQr)
+        ? 'text-amber-400'
+        : branchData
+          ? 'text-emerald-500'
+          : 'text-amber-400';
+    const dotCls = isOffline
+      ? 'bg-rose-400'
+      : (isSqlDegraded || isWaQr)
+        ? 'bg-amber-400 animate-pulse'
+        : branchData
+          ? 'bg-emerald-400 animate-pulse'
+          : 'bg-amber-400';
+    const label = !branchData
+      ? awaitingText
+      : isOffline
+        ? 'POS Offline'
+        : isSqlDegraded
+          ? 'SQL Degraded'
+          : isWaQr
+            ? 'WA QR Needed'
+            : 'Cloud Live';
+    return (
+      <div className="flex flex-col items-end">
+        <span className={`text-[10px] font-bold flex items-center gap-1 ${textCls}`}>
+          <span className={`w-2 h-2 rounded-full ${dotCls}`} />
+          <span>{label}</span>
+        </span>
+        <span className="text-[10px] text-slate-400 mt-0.5">
+          ID: {storeIdLabel}{statusDoc?.totalSkusSynced ? ` • ${Number(statusDoc.totalSkusSynced).toLocaleString('en-IN')} SKUs` : ''}
+        </span>
+      </div>
+    );
+  };
+
+  return () => {
       unsubs.forEach((u) => {
         try { u(); } catch {}
       });
@@ -162,7 +202,47 @@ export default function MultiStoreFleetMatrix({
       }, (err) => {
         console.debug('[FLEET] IBT snapshot note:', err.message);
       });
-      return () => unsub();
+      const renderBranchStatusBadge = (statusDoc, branchData, storeIdLabel, awaitingText) => {
+    const isOffline = statusDoc?.isOnline === false;
+    const isSqlDegraded = !isOffline && statusDoc?.dbHealthy === false;
+    const isWaQr = !isOffline && !isSqlDegraded && statusDoc?.waStatus === 'awaiting_qr';
+    const textCls = isOffline
+      ? 'text-rose-500'
+      : (isSqlDegraded || isWaQr)
+        ? 'text-amber-400'
+        : branchData
+          ? 'text-emerald-500'
+          : 'text-amber-400';
+    const dotCls = isOffline
+      ? 'bg-rose-400'
+      : (isSqlDegraded || isWaQr)
+        ? 'bg-amber-400 animate-pulse'
+        : branchData
+          ? 'bg-emerald-400 animate-pulse'
+          : 'bg-amber-400';
+    const label = !branchData
+      ? awaitingText
+      : isOffline
+        ? 'POS Offline'
+        : isSqlDegraded
+          ? 'SQL Degraded'
+          : isWaQr
+            ? 'WA QR Needed'
+            : 'Cloud Live';
+    return (
+      <div className="flex flex-col items-end">
+        <span className={`text-[10px] font-bold flex items-center gap-1 ${textCls}`}>
+          <span className={`w-2 h-2 rounded-full ${dotCls}`} />
+          <span>{label}</span>
+        </span>
+        <span className="text-[10px] text-slate-400 mt-0.5">
+          ID: {storeIdLabel}{statusDoc?.totalSkusSynced ? ` • ${Number(statusDoc.totalSkusSynced).toLocaleString('en-IN')} SKUs` : ''}
+        </span>
+      </div>
+    );
+  };
+
+  return () => unsub();
     } catch (e) {}
   }, []);
 
@@ -260,6 +340,46 @@ export default function MultiStoreFleetMatrix({
   }, [branch1Hourly, branch2Hourly, hourlySales, activeStore]);
 
   const maxHourRevenue = Math.max(...hourlyBenchmark.map(h => Math.max(h.pundri, h.nigdhu)), 1);
+
+  const renderBranchStatusBadge = (statusDoc, branchData, storeIdLabel, awaitingText) => {
+    const isOffline = statusDoc?.isOnline === false;
+    const isSqlDegraded = !isOffline && statusDoc?.dbHealthy === false;
+    const isWaQr = !isOffline && !isSqlDegraded && statusDoc?.waStatus === 'awaiting_qr';
+    const textCls = isOffline
+      ? 'text-rose-500'
+      : (isSqlDegraded || isWaQr)
+        ? 'text-amber-400'
+        : branchData
+          ? 'text-emerald-500'
+          : 'text-amber-400';
+    const dotCls = isOffline
+      ? 'bg-rose-400'
+      : (isSqlDegraded || isWaQr)
+        ? 'bg-amber-400 animate-pulse'
+        : branchData
+          ? 'bg-emerald-400 animate-pulse'
+          : 'bg-amber-400';
+    const label = !branchData
+      ? awaitingText
+      : isOffline
+        ? 'POS Offline'
+        : isSqlDegraded
+          ? 'SQL Degraded'
+          : isWaQr
+            ? 'WA QR Needed'
+            : 'Cloud Live';
+    return (
+      <div className="flex flex-col items-end">
+        <span className={`text-[10px] font-bold flex items-center gap-1 ${textCls}`}>
+          <span className={`w-2 h-2 rounded-full ${dotCls}`} />
+          <span>{label}</span>
+        </span>
+        <span className="text-[10px] text-slate-400 mt-0.5">
+          ID: {storeIdLabel}{statusDoc?.totalSkusSynced ? ` • ${Number(statusDoc.totalSkusSynced).toLocaleString('en-IN')} SKUs` : ''}
+        </span>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -392,13 +512,7 @@ export default function MultiStoreFleetMatrix({
                 </div>
               </div>
 
-              <div className="flex flex-col items-end">
-                <span className={`text-[10px] font-bold flex items-center gap-1 ${branch1Status?.isOnline === false ? 'text-rose-500' : 'text-emerald-500'}`}>
-                  <span className={`w-2 h-2 rounded-full ${branch1Status?.isOnline === false ? 'bg-rose-400' : 'bg-emerald-400 animate-pulse'}`} />
-                  <span>{branch1Data ? (branch1Status?.isOnline === false ? 'POS Offline' : 'Cloud Live') : (loadingBranches ? 'Syncing...' : 'Awaiting Sync')}</span>
-                </span>
-                <span className="text-[10px] text-slate-400 mt-0.5">ID: DEMO_STORE_001</span>
-              </div>
+              {renderBranchStatusBadge(branch1Status, branch1Data, 'DEMO_STORE_001', loadingBranches ? 'Syncing...' : 'Awaiting Sync')}
             </div>
 
             {/* Core KPIs */}
@@ -524,13 +638,7 @@ export default function MultiStoreFleetMatrix({
                 </div>
               </div>
 
-              <div className="flex flex-col items-end">
-                <span className={`text-[10px] font-bold flex items-center gap-1 ${branch2Status?.isOnline === false ? 'text-rose-500' : branch2Data ? 'text-emerald-500' : 'text-amber-400'}`}>
-                  <span className={`w-2 h-2 rounded-full ${branch2Status?.isOnline === false ? 'bg-rose-400' : branch2Data ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
-                  <span>{branch2Data ? (branch2Status?.isOnline === false ? 'POS Offline' : 'Cloud Live') : (loadingBranches ? 'Syncing...' : 'Awaiting Sync')}</span>
-                </span>
-                <span className="text-[10px] text-slate-400 mt-0.5">ID: STORE_NIGDHU_002</span>
-              </div>
+              {renderBranchStatusBadge(branch2Status, branch2Data, 'STORE_NIGDHU_002', loadingBranches ? 'Syncing...' : 'Awaiting Sync')}
             </div>
 
             {/* Core KPIs */}
@@ -666,7 +774,47 @@ export default function MultiStoreFleetMatrix({
               const pHeight = Math.max(8, Math.round((h.pundri / maxHourRevenue) * 180));
               const nHeight = Math.max(8, Math.round((h.nigdhu / maxHourRevenue) * 180));
 
-              return (
+              const renderBranchStatusBadge = (statusDoc, branchData, storeIdLabel, awaitingText) => {
+    const isOffline = statusDoc?.isOnline === false;
+    const isSqlDegraded = !isOffline && statusDoc?.dbHealthy === false;
+    const isWaQr = !isOffline && !isSqlDegraded && statusDoc?.waStatus === 'awaiting_qr';
+    const textCls = isOffline
+      ? 'text-rose-500'
+      : (isSqlDegraded || isWaQr)
+        ? 'text-amber-400'
+        : branchData
+          ? 'text-emerald-500'
+          : 'text-amber-400';
+    const dotCls = isOffline
+      ? 'bg-rose-400'
+      : (isSqlDegraded || isWaQr)
+        ? 'bg-amber-400 animate-pulse'
+        : branchData
+          ? 'bg-emerald-400 animate-pulse'
+          : 'bg-amber-400';
+    const label = !branchData
+      ? awaitingText
+      : isOffline
+        ? 'POS Offline'
+        : isSqlDegraded
+          ? 'SQL Degraded'
+          : isWaQr
+            ? 'WA QR Needed'
+            : 'Cloud Live';
+    return (
+      <div className="flex flex-col items-end">
+        <span className={`text-[10px] font-bold flex items-center gap-1 ${textCls}`}>
+          <span className={`w-2 h-2 rounded-full ${dotCls}`} />
+          <span>{label}</span>
+        </span>
+        <span className="text-[10px] text-slate-400 mt-0.5">
+          ID: {storeIdLabel}{statusDoc?.totalSkusSynced ? ` • ${Number(statusDoc.totalSkusSynced).toLocaleString('en-IN')} SKUs` : ''}
+        </span>
+      </div>
+    );
+  };
+
+  return (
                 <div key={i} className="flex flex-col items-center gap-1.5 h-full justify-end group">
                   <div className="w-full flex items-end justify-center gap-1 h-48">
                     {/* Pundri Bar */}

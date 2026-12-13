@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { readJsonSafe, writeJsonAtomic } = require('./json_storage');
 
 const EXPENSES_FILE = path.join(__dirname, 'expenses.json');
 
@@ -22,12 +23,12 @@ function getLocalTodayDate() {
 
 function loadExpenses() {
     try {
-        if (!fs.existsSync(EXPENSES_FILE)) {
-            fs.writeFileSync(EXPENSES_FILE, JSON.stringify([], null, 2), 'utf-8');
+        if (!fs.existsSync(EXPENSES_FILE) && !fs.existsSync(`${EXPENSES_FILE}.bak`)) {
+            writeJsonAtomic(EXPENSES_FILE, [], { backup: false });
             return [];
         }
-        const data = fs.readFileSync(EXPENSES_FILE, 'utf-8');
-        return JSON.parse(data || '[]');
+        const parsed = readJsonSafe(EXPENSES_FILE, []);
+        return Array.isArray(parsed) ? parsed : [];
     } catch (err) {
         console.error('[ExpensesManager] Error reading expenses.json:', err.message);
         return [];
@@ -36,9 +37,7 @@ function loadExpenses() {
 
 function saveExpenses(expenses) {
     try {
-        const tempPath = EXPENSES_FILE + '.tmp';
-        fs.writeFileSync(tempPath, JSON.stringify(expenses, null, 2), 'utf-8');
-        fs.renameSync(tempPath, EXPENSES_FILE);
+        writeJsonAtomic(EXPENSES_FILE, expenses);
         return true;
     } catch (err) {
         console.error('[ExpensesManager] Error writing expenses.json:', err.message);

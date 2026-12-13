@@ -56,7 +56,8 @@ function recordDispatchEvent(billNo, cmId, customerName, phone, reason, status, 
     const idx = events.findIndex((e) => e.cmId === record.cmId && e.reason === record.reason);
     if (idx !== -1) events[idx] = record;
     else events.push(record);
-    fs.writeFileSync(DISPATCHES_FILE, JSON.stringify(events.slice(-200), null, 2), 'utf8');
+    const { writeJsonAtomic } = require('./json_storage');
+    writeJsonAtomic(DISPATCHES_FILE, events.slice(-200));
   } catch (e) {
     logEngine(`[DISPATCH LOG ERROR] ${e.message}`);
   }

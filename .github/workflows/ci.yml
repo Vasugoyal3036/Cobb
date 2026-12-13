@@ -35,5 +35,15 @@ jobs:
           cd whatsapp_gateway
           npm ci --prefer-offline || npm install
 
-      - name: Execute Complete 10-Tier Test Battery
+      - name: Execute Complete 11-Tier Test Battery
         run: npm test
+
+      - name: Frontend Undefined Symbol Guard (ESLint no-undef)
+        run: |
+          cd cobb-ui
+          npx eslint --config eslint.ci.config.js src
+
+      - name: Frontend Production Bundle Verification (Vite Build)
+        run: |
+          cd cobb-ui
+          npm run build

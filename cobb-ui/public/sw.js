@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cobb-pos-cache-20261207-v18';
+const CACHE_NAME = 'cobb-pos-cache-20261213-v20';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -34,7 +34,12 @@ self.addEventListener('activate', (event) => {
           }
         })
       );
-    }).then(() => self.clients.claim())
+    }).then(() => self.clients.claim()).then(async () => {
+      const windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windowClients) {
+        client.postMessage({ type: 'SW_ACTIVATED', version: CACHE_NAME });
+      }
+    })
   );
 });
 
@@ -59,6 +64,12 @@ self.addEventListener('fetch', (event) => {
     url.pathname === '/' ||
     url.pathname === '/crm' ||
     url.pathname.startsWith('/crm/') ||
+    url.pathname.startsWith('/hq') ||
+    url.pathname.startsWith('/mobile') ||
+    url.pathname.startsWith('/stock') ||
+    url.pathname.startsWith('/rate') ||
+    url.pathname.startsWith('/owner') ||
+    url.pathname.startsWith('/feedback') ||
     url.pathname.endsWith('.html')
   ) {
     event.respondWith(

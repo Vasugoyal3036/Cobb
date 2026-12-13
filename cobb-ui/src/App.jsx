@@ -1,35 +1,37 @@
-import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import DashboardBackground, { getThemeCardCSS } from './components/DashboardBackground';
 import { useToast } from './context/ToastContext';
-const DashboardTab = lazy(() => import('./components/tabs/DashboardTab'));
+import ErrorBoundary from './components/ErrorBoundary';
+import { lazyWithRetry } from './utils/lazyWithRetry';
+const DashboardTab = lazyWithRetry(() => import('./components/tabs/DashboardTab'));
 
 // Lazy-loaded secondary tabs & heavy modals for instant startup & lightweight bundle
-const InventoryTab = lazy(() => import('./components/tabs/InventoryTab'));
-const CustomerInsightsTab = lazy(() => import('./components/tabs/CustomerInsightsTab'));
-const LiveBillsTab = lazy(() => import('./components/tabs/LiveBillsTab'));
-const AutomationEngineTab = lazy(() => import('./components/tabs/AutomationEngineTab'));
-const ReorderTab = lazy(() => import('./components/tabs/ReorderTab'));
-const LoyaltyTab = lazy(() => import('./components/tabs/LoyaltyTab'));
-const ExchangeTab = lazy(() => import('./components/tabs/ExchangeTab'));
-const PocketKhataTab = lazy(() => import('./components/tabs/PocketKhataTab'));
-const HoldDeskTab = lazy(() => import('./components/tabs/HoldDeskTab'));
-const PendingTagsTab = lazy(() => import('./components/tabs/PendingTagsTab'));
-const AlterationsTab = lazy(() => import('./components/tabs/AlterationsTab'));
-const GoodsInTransitTab = lazy(() => import('./components/tabs/GoodsInTransitTab'));
-const InterBranchTransferTab = lazy(() => import('./components/tabs/InterBranchTransferTab'));
-const StaffLeaderboardTab = lazy(() => import('./components/tabs/StaffLeaderboardTab'));
-const ThermalReceiptModal = lazy(() => import('./components/ThermalReceiptModal'));
-const CustomerProfileModal = lazy(() => import('./components/CustomerProfileModal'));
-const RatingsTab = lazy(() => import('./components/tabs/RatingsTab'));
-const ProfileTab = lazy(() => import('./components/tabs/ProfileTab'));
-const SetupScreen = lazy(() => import('./components/SetupScreen'));
-const DenominationModal = lazy(() => import('./components/DenominationModal'));
-const SpeedBillingModal = lazy(() => import('./components/SpeedBillingModal'));
-const GodModeModal = lazy(() => import('./components/GodModeModal'));
-const GunScannerModal = lazy(() => import('./components/GunScannerModal'));
-const CustomerFeedbackPage = lazy(() => import('./components/CustomerFeedbackPage'));
-const StaffStockCheckerPage = lazy(() => import('./components/StaffStockCheckerPage'));
-const OwnerHubTab = lazy(() => import('./components/tabs/OwnerHubTab'));
+const InventoryTab = lazyWithRetry(() => import('./components/tabs/InventoryTab'));
+const CustomerInsightsTab = lazyWithRetry(() => import('./components/tabs/CustomerInsightsTab'));
+const LiveBillsTab = lazyWithRetry(() => import('./components/tabs/LiveBillsTab'));
+const AutomationEngineTab = lazyWithRetry(() => import('./components/tabs/AutomationEngineTab'));
+const ReorderTab = lazyWithRetry(() => import('./components/tabs/ReorderTab'));
+const LoyaltyTab = lazyWithRetry(() => import('./components/tabs/LoyaltyTab'));
+const ExchangeTab = lazyWithRetry(() => import('./components/tabs/ExchangeTab'));
+const PocketKhataTab = lazyWithRetry(() => import('./components/tabs/PocketKhataTab'));
+const HoldDeskTab = lazyWithRetry(() => import('./components/tabs/HoldDeskTab'));
+const PendingTagsTab = lazyWithRetry(() => import('./components/tabs/PendingTagsTab'));
+const AlterationsTab = lazyWithRetry(() => import('./components/tabs/AlterationsTab'));
+const GoodsInTransitTab = lazyWithRetry(() => import('./components/tabs/GoodsInTransitTab'));
+const InterBranchTransferTab = lazyWithRetry(() => import('./components/tabs/InterBranchTransferTab'));
+const StaffLeaderboardTab = lazyWithRetry(() => import('./components/tabs/StaffLeaderboardTab'));
+const ThermalReceiptModal = lazyWithRetry(() => import('./components/ThermalReceiptModal'));
+const CustomerProfileModal = lazyWithRetry(() => import('./components/CustomerProfileModal'));
+const RatingsTab = lazyWithRetry(() => import('./components/tabs/RatingsTab'));
+const ProfileTab = lazyWithRetry(() => import('./components/tabs/ProfileTab'));
+const SetupScreen = lazyWithRetry(() => import('./components/SetupScreen'));
+const DenominationModal = lazyWithRetry(() => import('./components/DenominationModal'));
+const SpeedBillingModal = lazyWithRetry(() => import('./components/SpeedBillingModal'));
+const GodModeModal = lazyWithRetry(() => import('./components/GodModeModal'));
+const GunScannerModal = lazyWithRetry(() => import('./components/GunScannerModal'));
+const CustomerFeedbackPage = lazyWithRetry(() => import('./components/CustomerFeedbackPage'));
+const StaffStockCheckerPage = lazyWithRetry(() => import('./components/StaffStockCheckerPage'));
+const OwnerHubTab = lazyWithRetry(() => import('./components/tabs/OwnerHubTab'));
 
 import { fetchWithOfflineFallback, subscribeToData } from './utils/offlineDb';
 
@@ -519,6 +521,18 @@ export default function App() {
   }, [dashTheme]);
 
   const [pendingTagsInitialSubDesk, setPendingTagsInitialSubDesk] = useState('tags');
+  const [swUpdateVersion, setSwUpdateVersion] = useState(null);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMsg = (event) => {
+      if (event.data?.type === 'SW_ACTIVATED' && event.data?.version) {
+        setSwUpdateVersion(event.data.version);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMsg);
+    return () => navigator.serviceWorker.removeEventListener('message', handleSwMsg);
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('theme', darkMode ? 'dark' : 'light');
@@ -1353,10 +1367,7 @@ export default function App() {
         console.warn('[SYNC] Cloud sync fallback notice:', cloudErr.message);
       }
 
-      setToasts(prev => [
-        ...prev,
-        { id: Date.now(), title: 'CLOUD SYNC COMPLETE 🔄', message: 'Sales, live invoices, daily calendar & MTD synced successfully!' }
-      ]);
+      addToast('CLOUD SYNC COMPLETE 🔄', 'Sales, live invoices, daily calendar & MTD synced successfully!');
     } catch (e) {
       console.error('[SYNC] Force sync error:', e);
     }
@@ -1461,10 +1472,7 @@ export default function App() {
             setActiveTab('inventory');
           }
 
-          setToasts(prev => [
-            ...prev,
-            { id: Date.now(), title: 'BARCODE SCANNED 📷', message: `Scanned Tag: ${scannedCode}` }
-          ]);
+          addToast('BARCODE SCANNED 📷', `Scanned Tag: ${scannedCode}`);
         }
         barcodeBufferRef.current = '';
       } else if (e.key.length === 1) {
@@ -2021,10 +2029,7 @@ export default function App() {
         if (typeof toggleBillExpansion === 'function') {
           toggleBillExpansion(matchedBill.BillId || matchedBill.id || matchedBill.BillNo);
         }
-        setToasts(prev => [
-          ...prev,
-          { id: Date.now(), title: 'BILL FOUND 🧾', message: `Opening Invoice #${matchedBill.BillNo || matchedBill.id}` }
-        ]);
+        addToast('BILL FOUND 🧾', `Opening Invoice #${matchedBill.BillNo || matchedBill.id}`);
         return;
       }
 
@@ -2040,10 +2045,7 @@ export default function App() {
           openCustomerCard(matchedCustomer);
         }
         setActiveTab('vip');
-        setToasts(prev => [
-          ...prev,
-          { id: Date.now(), title: 'CUSTOMER FOUND 🔍', message: `Found profile for: ${matchedCustomer.FirstName || matchedCustomer.Phone}` }
-        ]);
+        addToast('CUSTOMER FOUND 🔍', `Found profile for: ${matchedCustomer.FirstName || matchedCustomer.Phone}`);
         return;
       }
 
@@ -2058,10 +2060,7 @@ export default function App() {
             openCustomerCard(foundCustomers[0]);
           }
           setActiveTab('vip');
-          setToasts(prev => [
-            ...prev,
-            { id: Date.now(), title: 'CUSTOMER SEARCH 🔍', message: `Found ${foundCustomers.length} database match(es) for: ${query}` }
-          ]);
+          addToast('CUSTOMER SEARCH 🔍', `Found ${foundCustomers.length} database match(es) for: ${query}`);
           return;
         }
       } catch (err) {
@@ -2077,10 +2076,7 @@ export default function App() {
             if (typeof toggleBillExpansion === 'function') {
               toggleBillExpansion(bRes.data.bills[0].BillId);
             }
-            setToasts(prev => [
-              ...prev,
-              { id: Date.now(), title: 'INVOICE FOUND 🧾', message: `Found Invoice #${bRes.data.bills[0].BillNumber} in database` }
-            ]);
+            addToast('INVOICE FOUND 🧾', `Found Invoice #${bRes.data.bills[0].BillNumber} in database`);
             return;
           }
         } catch (bErr) {
@@ -2090,10 +2086,7 @@ export default function App() {
 
       // 5. If still no customer/bill found, route as an inventory search
       setActiveTab('inventory');
-      setToasts(prev => [
-        ...prev,
-        { id: Date.now(), title: 'STOCK SEARCH 📦', message: `Filtering inventory for: ${query}` }
-      ]);
+      addToast('STOCK SEARCH 📦', `Filtering inventory for: ${query}`);
     }
   };
 
@@ -2299,9 +2292,9 @@ export default function App() {
     setBillItemsCache: typeof setBillItemsCache !== 'undefined' ? setBillItemsCache : undefined,
     loadingBillItems: typeof loadingBillItems !== 'undefined' ? loadingBillItems : undefined,
     setLoadingBillItems: typeof setLoadingBillItems !== 'undefined' ? setLoadingBillItems : undefined,
-    handleKeyDown: typeof handleKeyDown !== 'undefined' ? handleKeyDown : undefined,
+    handleKeyDown: undefined,
     toggleBillExpansion: typeof toggleBillExpansion !== 'undefined' ? toggleBillExpansion : undefined,
-    fetchAutomationStatus: typeof fetchAutomationStatus !== 'undefined' ? fetchAutomationStatus : undefined,
+    fetchAutomationStatus: undefined,
     toggleListener: typeof toggleListener !== 'undefined' ? toggleListener : undefined,
     toggleGateway: typeof toggleGateway !== 'undefined' ? toggleGateway : undefined,
     resetGateway: typeof resetGateway !== 'undefined' ? resetGateway : undefined,
@@ -2321,15 +2314,17 @@ export default function App() {
     classifySubCategory: typeof classifySubCategory !== 'undefined' ? classifySubCategory : undefined,
     handleGlobalSearch: typeof handleGlobalSearch !== 'undefined' ? handleGlobalSearch : undefined,
     renderLogLine: typeof renderLogLine !== 'undefined' ? renderLogLine : undefined,
-    persona: typeof persona !== 'undefined' ? persona : undefined,
+    persona: undefined,
     openThermalModal
   };
 
   if (showSetup) {
     return (
-      <Suspense fallback={<TabFallback />}>
-        <SetupScreen onComplete={() => setShowSetup(false)} />
-      </Suspense>
+      <ErrorBoundary inline sectionName="Setup">
+        <Suspense fallback={<TabFallback />}>
+          <SetupScreen onComplete={() => setShowSetup(false)} />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -2345,9 +2340,11 @@ export default function App() {
 
   if (isFeedbackPage) {
     return (
-      <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center text-amber-400 font-bold">Loading Cobb Review Portal...</div>}>
-        <CustomerFeedbackPage onClose={() => { window.location.href = '/'; }} />
-      </Suspense>
+      <ErrorBoundary inline sectionName="Customer Feedback">
+        <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center text-amber-400 font-bold">Loading Cobb Review Portal...</div>}>
+          <CustomerFeedbackPage onClose={() => { window.location.href = '/'; }} />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -2366,14 +2363,16 @@ export default function App() {
 
   if (isStaffStockPage) {
     return (
-      <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center text-amber-400 font-bold">Loading Cobb Stock Checker...</div>}>
-        <StaffStockCheckerPage
-          API_BASE={API_BASE}
-          activeStore={activeStore}
-          darkMode={darkMode}
-          onClose={() => { window.location.href = '/'; }}
-        />
-      </Suspense>
+      <ErrorBoundary inline sectionName="Staff Stock Checker">
+        <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center text-amber-400 font-bold">Loading Cobb Stock Checker...</div>}>
+          <StaffStockCheckerPage
+            API_BASE={API_BASE}
+            activeStore={activeStore}
+            darkMode={darkMode}
+            onClose={() => { window.location.href = '/'; }}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -2809,6 +2808,18 @@ export default function App() {
 
         {/* Dynamic Views */}
         <div>
+          {swUpdateVersion && (
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-xs font-bold text-amber-200">
+              <span>New COBB app update is ready ({swUpdateVersion}).</span>
+              <button
+                onClick={() => window.location.reload()}
+                className="rounded-lg bg-amber-500 px-3 py-1 text-slate-950 font-black hover:bg-amber-400 transition"
+              >
+                Refresh Now
+              </button>
+            </div>
+          )}
+          <ErrorBoundary key={activeTab} inline sectionName={activeTab} onResetToHome={() => setActiveTab('dashboard')}>
           <Suspense fallback={<TabFallback />}>
             {/* 1. COMMAND CENTER */}
             {['dashboard', 'pnl', 'gst', 'analytics', 'monthly', 'topmovers', 'sizematrix', 'broadcast', 'wardrobe'].includes(activeTab) && (
@@ -2980,6 +2991,7 @@ export default function App() {
 
             {/* DIGITAL WARDROBE PASSPORT MODAL (Available globally) */}{!['vip', 'dormant'].includes(activeTab) && <CustomerProfileModal {...appState} />}
           </Suspense>
+          </ErrorBoundary>
         </div>
 
         {/* EOD CASH RECONCILIATION MODAL WITH POCKET KHATA INTEGRATION */}
