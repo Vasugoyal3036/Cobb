@@ -207,4 +207,21 @@ describe('Suite 1: Cloud Sync & Data Integrity Testing', () => {
             assert.ok(knownBillIds.has('B-003'));
         });
     });
+
+    describe('Owner WhatsApp Group Routing', () => {
+        it('cloud_sync.js routes owner alerts via /send-owner-alert and syncs ownerGroupId/ownerGroupName', async () => {
+            const fs = await import('fs');
+            const path = await import('path');
+            const syncSrc = fs.readFileSync(path.resolve('CobbDashboard/cloud_sync.js'), 'utf8');
+            const serverSrc = fs.readFileSync(path.resolve('CobbDashboard/server.js'), 'utf8');
+            const gwSrc = fs.readFileSync(path.resolve('whatsapp_gateway/server.js'), 'utf8');
+
+            assert.match(syncSrc, /WHATSAPP_OWNER_ALERT_URL/);
+            assert.match(syncSrc, /\/send-owner-alert/);
+            assert.match(syncSrc, /cp\.ownerGroupId/);
+            assert.match(syncSrc, /cp\.ownerGroupName/);
+            assert.match(serverSrc, /localhost:3000\/send-owner-alert/);
+            assert.match(gwSrc, /if\s*\(targetGroup\)\s*\{[\s\S]*?dispatchMessage\(targetGroup/);
+        });
+    });
 });

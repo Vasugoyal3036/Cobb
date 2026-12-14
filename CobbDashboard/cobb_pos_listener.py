@@ -240,6 +240,18 @@ def send_daily_closing_digest(cursor, target_date=None, label_suffix=""):
             f"✨ Automated EOD Store Intelligence System"
         )
 
+        owner_alert_url = WHATSAPP_SERVER_URL.rstrip('/').rsplit('/send', 1)[0] + '/send-owner-alert' if WHATSAPP_SERVER_URL.rstrip('/').endswith('/send') else 'http://localhost:3000/send-owner-alert'
+        try:
+            ar = requests.post(owner_alert_url, json={'message': msg}, headers={'Content-Type': 'application/json'}, timeout=8)
+            if ar.status_code == 200 and ar.json().get('success'):
+                print(f"[{time.strftime('%X')}] [EOD DIGEST SENT] Delivered via owner-alert ({ar.json().get('mode')})", flush=True)
+                return True
+            if ar.status_code != 404:
+                print(f"[{time.strftime('%X')}] [EOD SEND WARNING] /send-owner-alert returned status {ar.status_code}", flush=True)
+                return False
+        except Exception as alert_err:
+            print(f"[{time.strftime('%X')}] [EOD SEND WARN] /send-owner-alert unavailable ({alert_err}), falling back", flush=True)
+
         import concurrent.futures
         def _send_eod_wa(num):
             clean_phone = normalize_phone_number(num)

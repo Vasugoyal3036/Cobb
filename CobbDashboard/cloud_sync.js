@@ -148,19 +148,67 @@ const OWNER_WHATSAPP_NUMBERS = (process.env.OWNER_WHATSAPP_NUMBERS
     ? process.env.OWNER_WHATSAPP_NUMBERS.split(',').map(s => s.trim()).filter(Boolean)
     : ['9138122820', '8708788707', '9034522000', '9466422821']);
 const WHATSAPP_GATEWAY_URL = process.env.WHATSAPP_GATEWAY_URL || 'http://localhost:3000/send';
+const WHATSAPP_OWNER_ALERT_URL = process.env.WHATSAPP_OWNER_ALERT_URL || WHATSAPP_GATEWAY_URL.replace(/\/send\/?$/, '/send-owner-alert');
 
 async function sendWhatsAppToOwners(message, tag = 'ALERT', targetNumbers = null) {
-    const recipients = targetNumbers || OWNER_WHATSAPP_NUMBERS;
-    if (!recipients || recipients.length === 0) return;
-    for (const phone of recipients) {
+    // Explicit override numbers (e.g. single-number test alert) go directly to those numbers
+    if (Array.isArray(targetNumbers) && targetNumbers.length > 0) {
+        for (const phone of targetNumbers) {
+            try {
+                await axios.post(WHATSAPP_GATEWAY_URL, {
+                    number: phone,
+                    message: message
+                }, { timeout: 8000 });
+                console.log(`[SYNC AGENT] 📲 WhatsApp [${tag}] dispatched to ${phone}`);
+            } catch (err) {
+                console.warn(`[SYNC AGENT] WhatsApp dispatch to ${phone} note:`, err.response?.data?.error || err.message);
+            }
+        }
+        return;
+    }
+
+    // Route through /send-owner-alert so storeProfile.ownerGroupId (e.g. Cobb Nigdhu Bills)
+    // receives the message exclusively when configured, falling back to ownerPhones only if unset.
+    try {
+        const resp = await axios.post(WHATSAPP_OWNER_ALERT_URL, { message }, { timeout: 10000 });
+        const mode = resp.data?.mode || 'owner-alert';
+        const target = resp.data?.groupName || resp.data?.groupId || `${resp.data?.count ?? ''} owners`;
+        console.log(`[SYNC AGENT] 📲 WhatsApp [${tag}] dispatched via ${mode} (${target})`);
+        return;
+    } catch (err) {
+        const status = err.response?.status;
+        if (status !== 404) {
+            console.warn(`[SYNC AGENT] WhatsApp owner-alert [${tag}] note:`, err.response?.data?.error || err.message);
+            return;
+        }
+    }
+
+    // Legacy fallback if gateway does not expose /send-owner-alert
+    let ownerGroupId = '';
+    let recipients = OWNER_WHATSAPP_NUMBERS;
+    try {
+        const cfgPath = path.join(__dirname, 'store_config.json');
+        if (fs.existsSync(cfgPath)) {
+            const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+            if (typeof cfg?.storeProfile?.ownerGroupId === 'string' && cfg.storeProfile.ownerGroupId.trim().endsWith('@g.us')) {
+                ownerGroupId = cfg.storeProfile.ownerGroupId.trim();
+            }
+            if (Array.isArray(cfg?.storeProfile?.ownerPhones) && cfg.storeProfile.ownerPhones.length > 0) {
+                recipients = cfg.storeProfile.ownerPhones;
+            }
+        }
+    } catch (_) {}
+
+    const targets = ownerGroupId ? [ownerGroupId] : recipients;
+    for (const target of targets) {
         try {
             await axios.post(WHATSAPP_GATEWAY_URL, {
-                number: phone,
+                number: target,
                 message: message
             }, { timeout: 8000 });
-            console.log(`[SYNC AGENT] 📲 WhatsApp [${tag}] dispatched to ${phone}`);
+            console.log(`[SYNC AGENT] 📲 WhatsApp [${tag}] dispatched to ${target}`);
         } catch (err) {
-            console.warn(`[SYNC AGENT] WhatsApp dispatch to ${phone} note:`, err.response?.data?.error || err.message);
+            console.warn(`[SYNC AGENT] WhatsApp dispatch to ${target} note:`, err.response?.data?.error || err.message);
         }
     }
 }
@@ -1252,6 +1300,8 @@ function listenForStoreConfigChanges() {
                 if (
                     cp.storeName !== lp.storeName ||
                     cp.branch !== lp.branch ||
+                    (cp.ownerGroupId || '') !== (lp.ownerGroupId || '') ||
+                    (cp.ownerGroupName || '') !== (lp.ownerGroupName || '') ||
                     JSON.stringify(cp.ownerPhones) !== JSON.stringify(lp.ownerPhones)
                 ) {
                     localConfig.storeProfile = { ...lp, ...cp };

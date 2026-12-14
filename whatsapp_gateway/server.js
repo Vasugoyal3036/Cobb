@@ -40,6 +40,7 @@ function readStoreOwnerConfig() {
     const phones = new Set(DEFAULT_OWNER_PHONES);
     let ownerGroupId = (process.env.OWNER_WHATSAPP_GROUP_ID || '').trim();
     let ownerGroupName = (process.env.OWNER_WHATSAPP_GROUP_NAME || '').trim();
+    let storeName = (process.env.STORE_NAME || '').trim();
 
     if (process.env.OWNER_WHATSAPP_NUMBERS) {
         process.env.OWNER_WHATSAPP_NUMBERS.split(',').forEach(p => {
@@ -64,12 +65,16 @@ function readStoreOwnerConfig() {
             if (typeof cfg?.storeProfile?.ownerGroupName === 'string') {
                 ownerGroupName = cfg.storeProfile.ownerGroupName.trim();
             }
+            if (typeof cfg?.storeProfile?.storeName === 'string' && cfg.storeProfile.storeName.trim()) {
+                storeName = cfg.storeProfile.storeName.trim();
+            }
         }
     } catch (e) { }
     return {
         ownerPhones: Array.from(phones),
         ownerGroupId: ownerGroupId.endsWith('@g.us') ? ownerGroupId : '',
-        ownerGroupName
+        ownerGroupName,
+        storeName
     };
 }
 
@@ -84,17 +89,17 @@ function isOwnerPhone(phone) {
     return getOwnerPhones().includes(tenDigit);
 }
 
-const NIGDHU_OWNER_BADGE = '🏷️ *【 COBB NIGDHU 】*\n━━━━━━━━━━━━━━━━━━━━\n';
-
-function formatNigdhuOwnerMessage(message) {
+function formatStoreOwnerMessage(message, storeName) {
     const raw = String(message || '');
-    return raw.includes('COBB NIGDHU') ? raw : `${NIGDHU_OWNER_BADGE}${raw}`;
+    const label = String(storeName || 'COBB STORE').trim().toUpperCase();
+    if (!label || raw.toUpperCase().includes(label)) return raw;
+    return `🏷️ *【 ${label} 】*\n━━━━━━━━━━━━━━━━━━━━\n${raw}`;
 }
 
 async function sendOwnerAlert(message, options = {}) {
     if (!isClientReady || !client) return { success: false, error: 'WhatsApp client not ready' };
-    const tagged = formatNigdhuOwnerMessage(message);
-    const { ownerGroupId, ownerGroupName, ownerPhones } = readStoreOwnerConfig();
+    const { ownerGroupId, ownerGroupName, ownerPhones, storeName } = readStoreOwnerConfig();
+    const tagged = formatStoreOwnerMessage(message, storeName);
     const explicitGroup = options.groupId && String(options.groupId).trim().endsWith('@g.us') ? String(options.groupId).trim() : '';
     const targetGroup = options.overrideNumbers ? '' : (explicitGroup || ownerGroupId);
 

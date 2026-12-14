@@ -3975,30 +3975,31 @@ app.post('/api/reports/eod-summary/send', async (req, res) => {
         const { date, numbers } = req.body || {};
         const report = await buildEodReport(date);
         
-        const recipients = (Array.isArray(numbers) && numbers.length > 0)
-            ? numbers
-            : (process.env.OWNER_WHATSAPP_NUMBERS
-                ? process.env.OWNER_WHATSAPP_NUMBERS.split(',').map(s => s.trim()).filter(Boolean)
-                : ['9138122820', '8708788707', '9034522000', '9466422821']);
-            
-        const sendPromises = recipients.map(async (rawPhone) => {
-            const phone = String(rawPhone).replace(/\D/g, '').slice(-10);
-            if (phone.length === 10) {
-                try {
-                    const waRes = await axios.post('http://localhost:3000/send', {
-                        number: phone,
-                        message: report.text
-                    }, { timeout: 5000 });
-                    return { phone, status: 'sent', data: waRes.data };
-                } catch (waErr) {
-                    return { phone, status: 'error', error: waErr.message };
+        let results = [];
+        if (Array.isArray(numbers) && numbers.length > 0) {
+            const sendPromises = numbers.map(async (rawPhone) => {
+                const phone = String(rawPhone).replace(/\D/g, '').slice(-10);
+                if (phone.length === 10) {
+                    try {
+                        const waRes = await axios.post('http://localhost:3000/send', {
+                            number: phone,
+                            message: report.text
+                        }, { timeout: 5000 });
+                        return { phone, status: 'sent', data: waRes.data };
+                    } catch (waErr) {
+                        return { phone, status: 'error', error: waErr.message };
+                    }
                 }
-            }
-            return { phone: rawPhone, status: 'invalid' };
-        });
-
-        const settled = await Promise.allSettled(sendPromises);
-        const results = settled.map(s => s.status === 'fulfilled' ? s.value : { status: 'error', error: s.reason?.message });
+                return { phone: rawPhone, status: 'invalid' };
+            });
+            const settled = await Promise.allSettled(sendPromises);
+            results = settled.map(s => s.status === 'fulfilled' ? s.value : { status: 'error', error: s.reason?.message });
+        } else {
+            const waRes = await axios.post('http://localhost:3000/send-owner-alert', {
+                message: report.text
+            }, { timeout: 8000 });
+            results = [{ target: waRes.data?.groupId || 'owners', mode: waRes.data?.mode || 'owner-alert', status: waRes.data?.success ? 'sent' : 'error', data: waRes.data }];
+        }
 
         const todayStr = date || new Date().toISOString().split('T')[0];
         try {
@@ -4019,29 +4020,17 @@ app.post('/api/reports/eod-summary/send', async (req, res) => {
 async function dispatchEodReportToOwners(targetDateStr, labelSuffix = '') {
     try {
         const report = await buildEodReport(targetDateStr);
-        const recipients = process.env.OWNER_WHATSAPP_NUMBERS
-            ? process.env.OWNER_WHATSAPP_NUMBERS.split(',').map(s => s.trim()).filter(Boolean)
-            : ['9138122820', '8708788707', '9034522000', '9466422821'];
-
-        const sendPromises = recipients.map(async (rawPhone) => {
-            const phone = String(rawPhone).replace(/\D/g, '').slice(-10);
-            if (phone.length === 10) {
-                try {
-                    await axios.post('http://localhost:3000/send', {
-                        number: phone,
-                        message: report.text + (labelSuffix ? `\n\n📌 *Tag:* ${labelSuffix}` : '')
-                    }, { timeout: 5000 });
-                    console.log(`[AUTO EOD DISPATCH] Sent to ${phone}`);
-                    return true;
-                } catch (e) {
-                    console.warn(`[AUTO EOD DISPATCH WARN] Could not send to ${phone}: ${e.message}`);
-                    return false;
-                }
+        const fullText = report.text + (labelSuffix ? `\n\n📌 *Tag:* ${labelSuffix}` : '');
+        try {
+            const waRes = await axios.post('http://localhost:3000/send-owner-alert', {
+                message: fullText
+            }, { timeout: 8000 });
+            if (waRes.data?.success) {
+                console.log(`[AUTO EOD DISPATCH] Sent via ${waRes.data?.mode || 'owner-alert'} (${waRes.data?.groupName || waRes.data?.groupId || waRes.data?.count || 'owners'})`);
             }
-            return false;
-        });
-
-        await Promise.allSettled(sendPromises);
+        } catch (alertErr) {
+            console.warn(`[AUTO EOD DISPATCH WARN] /send-owner-alert failed: ${alertErr.message}`);
+        }
         const todayStr = targetDateStr || new Date().toISOString().split('T')[0];
         try {
             writeTextAtomic(path.join(__dirname, 'sent_eod_date.txt'), todayStr);
