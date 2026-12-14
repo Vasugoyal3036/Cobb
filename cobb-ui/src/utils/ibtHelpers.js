@@ -189,3 +189,132 @@ export function printIbtGatePass(transfer) {
   }, 250);
   return true;
 }
+
+/**
+ * Matches brought-back barcodes against active IBT entries & multi-item Gate Passes.
+ * Supports partial returns on Gate Passes (decrements remaining qty; closes pass when 0 left).
+ */
+export function reconcileReturnedBarcodes(activePasses = [], scannedBarcodes = [], { scopePassId = null, nowIso = new Date().toISOString() } = {}) {
+  const candidates = (activePasses || []).filter((p) => {
+    if (!p || !['active_brought', 'requested', 'dispatched'].includes(p.status)) return false;
+    if (scopePassId && p.id !== scopePassId) return false;
+    return true;
+  });
+
+  // Clone mutable working copies so we can consume quantities 1-by-1
+  const working = candidates.map((p) => ({
+    orig: p,
+    dirty: false,
+    fullyCleared: false,
+    items: Array.isArray(p.items)
+      ? p.items.map((it) => ({
+          ...it,
+          _origQty: Number(it.qty || 1),
+          _returnedQty: Number(it.returnedQty || 0),
+        }))
+      : null,
+    _singleRemaining: !Array.isArray(p.items) ? Number(p.totalQty || p.qty || 1) : 0,
+  }));
+
+  const matched = [];
+  const unmatched = [];
+
+  for (const rawCode of scannedBarcodes || []) {
+    const code = String(rawCode || '').trim();
+    if (!code) continue;
+    const cCode = canonBarcode(code);
+    let found = false;
+
+    for (const w of working) {
+      if (w.items && w.items.length > 0) {
+        const hitItem = w.items.find((it) => {
+          const rem = it._origQty - it._returnedQty;
+          return rem > 0 && canonBarcode(it.barcode) === cCode;
+        });
+        if (hitItem) {
+          hitItem._returnedQty += 1;
+          w.dirty = true;
+          matched.push({
+            barcode: hitItem.barcode || code,
+            passId: w.orig.id,
+            article: hitItem.itemName || hitItem.articleNo || w.orig.article,
+            size: hitItem.size || 'Free',
+            color: hitItem.color || 'Standard',
+            mrp: Number(hitItem.mrp || 0),
+            from: w.orig.from,
+            to: w.orig.to,
+            isGatePassItem: true,
+          });
+          found = true;
+          break;
+        }
+      } else if (w._singleRemaining > 0 && canonBarcode(w.orig.barcode) === cCode) {
+        w._singleRemaining -= 1;
+        w.dirty = true;
+        matched.push({
+          barcode: w.orig.barcode || code,
+          passId: w.orig.id,
+          article: w.orig.article || w.orig.articleNo || 'Apparel',
+          size: w.orig.size || 'Free',
+          color: w.orig.color || 'Standard',
+          mrp: Number(w.orig.mrp || 0),
+          from: w.orig.from,
+          to: w.orig.to,
+          isGatePassItem: false,
+        });
+        found = true;
+        break;
+      }
+    }
+
+    if (!found) {
+      unmatched.push(code);
+    }
+  }
+
+  const updates = [];
+  for (const w of working) {
+    if (!w.dirty) continue;
+    if (w.items && w.items.length > 0) {
+      let remainingTotal = 0;
+      let returnedTotal = 0;
+      const cleanItems = w.items.map((it) => {
+        const rem = Math.max(0, it._origQty - it._returnedQty);
+        remainingTotal += rem;
+        returnedTotal += it._returnedQty;
+        const { _origQty, _returnedQty, ...rest } = it;
+        return {
+          ...rest,
+          returnedQty: _returnedQty,
+          ...(_returnedQty > 0 ? { returnedAt: rest.returnedAt || nowIso } : {}),
+        };
+      });
+      updates.push({
+        passId: w.orig.id,
+        fullyCleared: remainingTotal <= 0,
+        remainingQty: remainingTotal,
+        returnedQty: returnedTotal,
+        payload: {
+          items: cleanItems,
+          qty: remainingTotal > 0 ? remainingTotal : w.orig.qty,
+          totalQty: remainingTotal > 0 ? remainingTotal : (w.orig.totalQty || w.orig.qty),
+          returnedCount: returnedTotal,
+          lastPartialReturnAt: nowIso,
+          ...(remainingTotal <= 0 ? { status: 'received', inwardedAt: nowIso } : {}),
+        },
+      });
+    } else {
+      updates.push({
+        passId: w.orig.id,
+        fullyCleared: w._singleRemaining <= 0,
+        remainingQty: w._singleRemaining,
+        returnedQty: Number(w.orig.totalQty || w.orig.qty || 1) - w._singleRemaining,
+        payload: w._singleRemaining <= 0
+          ? { status: 'received', inwardedAt: nowIso }
+          : { qty: w._singleRemaining, totalQty: w._singleRemaining, lastPartialReturnAt: nowIso },
+      });
+    }
+  }
+
+  return { matched, unmatched, updates };
+}

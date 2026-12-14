@@ -47,6 +47,7 @@ import {
   computeIbtNetBalance,
   buildDirectionChallanText
 } from '../../utils/branchCatalog';
+import { reconcileReturnedBarcodes } from '../../utils/ibtHelpers';
 
 export function normalizeIbtBarcode(code) {
   const clean = String(code || '').trim().toUpperCase();
@@ -173,6 +174,28 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
   }, []);
   const [toast, setToast] = useState(null);
 
+  // Scan-to-Match Return Modal state
+  const [showReturnModal, setShowReturnModal] = useState(false);
+  const [returnScopePassId, setReturnScopePassId] = useState(null);
+  const [returnScanInput, setReturnScanInput] = useState('');
+  const [returnScannedCodes, setReturnScannedCodes] = useState([]);
+  const [returnSubmitting, setReturnSubmitting] = useState(false);
+
+  const handleOpenReturnModal = (passId = null) => {
+    setReturnScopePassId(passId);
+    setReturnScanInput('');
+    setReturnScannedCodes([]);
+    setShowReturnModal(true);
+  };
+
+  const handleAddReturnBarcodes = (e) => {
+    if (e) e.preventDefault();
+    const parts = returnScanInput.split(/[\s,;\n\r]+/).map((s) => s.trim()).filter(Boolean);
+    if (parts.length === 0) return;
+    setReturnScannedCodes((prev) => [...prev, ...parts]);
+    setReturnScanInput('');
+  };
+
   // Outgoing Gate Pass Modal state
   const [showGatePassModal, setShowGatePassModal] = useState(false);
   const [gpTargetStore, setGpTargetStore] = useState(() => otherBranches[0]?.id || 'DEMO_STORE_001');
@@ -266,6 +289,30 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
       }),
     [passes]
   );
+
+  const returnPreview = useMemo(
+    () => reconcileReturnedBarcodes(activeItems, returnScannedCodes, { scopePassId: returnScopePassId }),
+    [activeItems, returnScannedCodes, returnScopePassId]
+  );
+
+  const handleConfirmReturnMatch = async () => {
+    if (!db || returnPreview.updates.length === 0) return;
+    setReturnSubmitting(true);
+    try {
+      for (const u of returnPreview.updates) {
+        await updateDoc(doc(db, 'ibt_requests', u.passId), u.payload);
+      }
+      showNotice(
+        `Matched & returned ${returnPreview.matched.length} piece(s) across ${returnPreview.updates.length} IBT record(s)!`
+      );
+      setShowReturnModal(false);
+      setReturnScannedCodes([]);
+    } catch (err) {
+      showNotice('Return match failed: ' + err.message, 'error');
+    } finally {
+      setReturnSubmitting(false);
+    }
+  };
 
   // 3. Auto-clear active brought/sent items as soon as billed in source (`from`) branch POS!
   const reconcileActiveWithSales = useCallback(async (salesMap = salesByStore, manual = false) => {
@@ -1308,6 +1355,16 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
             </button>
             <button
               type="button"
+              onClick={() => handleOpenReturnModal(null)}
+              disabled={activeItems.length === 0}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-bold text-emerald-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+              title="Scan or paste barcodes of items brought back to match against sent transfers"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Match Returned</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowGatePassModal(true)}
               className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
             >
@@ -1475,6 +1532,16 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
                       className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs cursor-pointer"
                     >
                       Dispatch
+                    </button>
+                  )}
+                  {Array.isArray(tr.items) && tr.items.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenReturnModal(tr.id)}
+                      className="px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-bold rounded-lg text-xs flex items-center gap-1 cursor-pointer"
+                      title="Scan only the items brought back from this Gate Pass"
+                    >
+                      <ScanLine className="w-3.5 h-3.5" /> Match Return
                     </button>
                   )}
                   <button
@@ -1896,6 +1963,121 @@ export default function InterBranchTransferTab({ API_BASE = '', darkMode, active
               >
                 {gpSubmitting ? 'Creating...' : `Dispatch Gate Pass (${gpItems.reduce((s, it) => s + (Number(it.qty) || 1), 0)} pcs)`}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SCAN-TO-MATCH RETURN MODAL */}
+      {showReturnModal && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className={`w-full max-w-2xl rounded-2xl border shadow-2xl overflow-hidden ${darkMode ? 'bg-[#121216] border-white/10 text-white' : 'bg-white border-slate-200 text-slate-900'}`}>
+            <div className="p-5 border-b border-white/10 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-lg flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                  Match Returned / Brought Back Items
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {returnScopePassId
+                    ? `Matching against Gate Pass ${returnScopePassId}. Unscanned pieces remain active.`
+                    : 'Scan or paste barcodes you brought back. Only matched pieces are marked returned.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowReturnModal(false)}
+                className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+              <form onSubmit={handleAddReturnBarcodes} className="flex gap-2">
+                <input
+                  type="text"
+                  autoFocus
+                  placeholder="Scan barcode or paste multiple (comma / space / newline)..."
+                  value={returnScanInput}
+                  onChange={(e) => setReturnScanInput(e.target.value)}
+                  className="flex-1 px-3 py-2.5 rounded-xl border border-white/15 bg-black/40 text-sm font-mono outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs cursor-pointer"
+                >
+                  Match Barcode
+                </button>
+              </form>
+
+              <div className="grid grid-cols-3 gap-2.5 text-center">
+                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
+                  <div className="text-lg font-black text-emerald-400">{returnPreview.matched.length}</div>
+                  <div className="text-[11px] text-slate-400">Matched to Return</div>
+                </div>
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25">
+                  <div className="text-lg font-black text-amber-400">{returnPreview.unmatched.length}</div>
+                  <div className="text-[11px] text-slate-400">Not in Active IBT</div>
+                </div>
+                <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/25">
+                  <div className="text-lg font-black text-blue-400">{returnPreview.updates.length}</div>
+                  <div className="text-[11px] text-slate-400">IBT Records Updated</div>
+                </div>
+              </div>
+
+              {returnPreview.matched.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Matched Items</div>
+                  <div className="max-h-44 overflow-y-auto space-y-1.5">
+                    {returnPreview.matched.map((m, idx) => (
+                      <div key={`${m.passId}-${m.barcode}-${idx}`} className="flex items-center justify-between px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs">
+                        <div>
+                          <span className="font-bold">{m.article}</span>
+                          <span className="text-slate-400 font-mono ml-2">{m.barcode} • {m.color} • {m.size}</span>
+                        </div>
+                        <span className="text-[10px] font-bold text-emerald-300">{m.passId}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {returnPreview.unmatched.length > 0 && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs">
+                  <div className="font-bold text-amber-300 mb-1">Unmatched Barcodes (not open in IBT):</div>
+                  <div className="font-mono text-amber-200">{returnPreview.unmatched.join(', ')}</div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-5 border-t border-white/10 flex justify-between items-center gap-2">
+              {returnScannedCodes.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setReturnScannedCodes([])}
+                  className="px-3 py-2 rounded-xl border border-white/15 text-xs font-bold text-slate-300 hover:bg-white/10 cursor-pointer"
+                >
+                  Clear Scanned
+                </button>
+              ) : <span />}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowReturnModal(false)}
+                  className="px-4 py-2 rounded-xl border border-white/15 text-sm font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmReturnMatch}
+                  disabled={returnPreview.updates.length === 0 || returnSubmitting}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-xl text-sm cursor-pointer"
+                >
+                  {returnSubmitting ? 'Updating...' : `Confirm Return Match (${returnPreview.matched.length} pcs)`}
+                </button>
+              </div>
             </div>
           </div>
         </div>

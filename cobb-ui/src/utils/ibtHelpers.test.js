@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { searchCrossStoreInventory, renderIbtGatePassHtml } from './ibtHelpers';
+import { searchCrossStoreInventory, renderIbtGatePassHtml, reconcileReturnedBarcodes } from './ibtHelpers';
 import { PUNDRI_STORE_ID, NIGDHU_STORE_ID } from './storeTarget';
 
 describe('ibtHelpers', () => {
@@ -63,5 +63,52 @@ describe('ibtHelpers', () => {
     expect(grouped).toHaveLength(1);
     expect(grouped[0].totalPundri).toBe(3);
     expect(grouped[0].totalNigdhu).toBe(2);
+  });
+
+  it('matches brought-back barcodes across single entries and partial Gate Passes', () => {
+    const activePasses = [
+      {
+        id: 'GP-1',
+        status: 'dispatched',
+        from: PUNDRI_STORE_ID,
+        to: NIGDHU_STORE_ID,
+        qty: 3,
+        totalQty: 3,
+        items: [
+          { barcode: '0078998803', itemName: 'CASUAL FULL SL', size: '42', color: 'WHITE', qty: 2, mrp: 2699 },
+          { barcode: '0080762009', itemName: 'CASUAL FULL SL', size: '42', color: 'WHITE', qty: 1, mrp: 2699 },
+        ],
+      },
+      {
+        id: 'IBT-2',
+        status: 'active_brought',
+        from: PUNDRI_STORE_ID,
+        to: NIGDHU_STORE_ID,
+        barcode: '0081277808',
+        article: 'SHIRTS FULL SL',
+        size: '42',
+        color: 'WHITE',
+        qty: 1,
+        mrp: 2999,
+      },
+    ];
+
+    const res = reconcileReturnedBarcodes(activePasses, ['78998803', '0081277808', '99999999'], {
+      nowIso: '2026-12-14T11:00:00.000Z',
+    });
+
+    expect(res.matched).toHaveLength(2);
+    expect(res.unmatched).toEqual(['99999999']);
+    expect(res.updates).toHaveLength(2);
+
+    const gpUpdate = res.updates.find((u) => u.passId === 'GP-1');
+    expect(gpUpdate.fullyCleared).toBe(false);
+    expect(gpUpdate.remainingQty).toBe(2);
+    expect(gpUpdate.payload.status).toBeUndefined();
+    expect(gpUpdate.payload.items[0].returnedQty).toBe(1);
+
+    const singleUpdate = res.updates.find((u) => u.passId === 'IBT-2');
+    expect(singleUpdate.fullyCleared).toBe(true);
+    expect(singleUpdate.payload.status).toBe('received');
   });
 });
