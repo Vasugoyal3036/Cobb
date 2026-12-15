@@ -17,10 +17,14 @@ const ENABLE_CUSTOMER_EXCHANGE_WHATSAPP = false;
 
 const cfg = loadConfig();
 const storeMeta = resolveStoreIdentity({ env: process.env, config: cfg });
-const STORE_NAME = storeMeta.storeName;
-const STORE_ADDRESS = storeMeta.storeLocation;
+const STORE_NAME = storeMeta.isNigdhu
+  ? storeMeta.storeName
+  : (!storeMeta.storeName || /urban threads|goyal - house of fashion/i.test(storeMeta.storeName) ? 'Cobb Pundri' : storeMeta.storeName);
+const STORE_ADDRESS = (!storeMeta.isNigdhu && (!storeMeta.storeLocation || /^pundri$/i.test(storeMeta.storeLocation)))
+  ? 'Opp DAV School, Habri Rd, Pundri'
+  : storeMeta.storeLocation;
 const STORE_MANAGER = storeMeta.isNigdhu ? 'Pardeep Goyal' : 'Parbhat Goyal';
-const SHOWROOM_HEADER = storeMeta.isNigdhu ? 'COBB APPARELS — NIGDHU SHOWROOM' : `${STORE_NAME.toUpperCase()} — PUNDRI`;
+const SHOWROOM_HEADER = storeMeta.isNigdhu ? 'COBB APPARELS — NIGDHU SHOWROOM' : 'COBB PUNDRI';
 
 function logEngine(msg) {
   const line = `[${new Date().toLocaleTimeString()}] ${msg}`;
@@ -112,7 +116,7 @@ async function sendCustomerReceipt(cleanPhone, customerName, cmId, billNo, amoun
   const messageText =
     `✨ *${SHOWROOM_HEADER}* ✨\n` +
     `━━━━━━━━━━━━━━━━━━━━━━━━\n` +
-    `Hello *${custName}* Ji 🙏\n` +
+    `Hello *${custName}* 🙏\n` +
     `Thank you for visiting *${STORE_NAME}*!\n\n` +
     `📍 *Showroom:* ${STORE_ADDRESS}\n` +
     `📞 *Store Helpline:* +91 91381 22820\n\n` +

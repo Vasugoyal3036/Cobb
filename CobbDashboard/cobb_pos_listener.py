@@ -59,11 +59,13 @@ _store_id = (os.getenv("STORE_ID") or _sp.get("storeId") or "").strip()
 _branch_hint = f"{_store_id} {os.getenv('STORE_NAME', '')} {_sp.get('storeName', '')} {_sp.get('branch', '')} {_sp.get('city', '')}".lower()
 _is_nigdhu = (_store_id == "STORE_NIGDHU_002") or ("nigdhu" in _branch_hint)
 
-STORE_NAME = os.getenv("STORE_NAME") or _sp.get("storeName") or ("Cobb Nigdhu" if _is_nigdhu else "Cobb Apparels (Pundri)")
-STORE_ADDRESS = os.getenv("STORE_LOCATION") or _sp.get("location") or _sp.get("address") or ("Opp Gurudwara, Nigdhu" if _is_nigdhu else "Fatehpur Road, Pundri")
+_raw_store_name = (os.getenv("STORE_NAME") or _sp.get("storeName") or "").strip()
+_pundri_display = "Cobb Pundri" if (not _raw_store_name or _raw_store_name.lower() == "urban threads") else _raw_store_name
+STORE_NAME = os.getenv("STORE_NAME") or ("Cobb Nigdhu" if _is_nigdhu else _pundri_display)
+STORE_ADDRESS = os.getenv("STORE_LOCATION") or _sp.get("location") or _sp.get("address") or ("Opp Gurudwara, Nigdhu" if _is_nigdhu else "Opp DAV School, Habri Rd, Pundri")
 STORE_HELPLINE = os.getenv("STORE_HELPLINE") or _sp.get("helplinePhone") or "9138122820"
 STORE_MANAGER = os.getenv("STORE_MANAGER") or ("Pardeep Goyal" if _is_nigdhu else "Parbhat Goyal")
-SHOWROOM_TITLE = "COBB APPARELS — NIGDHU SHOWROOM" if _is_nigdhu else f"{STORE_NAME.upper()} — PUNDRI"
+SHOWROOM_TITLE = "COBB APPARELS — NIGDHU SHOWROOM" if _is_nigdhu else "COBB PUNDRI"
 LOCATION_LINK = os.getenv("LOCATION_LINK") or ("https://maps.google.com/?q=Cobb+Nigdhu" if _is_nigdhu else "https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac")
 DIRECT_REVIEW_LINK = os.getenv("DIRECT_REVIEW_LINK") or ("" if _is_nigdhu else "https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew")
 INSTAGRAM_LINK = os.getenv("INSTAGRAM_LINK", "https://www.instagram.com/cobb_apparels")
@@ -575,7 +577,7 @@ def send_whatsapp_message(phone_number, customer_name, dedupe_key=None, amount=N
     message_text = (
         f"✨ *{SHOWROOM_TITLE}* ✨\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"Hello *{cust_name}* Ji 🙏\n"
+        f"Hello *{cust_name}* 🙏\n"
         f"Thank you for visiting *{STORE_NAME}*!\n\n"
         f"📍 *Showroom:* {STORE_ADDRESS}\n"
         f"📞 *Store Helpline:* {helpline_fmt}\n"

@@ -56,8 +56,8 @@ function resolveStoreIdentity(options = {}) {
 
   const storeLocation =
     String(env.STORE_LOCATION || '').trim() ||
-    String(profile.location || profile.address || profile.city || '').trim() ||
-    (isNigdhu ? 'Opp Gurudwara, Nigdhu' : 'Fatehpur Road, Pundri');
+    String(profile.location || profile.address || '').trim() ||
+    (isNigdhu ? 'Opp Gurudwara, Nigdhu' : 'Opp DAV School, Habri Rd, Pundri');
 
   const storeCode =
     String(env.STORE_CODE || '').trim() ||

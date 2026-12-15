@@ -2436,9 +2436,12 @@ app.post('/api/automation/send-test', async (req, res) => {
         return res.status(400).json({ error: 'Invalid phone number format.' });
     }
     const storeIdObj = resolveStoreIdentity();
+    const testDisplayStore = storeIdObj.isNigdhu
+        ? storeIdObj.storeName
+        : (!storeIdObj.storeName || /urban threads|goyal - house of fashion/i.test(storeIdObj.storeName) ? 'Cobb Pundri' : storeIdObj.storeName);
     const messageText = storeIdObj.isNigdhu
-        ? `✨ *COBB APPARELS — NIGDHU SHOWROOM* ✨\n━━━━━━━━━━━━━━━━━━━━━━━━\nHello *${customerName || 'Test Customer'}* Ji 🙏\nThank you for visiting *${storeIdObj.storeName}*!\n\n📍 *Showroom:* ${storeIdObj.storeLocation}\n📞 *Store Helpline:* +91 91381 22820\n\nLooking forward to styling you again soon! 👔\nWarm Regards,\n*${storeIdObj.managerName}*`
-        : `Hello *${customerName || 'Test Customer'}*! 👋\n\nThank you for shopping at *${storeIdObj.storeName}* today. We hope you loved our latest collection and had a wonderful experience with us! ✨\n\n-----------------------------------\n📍 *Store Location:*\nhttps://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac\n\n⭐ *Leave us a review:*\n${storeIdObj.googleReviewLink || 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew'}\n-----------------------------------\n\nStay connected with our latest drops:\n📸 *Instagram:* https://www.instagram.com/cobbpundri\n👍 *Facebook:* https://www.facebook.com/share/14ra4KrNJa3/\n\nWarm Regards,\n*${storeIdObj.managerName}*\n${storeIdObj.storeName}`;
+        ? `✨ *COBB APPARELS — NIGDHU SHOWROOM* ✨\n━━━━━━━━━━━━━━━━━━━━━━━━\nHello *${customerName || 'Test Customer'}* 🙏\nThank you for visiting *${storeIdObj.storeName}*!\n\n📍 *Showroom:* ${storeIdObj.storeLocation}\n📞 *Store Helpline:* +91 91381 22820\n\nLooking forward to styling you again soon! 👔\nWarm Regards,\n*${storeIdObj.managerName}*`
+        : `Hello *${customerName || 'Test Customer'}*! 👋\n\nThank you for shopping at *${testDisplayStore}* today. We hope you loved our latest collection and had a wonderful experience with us! ✨\n\n-----------------------------------\n📍 *Store Location:* ${storeIdObj.storeLocation}\nhttps://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac\n\n⭐ *Leave us a review:*\n${storeIdObj.googleReviewLink || 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew'}\n-----------------------------------\n\nStay connected with our latest drops:\n📸 *Instagram:* https://www.instagram.com/cobbpundri\n👍 *Facebook:* https://www.facebook.com/share/14ra4KrNJa3/\n\nWarm Regards,\n*${storeIdObj.managerName}*\n${testDisplayStore}`;
 
     try {
         const response = await fetch('http://localhost:3000/send', {
