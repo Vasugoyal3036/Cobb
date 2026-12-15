@@ -215,13 +215,18 @@ describe('Suite 1: Cloud Sync & Data Integrity Testing', () => {
             const syncSrc = fs.readFileSync(path.resolve('CobbDashboard/cloud_sync.js'), 'utf8');
             const serverSrc = fs.readFileSync(path.resolve('CobbDashboard/server.js'), 'utf8');
             const gwSrc = fs.readFileSync(path.resolve('whatsapp_gateway/server.js'), 'utf8');
+            const cfgMgrSrc = fs.readFileSync(path.resolve('CobbDashboard/config_manager.js'), 'utf8');
 
             assert.match(syncSrc, /WHATSAPP_OWNER_ALERT_URL/);
             assert.match(syncSrc, /\/send-owner-alert/);
+            assert.match(syncSrc, /ensureOwnerRoutingLoaded/);
+            assert.match(syncSrc, /cachedCloudStoreProfile/);
             assert.match(syncSrc, /cp\.ownerGroupId/);
             assert.match(syncSrc, /cp\.ownerGroupName/);
             assert.match(serverSrc, /localhost:3000\/send-owner-alert/);
+            assert.match(serverSrc, /\/api\/gateway\/restart/);
             assert.match(gwSrc, /if\s*\(targetGroup\)\s*\{[\s\S]*?dispatchMessage\(targetGroup/);
+            assert.match(cfgMgrSrc, /\.\.\.\(existing\.storeProfile\s*\|\|\s*\{\}\)/);
         });
     });
 });

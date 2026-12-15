@@ -2177,6 +2177,18 @@ app.post('/api/gateway/stop', (req, res) => {
     res.json({ status: 'stopped' });
 });
 
+app.post('/api/gateway/restart', async (req, res) => {
+    try {
+        gatewayManualStopped = false;
+        gatewayManualOverrideUntil = Date.now() + 2 * 60 * 60 * 1000;
+        stopGatewayProcessTree();
+        const started = await startGatewayHelper(true);
+        res.json({ success: started, status: started ? 'restarted' : 'error' });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
 app.post('/api/gateway/reset', async (req, res) => {
     pushGatewayLog(`[${new Date().toLocaleTimeString()}] Reset request received. Halting gateway and clearing session cache...`);
     try {
@@ -5061,6 +5073,47 @@ app.listen(PORT, () => {
         console.log("[SUPERVISOR] Store closed (22:00-09:00): skipping WhatsApp Chrome launch overnight to save CPU/RAM.");
     }
     setTimeout(() => startCloudSyncHelper(), 4000);
+
+    // Embedded auto-updater for standalone (non-PM2) Windows startup via launch_silent_sync.ps1
+    if (!process.env.pm_id && process.env.NODE_ENV !== 'test') {
+        const { checkAndApplyUpdates } = require('./auto_updater');
+        const runEmbeddedUpdateCheck = () => {
+            checkAndApplyUpdates({
+                onGatewayChanged: async () => {
+                    console.log('[AUTO-UPDATER] whatsapp_gateway changed — restarting gateway on port 3000...');
+                    stopGatewayProcessTree();
+                    await startGatewayHelper(true);
+                },
+                onCloudSyncChanged: async () => {
+                    console.log('[AUTO-UPDATER] cloud_sync updated — restarting Cloud Sync agent...');
+                    await restartCloudSyncHelper();
+                },
+                onServerRestartNeeded: async () => {
+                    console.log('[AUTO-UPDATER] server/routes updated — scheduling clean backend relaunch...');
+                    if (cloudSyncProcess) {
+                        try { cloudSyncProcess.kill(); } catch (_) {}
+                        cloudSyncProcess = null;
+                    }
+                    stopGatewayProcessTree();
+                    try {
+                        const launcherPs = path.resolve(__dirname, '..', 'scripts', 'launch_silent_sync.ps1');
+                        const cleanEnv = { ...process.env };
+                        delete cleanEnv.ELECTRON_RUN_AS_NODE;
+                        const child = spawn('powershell.exe', [
+                            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+                            '-Command', `Start-Sleep -Seconds 4; & '${launcherPs}'`
+                        ], { detached: true, stdio: 'ignore', windowsHide: true, env: cleanEnv });
+                        child.unref();
+                    } catch (e) {
+                        console.warn('[AUTO-UPDATER] Could not schedule relaunch:', e.message);
+                    }
+                    setTimeout(() => process.exit(0), 500);
+                }
+            }).catch(() => {});
+        };
+        setTimeout(runEmbeddedUpdateCheck, 25000);
+        setInterval(runEmbeddedUpdateCheck, 10 * 60 * 1000);
+    }
 
     // Inject WhatsApp sender into Hold Desk router for courtesy pings
     holdsRouter.setSendWhatsApp(async (phone, message) => {

@@ -146,9 +146,23 @@ function loadConfig() {
 
 function saveConfig(newConfig) {
     try {
+        const existing = loadConfig();
+        const incoming = newConfig && typeof newConfig === 'object' ? newConfig : {};
         const merged = {
-            ...loadConfig(),
-            ...newConfig,
+            ...existing,
+            ...incoming,
+            storeProfile: {
+                ...(existing.storeProfile || {}),
+                ...(incoming.storeProfile || {})
+            },
+            operatingExpenses: {
+                ...(existing.operatingExpenses || {}),
+                ...(incoming.operatingExpenses || {})
+            },
+            database: {
+                ...(existing.database || {}),
+                ...(incoming.database || {})
+            },
             configured: true,
             lastUpdated: new Date().toISOString()
         };

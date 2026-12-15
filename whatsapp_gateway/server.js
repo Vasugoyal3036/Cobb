@@ -52,21 +52,22 @@ function readStoreOwnerConfig() {
         const configPath = path.join(__dirname, '..', 'CobbDashboard', 'store_config.json');
         if (fs.existsSync(configPath)) {
             const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-            if (Array.isArray(cfg?.storeProfile?.ownerPhones) && cfg.storeProfile.ownerPhones.length > 0) {
+            const sp = cfg?.storeProfile || cfg?.config?.storeProfile || {};
+            if (Array.isArray(sp.ownerPhones) && sp.ownerPhones.length > 0) {
                 phones.clear();
-                cfg.storeProfile.ownerPhones.forEach(p => {
+                sp.ownerPhones.forEach(p => {
                     const clean = String(p).replace(/\D/g, '').slice(-10);
                     if (clean.length === 10) phones.add(clean);
                 });
             }
-            if (typeof cfg?.storeProfile?.ownerGroupId === 'string') {
-                ownerGroupId = cfg.storeProfile.ownerGroupId.trim();
+            if (typeof sp.ownerGroupId === 'string') {
+                ownerGroupId = sp.ownerGroupId.trim();
             }
-            if (typeof cfg?.storeProfile?.ownerGroupName === 'string') {
-                ownerGroupName = cfg.storeProfile.ownerGroupName.trim();
+            if (typeof sp.ownerGroupName === 'string') {
+                ownerGroupName = sp.ownerGroupName.trim();
             }
-            if (typeof cfg?.storeProfile?.storeName === 'string' && cfg.storeProfile.storeName.trim()) {
-                storeName = cfg.storeProfile.storeName.trim();
+            if (typeof sp.storeName === 'string' && sp.storeName.trim()) {
+                storeName = sp.storeName.trim();
             }
         }
     } catch (e) { }

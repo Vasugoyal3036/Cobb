@@ -90,7 +90,7 @@ function resolveUpstreamTarget() {
   };
 }
 
-async function checkAndApplyUpdates() {
+async function checkAndApplyUpdates(options = {}) {
   if (String(process.env.AUTO_UPDATE_ENABLED || 'true').toLowerCase() === 'false') {
     return { skipped: true, reason: 'disabled' };
   }
@@ -122,6 +122,15 @@ async function checkAndApplyUpdates() {
     const backendDepsChanged = changedFiles.some((f) => f === 'CobbDashboard/package.json' || f === 'CobbDashboard/package-lock.json');
     const uiDepsChanged = changedFiles.some((f) => f === 'cobb-ui/package.json' || f === 'cobb-ui/package-lock.json');
     const backendChanged = changedFiles.some((f) => f.startsWith('CobbDashboard/'));
+    const gatewayChanged = changedFiles.some((f) => f.startsWith('whatsapp_gateway/'));
+    const cloudSyncChanged = changedFiles.some((f) => f === 'CobbDashboard/cloud_sync.js' || f === 'CobbDashboard/store_identity.js' || f === 'CobbDashboard/firebase_compat.js');
+    const serverRestartNeeded = changedFiles.some((f) =>
+      f === 'CobbDashboard/server.js' ||
+      f === 'CobbDashboard/config_manager.js' ||
+      f === 'CobbDashboard/db.js' ||
+      f === 'CobbDashboard/auto_updater.js' ||
+      f.startsWith('CobbDashboard/routes/')
+    );
     const uiChanged = changedFiles.some((f) => f.startsWith('cobb-ui/'));
 
     if (backendDepsChanged) {
@@ -134,15 +143,6 @@ async function checkAndApplyUpdates() {
       runShellCmd('npm install', UI_DIR, 180000);
     }
 
-    if (backendChanged) {
-      console.log('[AUTO-UPDATER] Restarting PM2 backend & sync services...');
-      try {
-        runShellCmd('npx pm2 restart cobb-backend cobb-sync --update-env', BACKEND_DIR, 30000);
-      } catch (pm2Err) {
-        console.warn('[AUTO-UPDATER] PM2 restart warning:', pm2Err.message);
-      }
-    }
-
     if (uiChanged) {
       const wasRunning = isElectronRunning();
       console.log('[AUTO-UPDATER] Rebuilding & repacking Electron desktop app...');
@@ -153,12 +153,44 @@ async function checkAndApplyUpdates() {
       }
     }
 
+    const useCallbacks = typeof options?.onGatewayChanged === 'function' ||
+      typeof options?.onCloudSyncChanged === 'function' ||
+      typeof options?.onServerRestartNeeded === 'function';
+
+    if (useCallbacks) {
+      if (gatewayChanged && typeof options.onGatewayChanged === 'function') {
+        await options.onGatewayChanged(changedFiles);
+      }
+      if (serverRestartNeeded && typeof options.onServerRestartNeeded === 'function') {
+        await options.onServerRestartNeeded(changedFiles);
+      } else if ((cloudSyncChanged || backendChanged) && typeof options.onCloudSyncChanged === 'function') {
+        await options.onCloudSyncChanged(changedFiles);
+      }
+    } else {
+      if (gatewayChanged) {
+        try {
+          await fetch('http://127.0.0.1:5000/api/gateway/restart', { method: 'POST', signal: AbortSignal.timeout(5000) });
+        } catch (_) {}
+      }
+      if (backendChanged || gatewayChanged) {
+        console.log('[AUTO-UPDATER] Restarting PM2 backend & sync services...');
+        try {
+          runShellCmd('npx pm2 restart cobb-backend cobb-sync --update-env', BACKEND_DIR, 30000);
+        } catch (pm2Err) {
+          console.warn('[AUTO-UPDATER] PM2 restart warning:', pm2Err.message);
+        }
+      }
+    }
+
     console.log(`[AUTO-UPDATER] Successfully updated to ${remoteSha.slice(0, 7)}.`);
     return {
       updated: true,
       from: localSha,
       to: remoteSha,
       backendChanged,
+      gatewayChanged,
+      cloudSyncChanged,
+      serverRestartNeeded,
       uiChanged,
     };
   } catch (err) {

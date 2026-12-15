@@ -150,6 +150,108 @@ const OWNER_WHATSAPP_NUMBERS = (process.env.OWNER_WHATSAPP_NUMBERS
 const WHATSAPP_GATEWAY_URL = process.env.WHATSAPP_GATEWAY_URL || 'http://localhost:3000/send';
 const WHATSAPP_OWNER_ALERT_URL = process.env.WHATSAPP_OWNER_ALERT_URL || WHATSAPP_GATEWAY_URL.replace(/\/send\/?$/, '/send-owner-alert');
 
+let cachedCloudStoreProfile = null;
+let cachedGitSha = '';
+
+function getLocalGitSha() {
+    if (cachedGitSha) return cachedGitSha;
+    try {
+        const { execFileSync } = require('child_process');
+        cachedGitSha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+            cwd: path.resolve(__dirname, '..'),
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 3000
+        }).trim();
+    } catch (_) {
+        cachedGitSha = 'unknown';
+    }
+    return cachedGitSha;
+}
+
+function getLocalOwnerRouting() {
+    let ownerGroupId = (process.env.OWNER_WHATSAPP_GROUP_ID || '').trim();
+    let ownerGroupName = (process.env.OWNER_WHATSAPP_GROUP_NAME || '').trim();
+    let ownerPhones = OWNER_WHATSAPP_NUMBERS;
+
+    const applyProfile = (sp) => {
+        if (!sp || typeof sp !== 'object') return;
+        if (typeof sp.ownerGroupId === 'string' && sp.ownerGroupId.trim()) {
+            ownerGroupId = sp.ownerGroupId.trim();
+        }
+        if (typeof sp.ownerGroupName === 'string' && sp.ownerGroupName.trim()) {
+            ownerGroupName = sp.ownerGroupName.trim();
+        }
+        if (Array.isArray(sp.ownerPhones) && sp.ownerPhones.length > 0) {
+            const cleaned = sp.ownerPhones.map(p => String(p).replace(/\D/g, '').slice(-10)).filter(p => p.length === 10);
+            if (cleaned.length > 0) ownerPhones = cleaned;
+        }
+    };
+
+    try {
+        const cfgPath = path.join(__dirname, 'store_config.json');
+        if (fs.existsSync(cfgPath)) {
+            const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+            applyProfile(cfg?.config?.storeProfile);
+            applyProfile(cfg?.storeProfile);
+        }
+    } catch (_) {}
+
+    if (cachedCloudStoreProfile) {
+        if (!ownerGroupId && typeof cachedCloudStoreProfile.ownerGroupId === 'string') {
+            ownerGroupId = cachedCloudStoreProfile.ownerGroupId.trim();
+        }
+        if (!ownerGroupName && typeof cachedCloudStoreProfile.ownerGroupName === 'string') {
+            ownerGroupName = cachedCloudStoreProfile.ownerGroupName.trim();
+        }
+        if (Array.isArray(cachedCloudStoreProfile.ownerPhones) && cachedCloudStoreProfile.ownerPhones.length > 0 && ownerPhones === OWNER_WHATSAPP_NUMBERS) {
+            const cleaned = cachedCloudStoreProfile.ownerPhones.map(p => String(p).replace(/\D/g, '').slice(-10)).filter(p => p.length === 10);
+            if (cleaned.length > 0) ownerPhones = cleaned;
+        }
+    }
+
+    return {
+        ownerGroupId: ownerGroupId.endsWith('@g.us') ? ownerGroupId : '',
+        ownerGroupName,
+        ownerPhones
+    };
+}
+
+let cloudRoutingBootstrapped = false;
+async function ensureOwnerRoutingLoaded() {
+    const current = getLocalOwnerRouting();
+    if (current.ownerGroupId || cloudRoutingBootstrapped || !db) return current;
+    cloudRoutingBootstrapped = true;
+    try {
+        const snap = await db.collection('stores').doc(STORE_ID).collection('data').doc('store_config').get();
+        if (snap.exists) {
+            const d = snap.data() || {};
+            const sp = (d.storeProfile && typeof d.storeProfile === 'object') ? d.storeProfile : (d.config?.storeProfile || null);
+            if (sp && typeof sp === 'object') {
+                cachedCloudStoreProfile = { ...sp };
+                // Sync back into local store_config.json immediately if group fields are missing locally
+                if (typeof sp.ownerGroupId === 'string' && sp.ownerGroupId.trim().endsWith('@g.us')) {
+                    try {
+                        const cfgPath = path.join(__dirname, 'store_config.json');
+                        let localCfg = {};
+                        if (fs.existsSync(cfgPath)) {
+                            localCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+                        }
+                        localCfg.storeProfile = {
+                            ...(localCfg.storeProfile || {}),
+                            ownerGroupId: sp.ownerGroupId.trim(),
+                            ...(sp.ownerGroupName ? { ownerGroupName: String(sp.ownerGroupName).trim() } : {})
+                        };
+                        fs.writeFileSync(cfgPath, JSON.stringify(localCfg, null, 2), 'utf8');
+                        console.log(`[SYNC AGENT] 💾 Bootstrapped WhatsApp owner group (${sp.ownerGroupName || sp.ownerGroupId}) into store_config.json`);
+                    } catch (_) {}
+                }
+            }
+        }
+    } catch (_) {}
+    return getLocalOwnerRouting();
+}
+
 async function sendWhatsAppToOwners(message, tag = 'ALERT', targetNumbers = null) {
     // Explicit override numbers (e.g. single-number test alert) go directly to those numbers
     if (Array.isArray(targetNumbers) && targetNumbers.length > 0) {
@@ -167,8 +269,38 @@ async function sendWhatsAppToOwners(message, tag = 'ALERT', targetNumbers = null
         return;
     }
 
-    // Route through /send-owner-alert so storeProfile.ownerGroupId (e.g. Cobb Nigdhu Bills)
-    // receives the message exclusively when configured, falling back to ownerPhones only if unset.
+    const { ownerGroupId, ownerGroupName, ownerPhones } = await ensureOwnerRoutingLoaded();
+
+    // When a branch WhatsApp Group is configured, strictly send to that group ONLY — NEVER DM individual owners.
+    if (ownerGroupId) {
+        try {
+            const resp = await axios.post(WHATSAPP_OWNER_ALERT_URL, { message, groupId: ownerGroupId }, { timeout: 10000 });
+            if (resp.data && resp.data.mode === 'group') {
+                console.log(`[SYNC AGENT] 📲 WhatsApp [${tag}] dispatched via group (${ownerGroupName || ownerGroupId})`);
+                return;
+            }
+        } catch (err) {
+            const status = err.response?.status;
+            if (status && status !== 404) {
+                console.warn(`[SYNC AGENT] WhatsApp group owner-alert [${tag}] note:`, err.response?.data?.error || err.message);
+                return;
+            }
+        }
+
+        // Direct group dispatch via /send (handles older gateways without /send-owner-alert or unexpected mode)
+        try {
+            await axios.post(WHATSAPP_GATEWAY_URL, {
+                number: ownerGroupId,
+                message: message
+            }, { timeout: 10000 });
+            console.log(`[SYNC AGENT] 📲 WhatsApp [${tag}] dispatched directly to group ${ownerGroupName || ownerGroupId}`);
+        } catch (err) {
+            console.warn(`[SYNC AGENT] WhatsApp group [${tag}] (${ownerGroupId}) failed (no individual DM fallback):`, err.response?.data?.error || err.message);
+        }
+        return;
+    }
+
+    // No branch group configured: let gateway /send-owner-alert route, or fall back to ownerPhones
     try {
         const resp = await axios.post(WHATSAPP_OWNER_ALERT_URL, { message }, { timeout: 10000 });
         const mode = resp.data?.mode || 'owner-alert';
@@ -183,24 +315,8 @@ async function sendWhatsAppToOwners(message, tag = 'ALERT', targetNumbers = null
         }
     }
 
-    // Legacy fallback if gateway does not expose /send-owner-alert
-    let ownerGroupId = '';
-    let recipients = OWNER_WHATSAPP_NUMBERS;
-    try {
-        const cfgPath = path.join(__dirname, 'store_config.json');
-        if (fs.existsSync(cfgPath)) {
-            const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-            if (typeof cfg?.storeProfile?.ownerGroupId === 'string' && cfg.storeProfile.ownerGroupId.trim().endsWith('@g.us')) {
-                ownerGroupId = cfg.storeProfile.ownerGroupId.trim();
-            }
-            if (Array.isArray(cfg?.storeProfile?.ownerPhones) && cfg.storeProfile.ownerPhones.length > 0) {
-                recipients = cfg.storeProfile.ownerPhones;
-            }
-        }
-    } catch (_) {}
-
-    const targets = ownerGroupId ? [ownerGroupId] : recipients;
-    for (const target of targets) {
+    const recipients = ownerPhones;
+    for (const target of recipients) {
         try {
             await axios.post(WHATSAPP_GATEWAY_URL, {
                 number: target,
@@ -332,6 +448,18 @@ async function syncEndpointList(items, tierName = 'Sync') {
                 let payload = Array.isArray(rawData) ? { items: rawData } : { ...rawData };
                 if (docName === 'store_config' && payload.config && typeof payload.config === 'object') {
                     payload = { ...payload.config, ...payload };
+                    if (cachedCloudStoreProfile?.ownerGroupId && !payload.storeProfile?.ownerGroupId) {
+                        payload.storeProfile = {
+                            ...(payload.storeProfile || {}),
+                            ownerGroupId: cachedCloudStoreProfile.ownerGroupId,
+                            ...(cachedCloudStoreProfile.ownerGroupName ? { ownerGroupName: cachedCloudStoreProfile.ownerGroupName } : {})
+                        };
+                        payload.config.storeProfile = {
+                            ...(payload.config.storeProfile || {}),
+                            ownerGroupId: cachedCloudStoreProfile.ownerGroupId,
+                            ...(cachedCloudStoreProfile.ownerGroupName ? { ownerGroupName: cachedCloudStoreProfile.ownerGroupName } : {})
+                        };
+                    }
                 }
                 payload.lastUpdated = FieldValue.serverTimestamp();
 
@@ -1295,6 +1423,7 @@ function listenForStoreConfigChanges() {
             }
 
             if (cloudData.storeProfile && typeof cloudData.storeProfile === 'object') {
+                cachedCloudStoreProfile = { ...cloudData.storeProfile };
                 const cp = cloudData.storeProfile;
                 const lp = localConfig.storeProfile || {};
                 if (
@@ -1449,11 +1578,16 @@ async function updateHeartbeat() {
     }
 
     try {
+        const routing = getLocalOwnerRouting();
         await db.collection("stores").doc(STORE_ID).collection("data").doc("system_status").set({
             status: dbHealthy ? 'online' : 'degraded',
             isOnline: true,
             dbHealthy,
             waStatus,
+            gitSha: getLocalGitSha(),
+            ownerGroupActive: Boolean(routing.ownerGroupId),
+            ownerGroupId: routing.ownerGroupId || '',
+            ownerGroupName: routing.ownerGroupName || '',
             lastStockSyncAt: syncTelemetry.lastStockSyncAt,
             totalSkusSynced: syncTelemetry.totalSkusSynced,
             lastSyncError: syncTelemetry.lastSyncError,
