@@ -5,6 +5,7 @@ const axios = require('axios');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 const { sql, connectDB } = require('./db');
 const { loadConfig } = require('./config_manager');
+const { resolveStoreIdentity } = require('./store_identity');
 
 const LOCK_PORT = 47200;
 const SENT_BILLS_FILE = path.join(__dirname, 'sent_bills.txt');
@@ -15,8 +16,11 @@ const WHATSAPP_SERVER_URL = process.env.WHATSAPP_GATEWAY_URL || 'http://localhos
 const ENABLE_CUSTOMER_EXCHANGE_WHATSAPP = false;
 
 const cfg = loadConfig();
-const STORE_NAME = process.env.STORE_NAME || cfg.storeProfile?.storeName || 'Cobb Nigdhu';
-const STORE_ADDRESS = process.env.STORE_LOCATION || cfg.storeProfile?.location || cfg.storeProfile?.address || 'Opp Gurudwara, Nigdhu';
+const storeMeta = resolveStoreIdentity({ env: process.env, config: cfg });
+const STORE_NAME = storeMeta.storeName;
+const STORE_ADDRESS = storeMeta.storeLocation;
+const STORE_MANAGER = storeMeta.isNigdhu ? 'Pardeep Goyal' : 'Parbhat Goyal';
+const SHOWROOM_HEADER = storeMeta.isNigdhu ? 'COBB APPARELS — NIGDHU SHOWROOM' : `${STORE_NAME.toUpperCase()} — PUNDRI`;
 
 function logEngine(msg) {
   const line = `[${new Date().toLocaleTimeString()}] ${msg}`;
@@ -106,15 +110,15 @@ async function sendCustomerReceipt(cleanPhone, customerName, cmId, billNo, amoun
     ? `₹${Math.round(Number(amount)).toLocaleString('en-IN')}`
     : 'Paid at Counter';
   const messageText =
-    `✨ *COBB APPARELS — NIGDHU SHOWROOM* ✨\n` +
+    `✨ *${SHOWROOM_HEADER}* ✨\n` +
     `━━━━━━━━━━━━━━━━━━━━━━━━\n` +
     `Hello *${custName}* Ji 🙏\n` +
-    `Thank you for visiting *Cobb Nigdhu*!\n\n` +
-    `📍 *Showroom:* Opp Gurudwara, Nigdhu (Karnal)\n` +
+    `Thank you for visiting *${STORE_NAME}*!\n\n` +
+    `📍 *Showroom:* ${STORE_ADDRESS}\n` +
     `📞 *Store Helpline:* +91 91381 22820\n\n` +
     `Looking forward to styling you again soon! 👔\n` +
     `Warm Regards,\n` +
-    `*Pardeep Goyal*`;
+    `*${STORE_MANAGER}*`;
 
   try {
     const resp = await axios.post(

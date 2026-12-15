@@ -97,8 +97,33 @@ function formatStoreOwnerMessage(message, storeName) {
     return `🏷️ *【 ${label} 】*\n━━━━━━━━━━━━━━━━━━━━\n${raw}`;
 }
 
+function isFatalPuppeteerError(err) {
+    const msg = String(err?.message || err || '');
+    return /detached frame|session closed|target closed|execution context was destroyed|protocol error|browser has disconnected|navigation failed/i.test(msg);
+}
+
+let lastFatalRecoveryAt = 0;
+function triggerFatalRecovery(context, err) {
+    const msg = String(err?.message || err || 'unknown error');
+    console.error(`[WHATSAPP] Fatal Puppeteer frame/session error (${context}): ${msg}. Marking unready & scheduling recovery...`);
+    isClientReady = false;
+    currentQrCodeUrl = null;
+    const now = Date.now();
+    if (now - lastFatalRecoveryAt < 10000) return;
+    lastFatalRecoveryAt = now;
+    if (!isInitializing) {
+        isReconnecting = false;
+        reconnectAttempts = 0;
+        setTimeout(() => {
+            initWhatsApp(false).catch(() => {});
+        }, 1500);
+    } else {
+        scheduleReconnect();
+    }
+}
+
 async function sendOwnerAlert(message, options = {}) {
-    if (!isClientReady || !client) return { success: false, error: 'WhatsApp client not ready' };
+    if (!isClientReady || !client) return { success: false, recovering: true, error: 'WhatsApp client not ready' };
     const { ownerGroupId, ownerGroupName, ownerPhones, storeName } = readStoreOwnerConfig();
     const tagged = formatStoreOwnerMessage(message, storeName);
     const explicitGroup = options.groupId && String(options.groupId).trim().endsWith('@g.us') ? String(options.groupId).trim() : '';
@@ -106,21 +131,36 @@ async function sendOwnerAlert(message, options = {}) {
 
     // When a dedicated branch WhatsApp Group is configured, send strictly to that group ONLY (no owner DMs)
     if (targetGroup) {
-        const res = await dispatchMessage(targetGroup, tagged);
-        return { ...res, mode: 'group', groupId: targetGroup, groupName: ownerGroupName || '' };
+        try {
+            const res = await dispatchMessage(targetGroup, tagged);
+            return { ...res, mode: 'group', groupId: targetGroup, groupName: ownerGroupName || '' };
+        } catch (err) {
+            if (isFatalPuppeteerError(err)) {
+                triggerFatalRecovery('sendOwnerAlert:group', err);
+                return { success: false, recovering: true, mode: 'group', groupId: targetGroup, error: err.message };
+            }
+            throw err;
+        }
     }
 
     const recipients = Array.isArray(options.overrideNumbers) && options.overrideNumbers.length > 0
         ? options.overrideNumbers
         : ownerPhones;
     let sentCount = 0;
+    let lastErr = '';
     for (const ownerPhone of recipients) {
         try {
             const r = await dispatchMessage(ownerPhone, tagged);
             if (r?.success) sentCount++;
-        } catch (e) { }
+        } catch (e) {
+            lastErr = e?.message || String(e);
+            if (isFatalPuppeteerError(e)) {
+                triggerFatalRecovery('sendOwnerAlert:phones', e);
+                return { success: false, recovering: true, mode: 'phones', count: sentCount, error: lastErr };
+            }
+        }
     }
-    return { success: sentCount > 0, mode: 'phones', count: sentCount };
+    return { success: sentCount > 0, mode: 'phones', count: sentCount, ...(lastErr && sentCount === 0 ? { error: lastErr } : {}) };
 }
 
 // --- TWO-WAY CONCIERGE BOT CONFIGURATION ---
@@ -1676,9 +1716,13 @@ app.post('/send', async (req, res) => {
             return res.status(400).json({ success: false, skipped: true, error: 'Phone number is not registered on WhatsApp.' });
         }
         console.error(`[ERROR] Primary send failed to ${number}:`, err.message || err);
-        if (err.message && (err.message.includes('detached Frame') || err.message.includes('Session closed') || err.message.includes('Target closed'))) {
-            console.error('[WHATSAPP] Detected detached frame or closed session! Safely scheduling client recovery...');
-            scheduleReconnect();
+        if (isFatalPuppeteerError(err)) {
+            triggerFatalRecovery(`/send:${number}`, err);
+            return res.status(503).json({
+                success: false,
+                recovering: true,
+                error: 'WhatsApp browser frame detached. Reconnecting automatically — please retry in a few seconds.'
+            });
         }
         return res.status(500).json({ error: `WhatsApp gateway dispatch error: ${err.message || err}` });
     }
@@ -2023,8 +2067,15 @@ app.post('/send-owner-alert', async (req, res) => {
     }
     try {
         const result = await sendOwnerAlert(message, { overrideNumbers: numbers, groupId });
+        if (result?.recovering) {
+            return res.status(503).json(result);
+        }
         return res.json(result);
     } catch (err) {
+        if (isFatalPuppeteerError(err)) {
+            triggerFatalRecovery('/send-owner-alert', err);
+            return res.status(503).json({ success: false, recovering: true, error: err.message });
+        }
         return res.status(500).json({ success: false, error: err.message });
     }
 });
@@ -2049,6 +2100,32 @@ const server = app.listen(PORT, () => {
         }
     } catch (e) { }
     initWhatsApp(false);
+
+    // Proactive Puppeteer frame health monitor (catches silent Chrome frame detachment within 45s)
+    let consecutiveFrameProbeFailures = 0;
+    setInterval(async () => {
+        if (!isClientReady || !client || isInitializing || isReconnecting) {
+            consecutiveFrameProbeFailures = 0;
+            return;
+        }
+        try {
+            const page = client.pupPage;
+            if (!page || page.isClosed()) {
+                throw new Error('Target closed (pupPage missing or closed)');
+            }
+            await Promise.race([
+                page.evaluate(() => true),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('Frame health timeout')), 4000))
+            ]);
+            consecutiveFrameProbeFailures = 0;
+        } catch (probeErr) {
+            consecutiveFrameProbeFailures++;
+            if (isFatalPuppeteerError(probeErr) || consecutiveFrameProbeFailures >= 2) {
+                consecutiveFrameProbeFailures = 0;
+                triggerFatalRecovery('frame_probe', probeErr);
+            }
+        }
+    }, 45000);
 });
 
 server.on('error', (err) => {

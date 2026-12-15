@@ -167,4 +167,22 @@ describe('Suite 2: WhatsApp Gateway Reliability & Queue Testing', () => {
             assert.equal(validateSendRequest({ number: '9876543210', message: 'Your bill is ready!' }).valid, true);
         });
     });
+
+    describe('6. Detached Frame Recovery & Store-Accurate POS Listeners', () => {
+        it('whatsapp_gateway triggers immediate recovery and returns 503 on detached Frame errors', async () => {
+            const fs = await import('fs');
+            const path = await import('path');
+            const gwSrc = fs.readFileSync(path.resolve('whatsapp_gateway/server.js'), 'utf8');
+            const pySrc = fs.readFileSync(path.resolve('CobbDashboard/cobb_pos_listener.py'), 'utf8');
+            const jsListenerSrc = fs.readFileSync(path.resolve('CobbDashboard/pos_listener.js'), 'utf8');
+
+            assert.match(gwSrc, /function isFatalPuppeteerError/);
+            assert.match(gwSrc, /function triggerFatalRecovery/);
+            assert.match(gwSrc, /res\.status\(503\)\.json\(\{[\s\S]*?recovering:\s*true/);
+            assert.match(gwSrc, /sendOwnerAlert:group/);
+            assert.match(pySrc, /store_config\.json/);
+            assert.match(pySrc, /localhost\\SQLEXPRESS/);
+            assert.doesNotMatch(jsListenerSrc, /Thank you for visiting \*Cobb Nigdhu\*!/);
+        });
+    });
 });

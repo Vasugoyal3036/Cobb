@@ -45,10 +45,27 @@ try:
 except Exception:
     pass
 
-STORE_NAME = os.getenv("STORE_NAME", "Cobb Nigdhu")
-STORE_ADDRESS = os.getenv("STORE_LOCATION", "Opp Gurudwara, Nigdhu")
-LOCATION_LINK = os.getenv("LOCATION_LINK", "https://maps.google.com/?q=Cobb+Nigdhu")
-DIRECT_REVIEW_LINK = os.getenv("DIRECT_REVIEW_LINK", "")
+_store_cfg = {}
+try:
+    _cfg_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'store_config.json')
+    if os.path.exists(_cfg_path):
+        with open(_cfg_path, 'r', encoding='utf-8') as _cf:
+            _store_cfg = json.load(_cf) or {}
+except Exception:
+    _store_cfg = {}
+
+_sp = _store_cfg.get('storeProfile') or {}
+_store_id = (os.getenv("STORE_ID") or _sp.get("storeId") or "").strip()
+_branch_hint = f"{_store_id} {os.getenv('STORE_NAME', '')} {_sp.get('storeName', '')} {_sp.get('branch', '')} {_sp.get('city', '')}".lower()
+_is_nigdhu = (_store_id == "STORE_NIGDHU_002") or ("nigdhu" in _branch_hint)
+
+STORE_NAME = os.getenv("STORE_NAME") or _sp.get("storeName") or ("Cobb Nigdhu" if _is_nigdhu else "Cobb Apparels (Pundri)")
+STORE_ADDRESS = os.getenv("STORE_LOCATION") or _sp.get("location") or _sp.get("address") or ("Opp Gurudwara, Nigdhu" if _is_nigdhu else "Fatehpur Road, Pundri")
+STORE_HELPLINE = os.getenv("STORE_HELPLINE") or _sp.get("helplinePhone") or "9138122820"
+STORE_MANAGER = os.getenv("STORE_MANAGER") or ("Pardeep Goyal" if _is_nigdhu else "Parbhat Goyal")
+SHOWROOM_TITLE = "COBB APPARELS — NIGDHU SHOWROOM" if _is_nigdhu else f"{STORE_NAME.upper()} — PUNDRI"
+LOCATION_LINK = os.getenv("LOCATION_LINK") or ("https://maps.google.com/?q=Cobb+Nigdhu" if _is_nigdhu else "https://maps.app.goo.gl/HxgE1M25h32oWY2H9?g_st=ac")
+DIRECT_REVIEW_LINK = os.getenv("DIRECT_REVIEW_LINK") or ("" if _is_nigdhu else "https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew")
 INSTAGRAM_LINK = os.getenv("INSTAGRAM_LINK", "https://www.instagram.com/cobb_apparels")
 FACEBOOK_LINK = os.getenv("FACEBOOK_LINK", "")
 MEDIA_FILE = "WhatsApp Image 2026-08-14 at 20.35.17.jpeg"
@@ -504,18 +521,39 @@ def get_db_connection():
             selected_driver = d
             break
 
-    db_server = os.getenv("DB_SERVER", r"localhost\SQLEXPRESS")
-    db_name = os.getenv("DB_NAME", "RPD_AVATAR01_NEW_TS_POS")
-    conn_str = (
-        f"Driver={{{selected_driver}}};"
-        f"Server={db_server};"
-        f"Database={db_name};"
-        "Trusted_Connection=yes;"
-    )
-    if '18' in selected_driver:
-        conn_str += "TrustServerCertificate=yes;"
+    _db_cfg = _store_cfg.get('database') or {}
+    _cfg_srv = str(_db_cfg.get('server') or '').strip()
+    _cfg_inst = str(_db_cfg.get('instanceName') or '').strip()
+    _cfg_target = f"{_cfg_srv}\\{_cfg_inst}" if (_cfg_srv and _cfg_inst and '\\' not in _cfg_srv) else _cfg_srv
+    _env_srv = (os.getenv("DB_SERVER") or "").strip()
+    _db_name_default = _db_cfg.get('database') or ("RPD_AVATAR01_NEW_TS_POS" if _is_nigdhu else "RPD_AVATAR01_NEW_ST_POS")
+    db_name = os.getenv("DB_NAME") or _db_name_default
 
-    return pyodbc.connect(conn_str)
+    candidates = []
+    for cand in (_cfg_target, _env_srv, r"localhost\SQLEXPRESS", "localhost"):
+        if cand and cand not in candidates:
+            candidates.append(cand)
+            if '\\' not in cand:
+                sqlex = f"{cand}\\SQLEXPRESS"
+                if sqlex not in candidates:
+                    candidates.append(sqlex)
+
+    last_err = None
+    for db_server in candidates:
+        conn_str = (
+            f"Driver={{{selected_driver}}};"
+            f"Server={db_server};"
+            f"Database={db_name};"
+            "Trusted_Connection=yes;"
+            "Connection Timeout=5;"
+        )
+        if '18' in selected_driver:
+            conn_str += "TrustServerCertificate=yes;"
+        try:
+            return pyodbc.connect(conn_str, timeout=5)
+        except Exception as exc:
+            last_err = exc
+    raise last_err
 
 def send_whatsapp_message(phone_number, customer_name, dedupe_key=None, amount=None, bill_no=None):
     """Sends standard post-purchase digital receipt & thank you message for regular sales bills."""
@@ -532,16 +570,19 @@ def send_whatsapp_message(phone_number, customer_name, dedupe_key=None, amount=N
         amt_val = 0
     amount_text = f"₹{amt_val:,}" if amt_val > 0 else "Paid at Counter"
 
+    helpline_fmt = f"+91 {STORE_HELPLINE[-10:-5]} {STORE_HELPLINE[-5:]}" if len(STORE_HELPLINE) >= 10 else STORE_HELPLINE
+    review_line = f"\n⭐ *Quick Review:* {DIRECT_REVIEW_LINK}\n" if DIRECT_REVIEW_LINK else "\n"
     message_text = (
-        f"✨ *COBB APPARELS — NIGDHU SHOWROOM* ✨\n"
+        f"✨ *{SHOWROOM_TITLE}* ✨\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
         f"Hello *{cust_name}* Ji 🙏\n"
-        f"Thank you for visiting *Cobb Nigdhu*!\n\n"
+        f"Thank you for visiting *{STORE_NAME}*!\n\n"
         f"📍 *Showroom:* {STORE_ADDRESS}\n"
-        f"📞 *Store Helpline:* +91 91381 22820\n\n"
+        f"📞 *Store Helpline:* {helpline_fmt}\n"
+        f"{review_line}\n"
         f"Looking forward to styling you again soon! 👔\n"
         f"Warm Regards,\n"
-        f"*Pardeep Goyal*"
+        f"*{STORE_MANAGER}*"
     )
 
     payload = {
@@ -717,14 +758,18 @@ def run_listener():
         except Exception as e:
             print(f"[{time.strftime('%X')}] [EOD HISTORY LOAD ERROR] {e}", flush=True)
 
-    print(f"[{time.strftime('%X')}] Connecting to database and monitoring for checkouts, exchanges, and 9:30 PM closing digest...", flush=True)
+    log_engine(f"Connecting to database and monitoring checkouts for {STORE_NAME} ({STORE_ADDRESS})...")
 
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-    except Exception as e:
-        print(f"[{time.strftime('%X')}] [INITIAL CONNECTION ERROR] {e}", flush=True)
-        return
+    conn = None
+    cursor = None
+    while conn is None:
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            log_engine("SQL database connection established cleanly.")
+        except Exception as e:
+            log_engine(f"[INITIAL CONNECTION ERROR] {e} — retrying in 10s...")
+            time.sleep(10)
 
     # 1. Morning Startup: Silently advance sent_eod_date without dispatching
     yesterday_date = datetime.date.today() - datetime.timedelta(days=1)
@@ -812,7 +857,7 @@ def run_listener():
                     ISNULL(cust.MOBILE, m.CUSTOMER_CODE) as Phone
                 FROM VW_CASHMEMO_PRINT_MST m WITH (NOLOCK)
                 LEFT JOIN CUSTDYM cust WITH (NOLOCK) ON m.CUSTOMER_CODE = cust.CUSTOMER_CODE
-                WHERE m.CM_TIME >= DATEADD(day, -2, GETDATE()) AND m.CANCELLED = 0
+                WHERE m.CM_TIME >= CAST(GETDATE() AS DATE) AND m.CANCELLED = 0
                 ORDER BY m.CM_TIME ASC
             """
             cursor.execute(query)
