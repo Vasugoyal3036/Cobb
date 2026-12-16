@@ -23,6 +23,7 @@ const StaffLeaderboardTab = lazyWithRetry(() => import('./components/tabs/StaffL
 const ThermalReceiptModal = lazyWithRetry(() => import('./components/ThermalReceiptModal'));
 const CustomerProfileModal = lazyWithRetry(() => import('./components/CustomerProfileModal'));
 const RatingsTab = lazyWithRetry(() => import('./components/tabs/RatingsTab'));
+const WhatsappInboxTab = lazyWithRetry(() => import('./components/tabs/WhatsappInboxTab'));
 const ProfileTab = lazyWithRetry(() => import('./components/tabs/ProfileTab'));
 const SetupScreen = lazyWithRetry(() => import('./components/SetupScreen'));
 const DenominationModal = lazyWithRetry(() => import('./components/DenominationModal'));
@@ -2846,6 +2847,17 @@ export default function App() {
             {/* CUSTOMER RATINGS & NPS TAB */}
             {activeTab === 'ratings' && (
               <RatingsTab {...appState} openCustomerCard={openCustomerCard} />
+            )}
+
+            {/* WHATSAPP INBOX & TWO-WAY REPLY TAB (OWNER & MANAGER ONLY) */}
+            {activeTab === 'whatsapp_inbox' && (
+              <WhatsappInboxTab
+                API_BASE={API_BASE}
+                activeStore={activeStore}
+                userRole={currentRole}
+                userName={user?.name || 'Store Manager'}
+                darkMode={darkMode}
+              />
             )}
 
             {/* PROFILE TAB */}

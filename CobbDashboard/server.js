@@ -29,6 +29,7 @@ const CRITICAL_JSON_FILES = [
     'pending_tags_audit.jsonl',
     'damage_records.json',
     'holds.json',
+    'whatsapp_inbox.json',
 ];
 createDailyBackupSnapshot(__dirname, CRITICAL_JSON_FILES);
 
@@ -45,7 +46,7 @@ const { router: authRouter, checkRole } = require('./routes/auth');
 app.use('/api/auth', authRouter);
 
 
-const { loadConfig } = require('./config_manager');
+const { loadConfig, saveConfig } = require('./config_manager');
 const configRouter = require('./routes/config');
 app.use('/api/config', configRouter);
 
@@ -70,6 +71,15 @@ app.use('/api/staff', staffRouter);
 const whatsappConciergeRouter = require('./routes/whatsapp_concierge');
 app.use('/api/whatsapp/concierge', whatsappConciergeRouter);
 app.use('/api/reviews', whatsappConciergeRouter);
+
+const { createWhatsAppInboxRouter } = require('./routes/whatsapp_inbox');
+app.use('/api/whatsapp/inbox', createWhatsAppInboxRouter({
+    sql,
+    getFirestoreDb: () => ratingsFirestoreDb,
+    resolveStoreIdentity,
+    loadConfig,
+    saveConfig
+}));
 
 const alterationsRouter = require('./routes/alterations');
 app.use('/api/alterations', alterationsRouter);
@@ -4722,14 +4732,16 @@ async function syncRatingsToCloudFirestore(ratings) {
             lastUpdated: new Date().toISOString()
         };
 
-        // 1. Sync doc stores/DEMO_STORE_001/data/ratings (Phone Link onSnapshot)
-        await ratingsFirestoreDb.collection("stores").doc("DEMO_STORE_001").collection("data").doc("ratings").set(payload, { merge: true });
+        const activeStoreId = resolveStoreIdentity().storeId || 'DEMO_STORE_001';
 
-        // 2. Mirror top 50 into collection stores/DEMO_STORE_001/ratings
+        // 1. Sync doc stores/{activeStoreId}/data/ratings (Phone Link onSnapshot)
+        await ratingsFirestoreDb.collection("stores").doc(activeStoreId).collection("data").doc("ratings").set(payload, { merge: true });
+
+        // 2. Mirror top 50 into collection stores/{activeStoreId}/ratings
         const recent = list.slice(0, 50);
         for (const item of recent) {
             const docId = String(item.id || item.phone || Date.now());
-            await ratingsFirestoreDb.collection("stores").doc("DEMO_STORE_001").collection("ratings").doc(docId).set(item, { merge: true });
+            await ratingsFirestoreDb.collection("stores").doc(activeStoreId).collection("ratings").doc(docId).set(item, { merge: true });
         }
         console.log(`[RATINGS] ✅ Real-time synced ${list.length} ratings to Cloud Firestore.`);
     } catch (e) {
@@ -4931,26 +4943,11 @@ app.get('/api/crm/anniversaries-today', async (req, res) => {
 });
 
 app.post('/api/crm/dispatch-wishes', async (req, res) => {
-    const { phone, customerName, occasion } = req.body || {};
-    if (!phone) return res.status(400).json({ error: 'Phone required' });
-    const isBirthday = occasion === 'birthday' || !occasion;
-    const emoji = isBirthday ? '🎂🎉' : '💍💐';
-    const title = isBirthday ? 'Happy Birthday' : 'Happy Anniversary';
-    const code = isBirthday ? `COBB-BDAY-${new Date().getFullYear()}` : `COBB-CELEB-${new Date().getFullYear()}`;
-    const message = `${emoji} *${title} from Cobb Apparels!* ${emoji}\n\nDear *${customerName || 'Valued Customer'}*,\n\nMay your special day be filled with joy and success! To celebrate with you, enjoy an exclusive *Flat 15% OFF* on your next visit.\n\n🎟️ *VIP Promo Code:* *${code}*\n⏳ _Valid for 7 days in-store._\n\nWe look forward to styling you! 👔✨`;
-
-    try {
-        const formatted = String(phone).replace(/[^0-9]/g, '');
-        const finalPhone = formatted.length === 10 ? `91${formatted}` : formatted;
-        await fetch('http://localhost:3000/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ number: finalPhone, message })
-        });
-        res.json({ success: true, code });
-    } catch (e) {
-        res.status(500).json({ error: e.message });
-    }
+    return res.status(410).json({
+        success: false,
+        disabled: true,
+        error: 'Birthday & Anniversary WhatsApp wishes are disabled per store policy (only Mass Broadcast is active).'
+    });
 });
 
 // --- PILLAR 7: UNIFIED SYSTEM HEALTH WATCHDOG API ---

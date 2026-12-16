@@ -54,6 +54,14 @@ rules_version = '2';
 //    - Create: Authenticated store clients.
 //    - Read/Update/Delete: Authenticated store clients / Admin SDK.
 //
+// 11. /stores/{storeId}/whatsapp_threads/{threadId} (+ /messages/{messageId})
+//    - Two-way customer WhatsApp conversation threads & per-message history.
+//    - Read/Create/Update: Authenticated store clients with field/size/type validation.
+//
+// 12. /stores/{storeId}/whatsapp_outbox/{replyId}
+//    - Phone Link manual WhatsApp reply queue dispatched by the shop PC sync agent.
+//    - Read/Create/Update/Delete: Authenticated store clients with payload validation.
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -77,6 +85,10 @@ service cloud.firestore {
 
     function isValidOptionalList(data, field, maxSize) {
       return !(field in data) || (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
     }
 
     function isBackendSnapshotDoc(docName) {
@@ -169,6 +181,53 @@ service cloud.firestore {
         && (!('mrp' in data) || (data.mrp is number && data.mrp >= 0 && data.mrp <= 1000000));
     }
 
+    function isValidWhatsappThread(data) {
+      return hasOnlyAllowedFields(data, [
+          'phone', 'customerName', 'lastMessage', 'lastDirection',
+          'lastTimestamp', 'lastUpdatedMs', 'unreadCount', 'status'
+        ])
+        && data.phone is string && data.phone.size() <= 32
+        && data.lastMessage is string && data.lastMessage.size() <= 4000
+        && isValidOptionalString(data, 'customerName', 120)
+        && (!('lastDirection' in data) || data.lastDirection in ['in', 'out'])
+        && (!('unreadCount' in data) || (data.unreadCount is int && data.unreadCount >= 0))
+        && (!('lastUpdatedMs' in data) || data.lastUpdatedMs is number)
+        && isValidOptionalString(data, 'lastTimestamp', 64)
+        && isValidOptionalString(data, 'status', 32);
+    }
+
+    function isValidWhatsappMessage(data) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'phone', 'direction', 'body', 'senderName',
+          'source', 'status', 'timestamp', 'createdAtMs'
+        ])
+        && data.direction in ['in', 'out']
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 4096
+        && data.phone is string && data.phone.size() <= 32
+        && isValidOptionalString(data, 'senderName', 120)
+        && isValidOptionalString(data, 'source', 64)
+        && isValidOptionalString(data, 'status', 32)
+        && isValidOptionalString(data, 'id', 128)
+        && isValidOptionalString(data, 'timestamp', 64)
+        && (!('createdAtMs' in data) || data.createdAtMs is number);
+    }
+
+    function isValidWhatsappOutbox(data) {
+      return hasOnlyAllowedFields(data, [
+          'phone', 'message', 'customerName', 'senderRole',
+          'senderName', 'status', 'createdAt', 'sentAt', 'error'
+        ])
+        && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 32
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 4096
+        && data.status in ['pending', 'sent', 'failed']
+        && (!('senderRole' in data) || data.senderRole in ['owner', 'manager'])
+        && isValidOptionalString(data, 'customerName', 120)
+        && isValidOptionalString(data, 'senderName', 120)
+        && isValidOptionalString(data, 'createdAt', 64)
+        && isValidOptionalString(data, 'sentAt', 64)
+        && isValidOptionalString(data, 'error', 4096);
+    }
+
     // ===============================================================
     // Store Root & Synced Data Docs
     // ===============================================================
@@ -242,6 +301,30 @@ service cloud.firestore {
         allow read: if isAuthenticated() && isValidStoreId(storeId);
         allow create, update: if isAuthenticated() && isValidStoreId(storeId)
           && isValidExpenseVoucher(request.resource.data);
+        allow delete: if isAuthenticated() && isValidStoreId(storeId);
+      }
+
+      // Two-Way Customer WhatsApp Inbox Threads & Messages
+      match /whatsapp_threads/{threadId} {
+        allow read: if isAuthenticated() && isValidStoreId(storeId);
+        allow create, update: if isAuthenticated() && isValidStoreId(storeId)
+          && isValidWhatsappThread(request.resource.data);
+
+        match /messages/{messageId} {
+          allow read: if isAuthenticated() && isValidStoreId(storeId);
+          allow create, update: if isAuthenticated() && isValidStoreId(storeId)
+            && isValidWhatsappMessage(request.resource.data);
+        }
+      }
+
+      // Phone Link Manual WhatsApp Reply Outbox (Dispatched by Shop PC)
+      match /whatsapp_outbox/{replyId} {
+        allow read: if isAuthenticated() && isValidStoreId(storeId);
+        allow create: if isAuthenticated() && isValidStoreId(storeId)
+          && isValidWhatsappOutbox(request.resource.data)
+          && request.resource.data.status == 'pending';
+        allow update: if isAuthenticated() && isValidStoreId(storeId)
+          && isValidWhatsappOutbox(request.resource.data);
         allow delete: if isAuthenticated() && isValidStoreId(storeId);
       }
     }

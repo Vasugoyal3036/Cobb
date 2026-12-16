@@ -30,7 +30,6 @@ export default function SystemHealthModal({ isOpen, onClose, API_BASE = 'http://
   const [backupMsg, setBackupMsg] = useState(null);
   const [inboundAlerts, setInboundAlerts] = useState([]);
   const [anniversaries, setAnniversaries] = useState([]);
-  const [sendingWish, setSendingWish] = useState({});
   const [activeTab, setActiveTab] = useState('health'); // 'health' | 'alerts' | 'anniversaries' | 'ratings'
   const [alertFilter, setAlertFilter] = useState('all'); // 'all' | 'ratings' | 'grievances'
   const [ratingsData, setRatingsData] = useState(null); // { ratings, summary }
@@ -128,22 +127,6 @@ export default function SystemHealthModal({ isOpen, onClose, API_BASE = 'http://
       setBackupMsg({ type: 'error', text: e.response?.data?.error || 'Backup generation failed' });
     } finally {
       setBackingUp(false);
-    }
-  };
-
-  const handleDispatchWish = async (cust, occasion = 'birthday') => {
-    setSendingWish(prev => ({ ...prev, [cust.Phone]: true }));
-    try {
-      await axios.post(`${API_BASE}/api/crm/dispatch-wishes`, {
-        phone: cust.Phone,
-        customerName: cust.CustomerName,
-        occasion
-      });
-      alert(`VIP ${occasion} discount voucher dispatched to ${cust.CustomerName}!`);
-    } catch (e) {
-      alert('Dispatch failed: ' + e.message);
-    } finally {
-      setSendingWish(prev => ({ ...prev, [cust.Phone]: false }));
     }
   };
 
@@ -751,14 +734,9 @@ export default function SystemHealthModal({ isOpen, onClose, API_BASE = 'http://
                         🎂 Birthday Celebration Today
                       </span>
                     </div>
-                    <button
-                      onClick={() => handleDispatchWish(cust, 'birthday')}
-                      disabled={sendingWish[cust.Phone]}
-                      className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition-all shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <Send className="w-3 h-3" />
-                      <span>{sendingWish[cust.Phone] ? 'Sending...' : 'Send VIP Voucher'}</span>
-                    </button>
+                      <span className="text-[11px] text-slate-400 font-mono">
+                        Birthday Recorded
+                      </span>
                   </div>
                 ))
               )}

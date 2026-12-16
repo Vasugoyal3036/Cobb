@@ -50,7 +50,7 @@ export const ROLE_PERMISSIONS = {
     'copilot','dashboard','owner_hub','analytics','monthly','live',
     'staff_leaderboard','pocket_khata','denomination','pending_tags','hold_desk','returns',
     'alterations','topmovers','sizematrix','transit','ibt','deadstock','reorder',
-    'smart_bundles','loyalty','ratings','vip','dormant','wardrobe','retention'
+    'smart_bundles','loyalty','ratings','whatsapp_inbox','vip','dormant','wardrobe','retention'
   ],
   cashier: ['live','denomination','pending_tags','returns','alterations','hold_desk','deadstock'],
 };

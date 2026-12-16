@@ -164,8 +164,8 @@ async function sendOwnerAlert(message, options = {}) {
 }
 
 // --- TWO-WAY CONCIERGE BOT CONFIGURATION ---
-// Set to false to disable all automated chatbot / concierge replies to incoming customer messages
-let enableInboundBot = false;
+// Enabled for exact menu triggers ('menu', '1'-'6', 'RESERVE <Code>') only
+let enableInboundBot = true;
 
 // --- WHATSAPP REVIEW BOT & 2-STEP FUNNEL CONFIGURATION ---
 const PUNDRI_GOOGLE_REVIEW_LINK = 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew';
@@ -393,26 +393,120 @@ async function resolvePhoneNumber(rawId) {
     return '';
 }
 
-let gatewayStoreId = process.env.STORE_ID || 'STORE_NIGDHU_002';
-let gatewayStoreName = process.env.STORE_NAME || 'Cobb Nigdhu';
-let gatewayStoreLocation = process.env.STORE_LOCATION || 'Opp Gurudwara, Nigdhu';
-try {
-    const configPath = path.join(__dirname, '..', 'CobbDashboard', 'store_config.json');
-    if (fs.existsSync(configPath)) {
-        const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-        if (cfg?.storeProfile?.storeId) gatewayStoreId = cfg.storeProfile.storeId;
-        if (cfg?.storeProfile?.storeName) gatewayStoreName = cfg.storeProfile.storeName;
-        if (cfg?.storeProfile?.location || cfg?.storeProfile?.address) {
-            gatewayStoreLocation = cfg.storeProfile.location || cfg.storeProfile.address;
+function readStoreConfigRaw() {
+    try {
+        const configPath = path.join(__dirname, '..', 'CobbDashboard', 'store_config.json');
+        if (fs.existsSync(configPath)) {
+            return JSON.parse(fs.readFileSync(configPath, 'utf8')) || {};
         }
-    }
-} catch (e) {}
-
-if (!GOOGLE_REVIEW_LINK && gatewayStoreId === 'DEMO_STORE_001') {
-    GOOGLE_REVIEW_LINK = PUNDRI_GOOGLE_REVIEW_LINK;
+    } catch (e) { }
+    return {};
 }
-const SHARED_WHATSAPP_NUMBER = process.env.SHARED_WHATSAPP_NUMBER === 'true' || gatewayStoreId !== 'DEMO_STORE_001';
-const gatewayManagerName = gatewayStoreId === 'DEMO_STORE_001' ? 'Parbhat Goyal' : 'Cobb Nigdhu Management';
+
+function resolveGatewayStoreIdentity() {
+    const cfg = readStoreConfigRaw();
+    const sp = cfg?.storeProfile || cfg?.config?.storeProfile || {};
+    const explicitId = String(process.env.STORE_ID || cfg?.storeId || sp?.storeId || '').trim();
+    const hints = [
+        explicitId,
+        process.env.STORE_CODE,
+        process.env.STORE_NAME,
+        process.env.STORE_LOCATION,
+        sp.branch,
+        sp.city,
+        sp.storeName,
+        sp.code
+    ].filter(Boolean).join(' ').toLowerCase();
+
+    const storeId = explicitId || (hints.includes('nigdhu') ? 'STORE_NIGDHU_002' : 'DEMO_STORE_001');
+    const isNigdhu = storeId === 'STORE_NIGDHU_002' || hints.includes('nigdhu');
+
+    const rawName = String(process.env.STORE_NAME || sp.storeName || '').trim();
+    const cleanName = (!rawName || /urban threads|goyal - house of fashion/i.test(rawName))
+        ? (isNigdhu ? 'Cobb Nigdhu' : 'Cobb Pundri')
+        : rawName;
+
+    const location = String(process.env.STORE_LOCATION || sp.location || sp.address || '').trim()
+        || (isNigdhu ? 'Opp Gurudwara, Nigdhu' : 'Opp DAV School, Habri Rd, Pundri');
+
+    const managerName = String(process.env.MANAGER_NAME || '').trim()
+        || (isNigdhu ? 'Pardeep Goyal' : 'Parbhat Goyal');
+
+    const phoneLinkUrl = String(process.env.PHONE_LINK_URL || (isNigdhu ? 'https://cobb-nigdhu.web.app' : 'https://cobb-store.web.app')).replace(/\/+$/, '');
+    const googleReviewLink = String(process.env.GOOGLE_REVIEW_LINK || (!isNigdhu ? PUNDRI_GOOGLE_REVIEW_LINK : '')).trim();
+
+    return {
+        storeId,
+        isNigdhu,
+        storeName: cleanName,
+        location,
+        managerName,
+        phoneLinkUrl,
+        googleReviewLink,
+        promotions: cfg?.promotions || {}
+    };
+}
+
+function buildDynamicOffersMessage() {
+    const { storeName, promotions } = resolveGatewayStoreIdentity();
+    const customText = String(promotions?.whatsappOffersText || '').trim();
+    if (customText) {
+        return `🏷️ *Today's In-Store ${storeName} Specials*\n\n${customText}\n\n📍 _Offers valid in-store today._\n\n_Reply 1: Points | 2: Alterations | 3: Catalog | 5: Timings_`;
+    }
+
+    const activeLabels = [];
+    if (promotions && typeof promotions === 'object') {
+        Object.entries(promotions).forEach(([key, val]) => {
+            if (key === 'storeAnnouncement' || key === 'whatsappOffersText') return;
+            if (val && typeof val === 'object' && val.enabled && val.label) {
+                activeLabels.push(`✨ *${val.label}*`);
+            }
+        });
+    }
+
+    const lines = activeLabels.length > 0
+        ? activeLabels.join('\n')
+        : '✨ *Special In-Store Offers Active Today!*';
+    const announcement = String(promotions?.storeAnnouncement || '').trim();
+    const extraLine = announcement ? `\n\n📢 _${announcement}_` : '';
+
+    return `🏷️ *Today's In-Store ${storeName} Specials*\n\n${lines}${extraLine}\n\n📍 _Visit us in-store today to avail these offers!_\n\n_Reply 1: Points | 2: Alterations | 3: Catalog | 5: Timings_`;
+}
+
+async function logInboxMessage({ phone, customerName = '', direction = 'in', body = '', source = 'whatsapp', waMessageId = '', messageType = 'chat' }) {
+    const cleanPhone = String(phone || '').replace(/[^0-9]/g, '').slice(-10);
+    const textBody = String(body || '').trim();
+    if (!cleanPhone || cleanPhone.length < 10 || !textBody) return;
+    try {
+        await fetch('http://localhost:5000/api/whatsapp/inbox/log', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                phone: cleanPhone,
+                customerName: String(customerName || '').trim(),
+                direction,
+                body: textBody,
+                source,
+                waMessageId,
+                messageType,
+                timestamp: new Date().toISOString()
+            }),
+            signal: AbortSignal.timeout(4000)
+        });
+    } catch (e) {
+        console.warn('[INBOX LOG WARN]:', e.message);
+    }
+}
+
+const initialIdentity = resolveGatewayStoreIdentity();
+let gatewayStoreId = initialIdentity.storeId;
+let gatewayStoreName = initialIdentity.storeName;
+let gatewayStoreLocation = initialIdentity.location;
+if (!GOOGLE_REVIEW_LINK && initialIdentity.googleReviewLink) {
+    GOOGLE_REVIEW_LINK = initialIdentity.googleReviewLink;
+}
+const SHARED_WHATSAPP_NUMBER = process.env.SHARED_WHATSAPP_NUMBER === 'true';
+const gatewayManagerName = initialIdentity.managerName;
 
 function getReviewPromptMessage(customerName = 'Valued Customer', cleanPhone = '', billNo = '') {
     const safeName = (customerName || 'Valued Customer').trim();
@@ -462,6 +556,64 @@ function createGrievancePoll() {
     );
 }
 
+const POLL_SESSIONS_FILE = path.join(__dirname, 'poll_sessions.json');
+const pollToSessionCache = new Map();
+
+try {
+    if (fs.existsSync(POLL_SESSIONS_FILE)) {
+        const savedPolls = JSON.parse(fs.readFileSync(POLL_SESSIONS_FILE, 'utf8'));
+        if (savedPolls && typeof savedPolls === 'object') {
+            Object.entries(savedPolls).forEach(([k, v]) => pollToSessionCache.set(k, v));
+        }
+    }
+} catch (e) { }
+
+function recordPollMapping(sentMsg, cleanPhone, pollType = 'rating', extra = {}) {
+    if (!sentMsg || !cleanPhone) return;
+    if (sentMsg?.to?._serialized?.includes('@lid')) {
+        lidToPhoneCache.set(sentMsg.to._serialized, cleanPhone);
+        setReviewSession(cleanPhone, { lid: sentMsg.to._serialized });
+    }
+    const keys = [
+        sentMsg?.id?._serialized,
+        sentMsg?.id?.id
+    ].filter(Boolean);
+    if (keys.length === 0) return;
+
+    const payload = {
+        phone: cleanPhone,
+        pollType,
+        customerName: extra.customerName || 'Valued Customer',
+        billNo: extra.billNo || '',
+        createdAt: Date.now()
+    };
+    keys.forEach(k => pollToSessionCache.set(k, payload));
+    try {
+        const entries = Array.from(pollToSessionCache.entries()).slice(-1000);
+        fs.writeFileSync(POLL_SESSIONS_FILE, JSON.stringify(Object.fromEntries(entries), null, 2), 'utf8');
+    } catch (e) { }
+}
+
+function getPollSessionFromVote(vote) {
+    const keys = [
+        vote?.parentMsgKey?._serialized,
+        vote?.parentMsgKey?.id,
+        vote?.parentMessage?.id?._serialized,
+        vote?.parentMessage?.id?.id
+    ].filter(Boolean);
+    for (const k of keys) {
+        if (pollToSessionCache.has(k)) return pollToSessionCache.get(k);
+    }
+    return null;
+}
+
+async function sendTrackedPoll(chatId, poll, cleanPhone, pollType = 'rating', extra = {}) {
+    if (!isClientReady || !client) return null;
+    const sentMsg = await client.sendMessage(chatId, poll);
+    recordPollMapping(sentMsg, cleanPhone, pollType, extra);
+    return sentMsg;
+}
+
 async function dispatchReviewSurvey(phone, customerName = 'Valued Customer', billNo = '') {
     const cleanPhone = String(phone).replace(/[^0-9]/g, '').slice(-10);
     if (!cleanPhone || cleanPhone.length < 10) return { success: false, error: 'Invalid phone number.' };
@@ -487,6 +639,7 @@ async function dispatchReviewSurvey(phone, customerName = 'Valued Customer', bil
     let textSent = false;
     try {
         await dispatchMessage(cleanPhone, promptMsg);
+        await logInboxMessage({ phone: cleanPhone, customerName, direction: 'out', body: promptMsg, source: 'review_prompt' });
         textSent = true;
     } catch (msgErr) {
         console.warn(`[SURVEY] Text dispatch warning for ${cleanPhone}:`, msgErr.message);
@@ -497,11 +650,7 @@ async function dispatchReviewSurvey(phone, customerName = 'Valued Customer', bil
     if (isClientReady && client) {
         try {
             const ratingPoll = createRatingPoll();
-            const sentMsg = await client.sendMessage(chatId, ratingPoll);
-            if (sentMsg?.to?._serialized?.includes('@lid')) {
-                lidToPhoneCache.set(sentMsg.to._serialized, cleanPhone);
-                setReviewSession(cleanPhone, { lid: sentMsg.to._serialized });
-            }
+            await sendTrackedPoll(chatId, ratingPoll, cleanPhone, 'rating', { customerName, billNo });
             console.log(`[POLL] Checkbox rating poll dispatched to ${chatId}`);
             pollSent = true;
         } catch (pollErr) {
@@ -795,7 +944,7 @@ async function initWhatsApp(isFresh = false) {
             flushOutbox();
         });
 
-        // --- INBOUND TWO-WAY WHATSAPP CONCIERGE & REVIEW ROUTER ---
+        // --- INBOUND TWO-WAY WHATSAPP CONCIERGE, GRIEVANCE FOLLOW-UP & INBOX LOGGER ---
         client.on('message', async (msg) => {
             try {
                 // Ignore broadcast statuses, group chats, or our own messages
@@ -804,7 +953,8 @@ async function initWhatsApp(isFresh = false) {
                 }
 
                 const rawBody = (msg.body || '').trim();
-                if (!rawBody) return;
+                const displayBody = rawBody || (msg.hasMedia ? `[${msg.type || 'media'} attachment]` : '');
+                if (!displayBody) return;
                 const lower = rawBody.toLowerCase();
 
                 // Resolve customer phone supporting both @c.us and modern WhatsApp @lid
@@ -816,24 +966,43 @@ async function initWhatsApp(isFresh = false) {
                 if (!cleanPhone) cleanPhone = phone.replace(/[^0-9]/g, '').slice(-10);
                 if (!cleanPhone) return;
 
-                // --- 2-STEP WHATSAPP REVIEW FUNNEL & GRIEVANCE INTERCEPTION ---
-                const activeSession = getActiveReviewSession(cleanPhone);
-
-                // SUPPRESS ALL AUTOMATED REPLIES & POLLS TO STORE OWNERS
+                // SUPPRESS ALL AUTOMATED REPLIES, POLLS & INBOX CLUTTER FOR STORE OWNERS
                 const isOwner = isOwnerPhone(cleanPhone) || isOwnerPhone(phone);
                 if (isOwner) {
-                    console.log(`[WHATSAPP INBOUND] Message from owner ${cleanPhone} ("${rawBody}") - suppressing automated reply/poll.`);
+                    console.log(`[WHATSAPP INBOUND] Message from owner ${cleanPhone} ("${displayBody}") - suppressing automated reply/poll.`);
                     return;
                 }
 
-                // When sharing a WhatsApp number across outlets, ignore incoming messages unless the phone
-                // has an active review session opened by THIS outlet (prevents replying to Pundri customers).
+                const activeSession = getActiveReviewSession(cleanPhone);
+
+                // When explicitly sharing one WhatsApp number across outlets, ignore unattached chats
                 if (SHARED_WHATSAPP_NUMBER && !activeSession) {
                     console.log(`[WHATSAPP INBOUND] Shared-number mode: ignoring ${cleanPhone} without active ${gatewayStoreName} session.`);
                     return;
                 }
 
-                console.log(`[WHATSAPP INBOUND] From ${cleanPhone}: "${rawBody}"`);
+                let contactName = activeSession?.customerName || '';
+                try {
+                    if (!contactName && typeof msg.getContact === 'function') {
+                        const ct = await msg.getContact();
+                        contactName = ct?.name || ct?.pushname || '';
+                    }
+                } catch (e) { }
+
+                console.log(`[WHATSAPP INBOUND] From ${cleanPhone}: "${displayBody}"`);
+
+                // Always persist every incoming customer WhatsApp message into CRM & Phone Link Inbox
+                await logInboxMessage({
+                    phone: cleanPhone,
+                    customerName: contactName,
+                    direction: 'in',
+                    body: displayBody,
+                    source: 'whatsapp_inbound',
+                    waMessageId: msg?.id?._serialized || '',
+                    messageType: msg?.type || 'chat'
+                });
+
+                if (!rawBody) return;
 
                 // Anti-spam cooldown: max 1 automated reply per 4 seconds to the same phone
                 const now = Date.now();
@@ -842,7 +1011,19 @@ async function initWhatsApp(isFresh = false) {
                 }
                 inboundCooldown.set(phone, now);
 
-                // STEP 2: Grievance Detail Collection (Customer previously gave a low rating and was asked why)
+                // Helper to send bot reply and mirror into Inbox thread
+                const sendBotReply = async (replyText, source = 'concierge_bot') => {
+                    await client.sendMessage(msg.from, replyText);
+                    await logInboxMessage({
+                        phone: cleanPhone,
+                        customerName: contactName,
+                        direction: 'out',
+                        body: replyText,
+                        source
+                    });
+                };
+
+                // STEP 2: Grievance Detail Collection ONLY when customer is actively answering a 1-3★ poll apology
                 if (activeSession && activeSession.step === 'waiting_grievance_detail') {
                     let category = 'Customer Grievance';
                     let detail = rawBody;
@@ -861,12 +1042,7 @@ async function initWhatsApp(isFresh = false) {
                         `We have recorded your concern:\n` +
                         `📌 *Issue:* ${category}${detail && !['1', '2', '3', '4'].includes(detail) ? ` ("${detail}")` : ''}\n\n` +
                         `Our Store Manager (*${gatewayManagerName}*) has been alerted directly and will look into this personally to ensure it is resolved. We truly value your trust in ${gatewayStoreName}! 👔`;
-                    await client.sendMessage(msg.from, reply);
-
-                    try {
-                        const grievancePoll = createGrievancePoll();
-                        await client.sendMessage(msg.from, grievancePoll);
-                    } catch (e) { }
+                    await sendBotReply(reply, 'grievance_followup');
 
                     setReviewSession(cleanPhone, {
                         step: 'completed',
@@ -904,139 +1080,34 @@ async function initWhatsApp(isFresh = false) {
                     return;
                 }
 
-                // STEP 1: Rating Evaluation (Either from an active review survey prompt or voluntary customer rating)
-                const isWaitingRating = activeSession && activeSession.step === 'waiting_rating';
-
-                const isPositiveRating = (isWaitingRating && (lower === '5' || lower === 'five' || lower === '4' || lower === 'four')) ||
-                    ['5', 'five', '4', 'four', '5 star', '5 stars', '5/5', '5⭐', '4 star', '4 stars', '4/5', '4⭐', 'excellent', 'superb', 'great'].some(k => lower === k || lower.startsWith(k + ' ') || lower.endsWith(' ' + k) || lower.includes(k)) ||
-                    lower.includes('⭐⭐⭐⭐⭐') || lower.includes('⭐⭐⭐⭐');
-
-                const isNegativeRating = (isWaitingRating && (lower === '1' || lower === 'one' || lower === '2' || lower === 'two' || lower === '3' || lower === 'three')) ||
-                    ['1', 'one', '2', 'two', '3', 'three', '1 star', '1 stars', '1/5', '1⭐', '2 star', '2 stars', '2/5', '2⭐', '3 star', '3 stars', '3/5', '3⭐', 'bad', 'poor', 'worst', 'issue', 'complaint', 'terrible', 'pathetic', 'dissatisfied'].some(k => lower === k || lower.startsWith(k + ' ') || lower.endsWith(' ' + k) || lower.includes(k)) ||
-                    lower.includes('⭐⭐⭐') || lower.includes('⭐⭐') || lower.includes('⭐');
-
-                if (isPositiveRating) {
-                    const ratingScore = (lower.includes('4') && !lower.includes('5')) ? 4 : 5;
-                    saveRatingToLedger({
-                        phone: cleanPhone,
-                        customerName: activeSession?.customerName,
-                        rating: ratingScore,
-                        comment: rawBody,
-                        billNo: activeSession?.billNo
-                    });
-                    const reply = GOOGLE_REVIEW_LINK
-                        ? `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
-                          `Your feedback means everything to our ${gatewayStoreName} team. Would you mind taking 15 seconds to share your review on our Google Maps page?\n\n` +
-                          `⭐ *Tap here to review:*\n${GOOGLE_REVIEW_LINK}\n\n` +
-                          `Thank you for being part of the Cobb family! 👔`
-                        : `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
-                          `Your feedback means everything to our *${gatewayStoreName}* team! Thank you for shopping with us and being part of the Cobb family. 👔`;
-                    await client.sendMessage(msg.from, reply);
-
-                    setReviewSession(cleanPhone, {
-                        step: 'completed',
-                        rating: ratingScore
-                    });
-
-                    // Forward to CRM backend for permanent rating storage
-                    try {
-                        await fetch('http://localhost:5000/api/whatsapp/inbound-alert', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                phone: cleanPhone,
-                                customerName: activeSession?.customerName,
-                                message: rawBody,
-                                type: 'rating_positive',
-                                rating: ratingScore
-                            })
-                        });
-                    } catch (e) { }
-                    return;
-                }
-
-                if (isNegativeRating) {
-                    let grievanceScore = 1;
-                    if (lower.includes('3')) grievanceScore = 3;
-                    else if (lower.includes('2')) grievanceScore = 2;
-
-                    saveRatingToLedger({
-                        phone: cleanPhone,
-                        customerName: activeSession?.customerName,
-                        rating: grievanceScore,
-                        comment: rawBody,
-                        billNo: activeSession?.billNo
-                    });
-
-                    // PRIVATELY INTERCEPT! Do not send public Google review link.
-                    const reply = `🙏 *We sincerely apologize for falling short of your expectations.*\n\n` +
-                        `We strive for 5-star service and want to make this right. Could you please reply with what went wrong?\n\n` +
-                        `1️⃣ Fitting / Alteration issue\n` +
-                        `2️⃣ Staff behavior / Service delay\n` +
-                        `3️⃣ Pricing / Offer discrepancy\n` +
-                        `4️⃣ Fabric / Garment quality\n\n` +
-                        `_Or reply in your own words_ 💬`;
-                    await client.sendMessage(msg.from, reply);
-
-                    setReviewSession(cleanPhone, {
-                        customerName: activeSession?.customerName || 'Customer',
-                        billNo: activeSession?.billNo || '',
-                        step: 'waiting_grievance_detail',
-                        rating: grievanceScore
-                    });
-
-                    // Forward preliminary grievance to CRM backend
-                    try {
-                        await fetch('http://localhost:5000/api/whatsapp/inbound-alert', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                phone: cleanPhone,
-                                customerName: activeSession?.customerName,
-                                message: rawBody,
-                                type: 'grievance_low_nps',
-                                rating: grievanceScore
-                            })
-                        });
-                    } catch (e) { }
-
-                    // Preliminary Owner Escalation
-                    if (isClientReady && client) {
-                        const starEmojis = '⭐'.repeat(grievanceScore) + '☆'.repeat(5 - grievanceScore);
-                        const escalationMsg = `🚨 *Low Rating Alert — Customer Grievance (Step 1)*\n\n` +
-                            `A customer just rated us *${grievanceScore}/5 stars* ${starEmojis}\n\n` +
-                            `📱 *From:* +91${cleanPhone}\n` +
-                            `💬 *Initial reply:* "${rawBody}"\n\n` +
-                            `_Awaiting their detailed feedback reason..._`;
-                        await sendOwnerAlert(escalationMsg);
-                    }
-                    return;
-                }
+                // NOTE: Ratings are strictly handled via Poll clicks (vote_update) only.
+                // Normal incoming texts NEVER trigger rating or grievance auto-replies.
 
                 // SUPPRESS ALL AUTOMATED CHATBOT / CONCIERGE REPLIES IF BOT DISABLED
                 if (!enableInboundBot) {
-                    console.log(`[WHATSAPP INBOUND] Two-way bot disabled - suppressing automated reply to ${cleanPhone}.`);
+                    console.log(`[WHATSAPP INBOUND] Two-way bot disabled - logged to inbox without auto-reply for ${cleanPhone}.`);
                     return;
                 }
 
+                // STRICT CONCIERGE MENU TRIGGERS ONLY: exact 'menu', '1'-'6', or 'RESERVE <Code>'
                 // 1. Loyalty Points / Tier Balance
-                if (lower === '1' || lower.includes('point') || lower.includes('loyalty') || lower.includes('balance') || lower.includes('coin')) {
+                if (lower === '1') {
                     try {
                         const res = await fetch(`http://localhost:5000/api/loyalty/customer/${cleanPhone}`, { signal: AbortSignal.timeout(4000) });
                         if (res.ok) {
                             const cust = await res.json();
-                            const reply = `🏆 *Cobb VIP Loyalty Status*\n\nHello *${cust.customerName || 'Valued Customer'}*! 👋\n\n✨ *Tier:* ${cust.tier || 'Silver'}\n⭐ *Available Points:* ${Number(cust.points || 0).toLocaleString('en-IN')} pts\n💰 *Cash Value:* ₹${Number(cust.pointsValue || 0).toLocaleString('en-IN')}\n🛍️ *Total Store Visits:* ${cust.totalVisits || 1}\n\n👉 Show your phone at the billing counter to redeem points on your next purchase!\n\n_Reply 2: Alterations | 3: Catalog | 4: Offers_`;
-                            await client.sendMessage(msg.from, reply);
+                            const reply = `🏆 *Cobb VIP Loyalty Status*\n\nHello *${cust.customerName || 'Valued Customer'}*! 👋\n\n✨ *Tier:* ${cust.tier || 'Silver'}\n⭐ *Available Points:* ${Number(cust.points || 0).toLocaleString('en-IN')} pts\n💰 *Cash Value:* ₹${Number(cust.pointsValue || 0).toLocaleString('en-IN')}\n🛍️ *Total Store Visits:* ${cust.totalVisits || 1}\n\n👉 Show your phone at the billing counter to redeem points on your next purchase!\n\n_Reply 2: Alterations | 3: Catalog | 4: Offers | 5: Timings_`;
+                            await sendBotReply(reply);
                             return;
                         }
                     } catch (e) { }
 
-                    await client.sendMessage(msg.from, `🏆 *Cobb VIP Loyalty*\n\nThank you for reaching out! To redeem points at checkout, simply quote your registered mobile number: *${cleanPhone}*.\n\n_Reply 2: Alterations | 3: Catalog | 4: Offers_`);
+                    await sendBotReply(`🏆 *Cobb VIP Loyalty*\n\nThank you for reaching out! To redeem points at checkout, simply quote your registered mobile number: *${cleanPhone}*.\n\n_Reply 2: Alterations | 3: Catalog | 4: Offers | 5: Timings_`);
                     return;
                 }
 
                 // 2. Alteration Status Check (Live from Alterations Desk)
-                if (lower === '2' || lower.includes('alteration') || lower.includes('tailor') || lower.includes('fitting') || lower.includes('pant') || lower.includes('trouser')) {
+                if (lower === '2') {
                     try {
                         const res = await fetch(`http://localhost:5000/api/alterations/customer/${cleanPhone}`, { signal: AbortSignal.timeout(5000) });
                         if (res.ok) {
@@ -1046,42 +1117,42 @@ async function initWhatsApp(isFresh = false) {
                                 const isReady = latest.status === 'Completed' || latest.status === 'Ready' || latest.status === 'Delivered';
                                 const statusBadge = isReady ? '✅ *READY FOR PICKUP*' : '⏳ *IN PROGRESS (TAILORING)*';
 
-                                const reply = `✂️ *Cobb Alterations Desk Status*\n\nHello *${latest.customerName}*! 👋\n\n${statusBadge}\n\n📌 *Garment:* ${latest.category} (Qty: ${latest.quantity})\n👔 *Master Tailor:* ${latest.tailorName || 'Store Master Tailor'}\n📅 *Expected Delivery:* ${latest.expectedDate || 'Today'}\n🏷️ *Job Status:* ${latest.status}\n\n${isReady ? '👉 You can collect your altered garment from the billing counter!' : '👉 We are finalizing your custom fit. You will receive an SMS/WhatsApp once ready.'}\n\n_Reply 1: Points | 3: Catalog | 4: Offers_`;
-                                await client.sendMessage(msg.from, reply);
+                                const reply = `✂️ *Cobb Alterations Desk Status*\n\nHello *${latest.customerName}*! 👋\n\n${statusBadge}\n\n📌 *Garment:* ${latest.category} (Qty: ${latest.quantity})\n👔 *Master Tailor:* ${latest.tailorName || 'Store Master Tailor'}\n📅 *Expected Delivery:* ${latest.expectedDate || 'Today'}\n🏷️ *Job Status:* ${latest.status}\n\n${isReady ? '👉 You can collect your altered garment from the billing counter!' : '👉 We are finalizing your custom fit. You will receive an update once ready.'}\n\n_Reply 1: Points | 3: Catalog | 4: Offers | 5: Timings_`;
+                                await sendBotReply(reply);
                                 return;
                             }
                         }
                     } catch (e) { }
 
-                    await client.sendMessage(msg.from, `✂️ *Cobb Alterations Desk*\n\nNo active alteration slips were found under mobile number *${cleanPhone}*.\n\nIf you recently dropped off garments, please verify your mobile number or visit the billing counter with your slip token! 🛍️\n\n_Reply 1: Points | 3: Catalog | 4: Offers_`);
+                    await sendBotReply(`✂️ *Cobb Alterations Desk*\n\nNo active alteration slips were found under mobile number *${cleanPhone}*.\n\nIf you recently dropped off garments, please verify your mobile number or visit the billing counter with your slip token! 🛍️\n\n_Reply 1: Points | 3: Catalog | 4: Offers | 5: Timings_`);
                     return;
                 }
 
                 // 3. New Arrivals & Dynamic WhatsApp Catalog
-                if (lower === '3' || lower.includes('catalog') || lower.includes('new arrival') || lower.includes('collection') || lower.includes('stock')) {
+                if (lower === '3') {
                     try {
                         const res = await fetch(`http://localhost:5000/api/whatsapp/concierge/catalog`, { signal: AbortSignal.timeout(5000) });
                         if (res.ok) {
                             const cat = await res.json();
                             if (cat.items && cat.items.length > 0) {
-                                let reply = `🔥 *Cobb Trending Arrivals & Catalog* 🔥\n\n`;
+                                let reply = `🔥 *${gatewayStoreName} Trending Arrivals & Catalog* 🔥\n\n`;
                                 cat.items.slice(0, 5).forEach((item, idx) => {
                                     const numEmoji = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣'][idx];
                                     reply += `${numEmoji} *${item.articleName}*\n   Code: *${item.articleNo}* | ${item.category}\n   💰 Special Price: *₹${item.offerPrice.toLocaleString('en-IN')}* (MRP: ₹${item.mrp.toLocaleString('en-IN')})\n   👉 Reply *RESERVE ${item.articleNo}* to hold 24h\n\n`;
                                 });
-                                reply += `📍 *Click & Collect:* Reply with *RESERVE <Code>* to have any item set aside at the counter for 24 hours!\n\n_Reply 1: Points | 2: Alterations | 4: Offers_`;
-                                await client.sendMessage(msg.from, reply);
+                                reply += `📍 *Click & Collect:* Reply with *RESERVE <Code>* to have any item set aside at the counter for 24 hours!\n\n_Reply 1: Points | 2: Alterations | 4: Offers | 5: Timings_`;
+                                await sendBotReply(reply);
                                 return;
                             }
                         }
                     } catch (e) { }
 
-                    await client.sendMessage(msg.from, `🛍️ *Cobb New Arrivals*\n\nOur fresh collection has arrived in-store!\n• Premium Formal & Linen Shirts\n• Italian Slim-Fit Trousers & Chinos\n• Fine Tailored Suits & Blazers\n\nVisit us today for exclusive in-store trials! 👔\n\n_Reply 1: Points | 2: Alterations_`);
+                    await sendBotReply(`🛍️ *${gatewayStoreName} New Arrivals*\n\nOur fresh collection has arrived in-store!\n• Premium Formal & Linen Shirts\n• Italian Slim-Fit Trousers & Chinos\n• Fine Tailored Suits & Blazers\n\nVisit us today for exclusive in-store trials! 👔\n\n_Reply 1: Points | 2: Alterations | 4: Offers | 5: Timings_`);
                     return;
                 }
 
-                // Click & Collect Reservation (e.g. "RESERVE CFDH3378" or "HOLD CFDH3378")
-                if (lower.startsWith('reserve') || lower.startsWith('hold')) {
+                // Click & Collect Reservation (strictly "RESERVE <Code>")
+                if (/^reserve(\s+[a-z0-9_-]+)?$/i.test(rawBody)) {
                     const parts = rawBody.split(/\s+/);
                     const code = parts[1] || '';
                     if (code) {
@@ -1094,51 +1165,49 @@ async function initWhatsApp(isFresh = false) {
                             if (res.ok) {
                                 const data = await res.json();
                                 if (data.success) {
-                                    const reply = `🛍️ *Item Reserved Successfully!* (Click & Collect)\n\n📌 *Article:* ${data.articleName}\n🏷️ *Code:* ${data.articleNo}\n🎫 *Hold Token:* *${data.holdToken}*\n⏳ *Hold Window:* 24 Hours\n📍 *Pickup Counter:* ${data.storeAddress}\n\nYour item has been set aside at the billing desk. Please quote your token *${data.holdToken}* upon arrival! 😊`;
-                                    await client.sendMessage(msg.from, reply);
+                                    const reply = `🛍️ *Item Reserved Successfully!* (Click & Collect)\n\n📌 *Article:* ${data.articleName}\n🏷️ *Code:* ${data.articleNo}\n🎫 *Hold Token:* *${data.holdToken}*\n⏳ *Hold Window:* 24 Hours\n📍 *Pickup Counter:* ${gatewayStoreLocation}\n\nYour item has been set aside at the billing desk. Please quote your token *${data.holdToken}* upon arrival! 😊`;
+                                    await sendBotReply(reply);
                                     return;
                                 }
                             }
                         } catch (e) { }
                     }
-                    await client.sendMessage(msg.from, `🛍️ *Reserve an Item*\n\nPlease reply in the format:\n*RESERVE <ArticleCode>*\n\nExample: *RESERVE CFDH3378*\n_Reply 3 to view trending article codes._`);
+                    await sendBotReply(`🛍️ *Reserve an Item*\n\nPlease reply in the format:\n*RESERVE <ArticleCode>*\n\nExample: *RESERVE CFDH3378*\n_Reply 3 to view trending article codes._`);
                     return;
                 }
 
-                // 4. In-Store Offers
-                if (lower === '4' || lower.includes('offer') || lower.includes('deal') || lower.includes('discount') || lower.includes('sale') || lower.includes('scheme')) {
-                    const reply = `🏷️ *Today's In-Store Cobb Specials*\n\n✨ *Buy 2 Get 1 FREE* on selected shirts & casual tees\n✨ *Flat 20% OFF* on premium Italian-fit suits & blazers\n✨ *Additional 5% OFF* on all bills above ₹4,999!\n\n📍 _Offers valid exclusively in-store today._\n\n_Reply 1: Points | 2: Alterations | 3: Catalog_`;
-                    await client.sendMessage(msg.from, reply);
+                // 4. In-Store Offers (live from store_config.json / CRM)
+                if (lower === '4') {
+                    const reply = buildDynamicOffersMessage();
+                    await sendBotReply(reply);
                     return;
                 }
 
                 // 5. Store Timings & Location
-                if (lower === '5' || lower.includes('timing') || lower.includes('location') || lower.includes('address') || lower.includes('map') || lower.includes('open') || lower.includes('time')) {
-                    const reply = `📍 *${gatewayStoreName}*\n\n🕒 *Hours:* 10:30 AM – 9:30 PM (Open all 7 days)\n📍 *Address:* ${gatewayStoreName}, ${gatewayStoreLocation}\n🗺️ *Google Maps:* https://maps.google.com/?q=${encodeURIComponent(gatewayStoreName)}\n👔 *Collections:* Men's Suits, Blazers, Formal Shirts, Chinos, Denim & Winterwear\n\nWe look forward to welcoming you! 🛍️`;
-                    await client.sendMessage(msg.from, reply);
+                if (lower === '5') {
+                    const reply = `📍 *${gatewayStoreName}*\n\n🕒 *Hours:* 10:00 AM – 8:00 PM (Open all 7 days)\n📍 *Address:* ${gatewayStoreName}, ${gatewayStoreLocation}\n🗺️ *Google Maps:* https://maps.google.com/?q=${encodeURIComponent(gatewayStoreName)}\n👔 *Collections:* Men's Suits, Blazers, Formal Shirts, Chinos, Denim & Winterwear\n\nWe look forward to welcoming you! 🛍️`;
+                    await sendBotReply(reply);
                     return;
                 }
 
-
-
                 // 6. Help / Counter Support
-                if (lower === '6' || lower.includes('help') || lower.includes('support') || lower.includes('call') || lower.includes('manager')) {
-                    const reply = `🛎️ *Store Counter Alerted*\n\nOur store representative has received your request and will follow up shortly.\n\n_Reply 1: Points | 2: Alterations | 3: Catalog | 5: Location_`;
-                    await client.sendMessage(msg.from, reply);
+                if (lower === '6') {
+                    const reply = `🛎️ *Store Counter Alerted*\n\nOur store representative has received your request and will follow up shortly.\n\n_Reply 1: Points | 2: Alterations | 3: Catalog | 4: Offers | 5: Timings_`;
+                    await sendBotReply(reply);
                     try {
                         await fetch('http://localhost:5000/api/whatsapp/inbound-alert', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ phone: cleanPhone, message: rawBody, type: 'support_request' })
+                            body: JSON.stringify({ phone: cleanPhone, customerName: contactName, message: rawBody, type: 'support_request' })
                         });
                     } catch (e) { }
                     return;
                 }
 
-                // 7. Generic Greeting & Main Menu
-                if (['hi', 'hello', 'hey', 'namaste', 'start', 'cobb', 'menu', 'help'].some(k => lower.includes(k))) {
-                    const reply = `👋 *Welcome to Cobb Retail Concierge!*\n\nHow can we help you today? Please reply with a number:\n\n1️⃣ Check *Loyalty Points & VIP Tier* 🏆\n2️⃣ Check *Live Alteration Status* ✂️\n3️⃣ View *New Arrivals & Catalog* 🛍️\n4️⃣ Today's *In-Store Offers* 🏷️\n5️⃣ Store *Timings & Address* 📍\n6️⃣ Contact *Store Counter / Manager* 🛎️\n\n_Cobb Apparels — Redefining Fashion_`;
-                    await client.sendMessage(msg.from, reply);
+                // Exact 'menu' command ONLY (casual greetings go straight to Inbox without bot spam)
+                if (lower === 'menu') {
+                    const reply = `👋 *Welcome to ${gatewayStoreName} Concierge!*\n\nHow can we help you today? Please reply with a number:\n\n1️⃣ Check *Loyalty Points & VIP Tier* 🏆\n2️⃣ Check *Live Alteration Status* ✂️\n3️⃣ View *New Arrivals & Catalog* 🛍️\n4️⃣ Today's *In-Store Offers* 🏷️\n5️⃣ Store *Timings & Address* 📍\n6️⃣ Contact *Store Counter / Manager* 🛎️\n\n_${gatewayStoreName} — Redefining Fashion_`;
+                    await sendBotReply(reply);
                 }
             } catch (inboundErr) {
                 console.error('[WHATSAPP INBOUND ERROR]:', inboundErr.message);
@@ -1153,11 +1222,15 @@ async function initWhatsApp(isFresh = false) {
                     ? vote.voter
                     : (vote.voter?._serialized || vote.voter?.user || vote.senderUserJid || '');
                 const parentRemote = vote.parentMsgKey?.remote?._serialized || vote.parentMsgKey?.remote?.user || '';
+                const pollSession = getPollSessionFromVote(vote);
 
-                // Try resolving phone from voter JID, or fall back to parentMsgKey remote chat
+                // Resolve phone from voter JID, parentMsgKey remote chat, or recorded poll session
                 let cleanPhone = await resolvePhoneNumber(rawVoter);
                 if (!cleanPhone && parentRemote) {
                     cleanPhone = await resolvePhoneNumber(parentRemote);
+                }
+                if (!cleanPhone && pollSession?.phone) {
+                    cleanPhone = pollSession.phone;
                 }
 
                 if (!cleanPhone) {
@@ -1180,7 +1253,9 @@ async function initWhatsApp(isFresh = false) {
                         : `91${cleanPhone}@c.us`;
 
                 console.log(`[VOTE UPDATE] Processing poll vote from ${cleanPhone} (${chatId}):`, vote.selectedOptions);
-                const activeSession = getActiveReviewSession(cleanPhone);
+                const activeSession = getActiveReviewSession(cleanPhone) || pollSession;
+                const resolvedCustomerName = activeSession?.customerName || pollSession?.customerName || 'Valued Customer';
+                const resolvedBillNo = activeSession?.billNo || pollSession?.billNo || '';
 
                 if (SHARED_WHATSAPP_NUMBER && !activeSession) {
                     console.log(`[VOTE UPDATE] Shared-number mode: ignoring poll vote from ${cleanPhone} without active ${gatewayStoreName} session.`);
@@ -1195,7 +1270,8 @@ async function initWhatsApp(isFresh = false) {
                     4: 'Other Feedback'
                 };
 
-                const isGrievanceStep = (activeSession && activeSession.step === 'waiting_grievance_detail') ||
+                const isGrievanceStep = (pollSession?.pollType === 'grievance') ||
+                    (activeSession && activeSession.step === 'waiting_grievance_detail') ||
                     (vote.parentMessage && vote.parentMessage.pollName && vote.parentMessage.pollName.toLowerCase().includes('went wrong'));
 
                 // STEP 2: Customer voted on Grievance Checkboxes
@@ -1219,11 +1295,20 @@ async function initWhatsApp(isFresh = false) {
                         category = 'Fabric / Garment Quality';
                     }
 
+                    await logInboxMessage({
+                        phone: cleanPhone,
+                        customerName: resolvedCustomerName,
+                        direction: 'in',
+                        body: `[Grievance Poll Selected] ${detail}`,
+                        source: 'poll_vote'
+                    });
+
                     const reply = `🙏 *Thank you for your valuable feedback.*\n\n` +
                         `We have recorded your concern:\n` +
                         `📌 *Issue:* ${category} ("${detail}")\n\n` +
                         `Our Store Manager (*${gatewayManagerName}*) has been alerted directly and will look into this personally to ensure it is resolved. We truly value your trust in ${gatewayStoreName}! 👔`;
                     await client.sendMessage(chatId, reply);
+                    await logInboxMessage({ phone: cleanPhone, customerName: resolvedCustomerName, direction: 'out', body: reply, source: 'grievance_followup' });
 
                     setReviewSession(cleanPhone, {
                         step: 'completed',
@@ -1238,10 +1323,11 @@ async function initWhatsApp(isFresh = false) {
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
                                 phone: cleanPhone,
-                                customerName: activeSession?.customerName,
+                                customerName: resolvedCustomerName,
                                 message: `[${category}] ${detail}`,
                                 type: 'grievance_low_nps',
-                                rating: activeSession?.rating || 2
+                                rating: activeSession?.rating || 2,
+                                billNo: resolvedBillNo
                             })
                         });
                     } catch (e) { }
@@ -1250,18 +1336,18 @@ async function initWhatsApp(isFresh = false) {
                     if (isClientReady && client) {
                         const starEmojis = '⭐'.repeat(activeSession?.rating || 2) + '☆'.repeat(5 - (activeSession?.rating || 2));
                         const escalationMsg = `🚨 *Customer Grievance Escalation — Immediate Action Required*\n\n` +
-                            `👤 *Customer:* *${activeSession?.customerName || 'Customer'}* (+91${cleanPhone})\n` +
+                            `👤 *Customer:* *${resolvedCustomerName}* (+91${cleanPhone})\n` +
                             `⭐ *Rating:* ${activeSession?.rating || 2}/5 stars ${starEmojis}\n` +
                             `🏷️ *Category:* ${category}\n` +
                             `💬 *Selected Items:* "${detail}"\n` +
-                            `${activeSession?.billNo ? `🧾 *Bill No:* #${activeSession.billNo}\n` : ''}\n` +
+                            `${resolvedBillNo ? `🧾 *Bill No:* #${resolvedBillNo}\n` : ''}\n` +
                             `👉 *Please follow up personally with the customer to resolve their concern.*`;
                         await sendOwnerAlert(escalationMsg);
                     }
                     return;
                 }
 
-                // STEP 1: Customer voted on Rating Poll
+                // STEP 1: Customer voted on Rating Poll — ALWAYS log every 1-5★ vote
                 const selected = vote.selectedOptions[0];
                 const optName = String(selected.name || '').toLowerCase();
                 const localId = typeof selected.localId === 'number' ? selected.localId : -1;
@@ -1274,95 +1360,80 @@ async function initWhatsApp(isFresh = false) {
                     const ratingScore = is5 ? 5 : 4;
                     saveRatingToLedger({
                         phone: cleanPhone,
-                        customerName: activeSession?.customerName,
+                        customerName: resolvedCustomerName,
                         rating: ratingScore,
                         comment: selected.name || `${ratingScore} Stars`,
-                        billNo: activeSession?.billNo
+                        billNo: resolvedBillNo
                     });
-                    const reply = GOOGLE_REVIEW_LINK
-                        ? `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
-                          `Your feedback means everything to our ${gatewayStoreName} team. Would you mind taking 15 seconds to share your review on our Google Maps page?\n\n` +
-                          `⭐ *Tap here to review:*\n${GOOGLE_REVIEW_LINK}\n\n` +
-                          `Thank you for being part of the Cobb family! 👔`
-                        : `🌟 *Thank you so much for the ${ratingScore}-Star rating!* 🙏\n\n` +
-                          `Your feedback means everything to our *${gatewayStoreName}* team! Thank you for shopping with us and being part of the Cobb family. 👔`;
-                    await client.sendMessage(chatId, reply);
+
+                    // Log rating into Inbox thread quietly — NO WhatsApp reply sent for 4★ or 5★
+                    await logInboxMessage({
+                        phone: cleanPhone,
+                        customerName: resolvedCustomerName,
+                        direction: 'in',
+                        body: `[Poll Rating] ${ratingScore}/5 ★ (${selected.name || `${ratingScore} Stars`})`,
+                        source: 'poll_vote'
+                    });
 
                     setReviewSession(cleanPhone, {
+                        customerName: resolvedCustomerName,
+                        billNo: resolvedBillNo,
                         step: 'completed',
                         rating: ratingScore
                     });
-
-                    try {
-                        await fetch('http://localhost:5000/api/whatsapp/inbound-alert', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                phone: cleanPhone,
-                                customerName: activeSession?.customerName,
-                                message: selected.name || `${ratingScore} Stars`,
-                                type: 'rating_positive',
-                                rating: ratingScore
-                            })
-                        });
-                    } catch (e) { }
                     return;
                 }
 
-                // Negative / Low Rating (1, 2, or 3) -> Intercept Privately!
+                // Negative / Low Rating (1, 2, or 3) -> Same apology message + Grievance Poll
                 let grievanceScore = 3;
                 if (localId === 4 || optName.includes('1') || optName.includes('poor')) grievanceScore = 1;
                 else if (localId === 3 || optName.includes('2')) grievanceScore = 2;
 
                 saveRatingToLedger({
                     phone: cleanPhone,
-                    customerName: activeSession?.customerName,
+                    customerName: resolvedCustomerName,
                     rating: grievanceScore,
                     comment: selected.name || `${grievanceScore} Stars`,
-                    billNo: activeSession?.billNo
+                    billNo: resolvedBillNo
+                });
+
+                await logInboxMessage({
+                    phone: cleanPhone,
+                    customerName: resolvedCustomerName,
+                    direction: 'in',
+                    body: `[Poll Rating] ${grievanceScore}/5 ★ (${selected.name || `${grievanceScore} Stars`})`,
+                    source: 'poll_vote'
                 });
 
                 setReviewSession(cleanPhone, {
-                    customerName: activeSession?.customerName || 'Customer',
-                    billNo: activeSession?.billNo || '',
+                    customerName: resolvedCustomerName,
+                    billNo: resolvedBillNo,
                     step: 'waiting_grievance_detail',
                     rating: grievanceScore
                 });
 
-                // Apology text + Multi-select grievance checkbox poll
-                const apologyReply = `🙏 *We sincerely apologize for falling short of your expectations.*\n\n` +
-                    `We strive for 5-star service and want to make this right. Could you please select what went wrong below?`;
+                // Unified apology text for 1, 2, or 3 stars asking what made them rate this & what we lacked + Grievance Poll
+                const apologyReply = `🙏 *Thank you for your honest feedback at ${gatewayStoreName}.*\n\n` +
+                    `We always aim for a 5-star experience and truly want to improve. Could you please tell us *what made you rate us this way and what did we lack?*\n\n` +
+                    `Please select the reason(s) in the poll below, or simply reply with a few words so our Store Manager can fix it right away.`;
                 await client.sendMessage(chatId, apologyReply);
+                await logInboxMessage({ phone: cleanPhone, customerName: resolvedCustomerName, direction: 'out', body: apologyReply, source: 'grievance_apology' });
 
                 try {
                     const grievancePoll = createGrievancePoll();
-                    await client.sendMessage(chatId, grievancePoll);
+                    await sendTrackedPoll(chatId, grievancePoll, cleanPhone, 'grievance', { customerName: resolvedCustomerName, billNo: resolvedBillNo });
                 } catch (pollErr) {
                     console.warn(`[POLL ERR] Could not send grievance poll to ${cleanPhone}:`, pollErr.message);
                 }
-
-                // Alert CRM
-                try {
-                    await fetch('http://localhost:5000/api/whatsapp/inbound-alert', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            phone: cleanPhone,
-                            customerName: activeSession?.customerName,
-                            message: selected.name || `${grievanceScore} Stars`,
-                            type: 'grievance_low_nps',
-                            rating: grievanceScore
-                        })
-                    });
-                } catch (e) { }
 
                 // Alert Owners
                 if (isClientReady && client) {
                     const starEmojis = '⭐'.repeat(grievanceScore) + '☆'.repeat(5 - grievanceScore);
                     const alertMsg = `🚨 *Low Rating Alert — Customer Grievance (Poll Tap)*\n\n` +
-                        `A customer just rated us *${grievanceScore}/5 stars* ${starEmojis}\n\n` +
-                        `📱 *From:* +91${cleanPhone}\n` +
-                        `💬 *Selected:* "${selected.name || `${grievanceScore} Stars`}"\n\n` +
+                        `👤 *Customer:* *${resolvedCustomerName}* (+91${cleanPhone})\n` +
+                        `⭐ *Rating:* *${grievanceScore}/5 stars* ${starEmojis}\n` +
+                        `💬 *Selected:* "${selected.name || `${grievanceScore} Stars`}"\n` +
+                        `${resolvedBillNo ? `🧾 *Bill No:* #${resolvedBillNo}\n` : ''}\n` +
                         `_Awaiting their detailed feedback reason..._`;
                     await sendOwnerAlert(alertMsg);
                 }
@@ -1618,7 +1689,7 @@ async function flushOutbox() {
 }
 
 app.post('/send', async (req, res) => {
-    const { number, message, mediaPath, dedupeKey, isBroadcast } = req.body;
+    const { number, message, mediaPath, dedupeKey, isBroadcast, isManualReply, skipCheckoutPoll, source } = req.body;
 
     if (!number || !message) {
         return res.status(400).json({ error: 'Number and message are required.' });
@@ -1670,13 +1741,24 @@ app.post('/send', async (req, res) => {
             return res.status(400).json(result);
         }
 
-        // NEVER dispatch rating poll for broadcast messages or WhatsApp group targets
-        // NEVER dispatch rating poll to owner's mobile numbers
         const isGroupTarget = String(number).trim().endsWith('@g.us');
+        const cleanPhone = String(number).replace(/[^0-9]/g, '').slice(-10);
+
+        if (result.success && !isGroupTarget && cleanPhone.length === 10 && !isOwnerPhone(cleanPhone)) {
+            logInboxMessage({
+                phone: cleanPhone,
+                customerName: req.body.customerName || '',
+                direction: 'out',
+                body: message,
+                source: source || (isManualReply ? 'manual_reply' : isBroadcast ? 'broadcast' : 'checkout')
+            }).catch(() => {});
+        }
+
+        // NEVER dispatch rating poll for broadcast messages, manual replies, or WhatsApp group targets
+        // NEVER dispatch rating poll to owner's mobile numbers
         const lowerMsg = (message || '').toLowerCase();
-        const isBillDispatch = !isGroupTarget && !isBroadcast && (lowerMsg.includes('bill') || lowerMsg.includes('receipt') || lowerMsg.includes('cobb') || lowerMsg.includes('shopping') || lowerMsg.includes('total') || lowerMsg.includes('digital receipt'));
+        const isBillDispatch = !isGroupTarget && !isBroadcast && !isManualReply && !skipCheckoutPoll && (lowerMsg.includes('bill') || lowerMsg.includes('receipt') || lowerMsg.includes('cobb') || lowerMsg.includes('shopping') || lowerMsg.includes('total') || lowerMsg.includes('digital receipt'));
         if (isBillDispatch && result.success) {
-            const cleanPhone = String(number).replace(/[^0-9]/g, '').slice(-10);
             if (isOwnerPhone(cleanPhone)) {
                 console.log(`[CHECKOUT POLL SUPPRESSED] Owner mobile number detected (${cleanPhone}). Skipping rating poll on bill dispatch.`);
                 clearReviewSession(cleanPhone);
@@ -1697,11 +1779,7 @@ app.post('/send', async (req, res) => {
                     try {
                         const chatId = `91${cleanPhone}@c.us`;
                         const ratingPoll = createRatingPoll();
-                        const sentPoll = await client.sendMessage(chatId, ratingPoll);
-                        if (sentPoll?.to?._serialized?.includes('@lid')) {
-                            lidToPhoneCache.set(sentPoll.to._serialized, cleanPhone);
-                            setReviewSession(cleanPhone, { lid: sentPoll.to._serialized });
-                        }
+                        await sendTrackedPoll(chatId, ratingPoll, cleanPhone, 'rating', { customerName: parsedName, billNo: parsedBillNo });
                         console.log(`[CHECKOUT POLL] Rating poll dispatched immediately with thank-you bill to ${cleanPhone}`);
                     } catch (pollErr) {
                         console.warn(`[CHECKOUT POLL ERR] Failed to dispatch rating poll to ${cleanPhone}:`, pollErr.message);

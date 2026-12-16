@@ -125,6 +125,7 @@ const navigationItems = [
   },
   {
     category: "Marketing & CRM", items: [
+      { id: "whatsapp_inbox", label: "💬 WhatsApp Inbox & Reply", icon: MessageSquare, colorClass: "text-emerald-500 hover:bg-slate-900 hover:text-white font-bold", activeColorClass: "bg-emerald-500/15 text-emerald-500 font-bold border-l-2 border-emerald-500 shadow-sm shadow-emerald-500/20" },
       { id: "ratings", label: "⭐ Customer Ratings & NPS", icon: Star, colorClass: "text-amber-500 hover:bg-slate-900 hover:text-white font-bold", activeColorClass: "bg-amber-500/15 text-amber-500 font-bold border-l-2 border-amber-500 shadow-sm shadow-amber-500/20" },
       { id: "loyalty", label: "Loyalty & Points", icon: Crown, colorClass: "text-amber-600 dark:text-amber-400 hover:bg-slate-900 hover:text-white", activeColorClass: "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-bold border-l-2 border-amber-500 shadow-sm shadow-amber-500/20" },
       { id: "broadcast", label: "Mass Offer Broadcast", icon: Send, colorClass: "text-emerald-600 dark:text-emerald-400 hover:bg-slate-900 hover:text-white", activeColorClass: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold border-l-2 border-emerald-500 shadow-sm shadow-emerald-500/20" },

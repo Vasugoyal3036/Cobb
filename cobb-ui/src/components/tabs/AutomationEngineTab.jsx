@@ -1,4 +1,8 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import { db } from '../../utils/firebase';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { resolveStoreDocId, getStoreMeta } from '../../utils/storeTarget';
 import {
   LineChart,
   MessageCircle,
@@ -91,6 +95,64 @@ const AutomationEngineTab = (props) => {
     setActiveConsole,
     renderLogLine
   } = props;
+
+  const targetStoreId = resolveStoreDocId(activeStore);
+  const storeMeta = getStoreMeta(targetStoreId);
+  const [waOffersText, setWaOffersText] = useState('');
+  const [savingOffers, setSavingOffers] = useState(false);
+  const [offersSaveNotice, setOffersSaveNotice] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+    const loadOffers = async () => {
+      if (API_BASE) {
+        try {
+          const res = await axios.get(`${API_BASE}/api/whatsapp/inbox/offers-config`, { timeout: 3000 });
+          if (mounted && res.data?.success) {
+            setWaOffersText(res.data.whatsappOffersText || '');
+            return;
+          }
+        } catch (e) { }
+      }
+      if (db && targetStoreId && targetStoreId !== 'ALL') {
+        try {
+          const snap = await getDoc(doc(db, 'stores', targetStoreId, 'data', 'store_config'));
+          if (mounted && snap.exists()) {
+            setWaOffersText(snap.data()?.promotions?.whatsappOffersText || '');
+          }
+        } catch (e) { }
+      }
+    };
+    loadOffers();
+    return () => { mounted = false; };
+  }, [API_BASE, targetStoreId]);
+
+  const handleSaveWaOffers = async () => {
+    setSavingOffers(true);
+    setOffersSaveNotice('');
+    try {
+      if (API_BASE) {
+        await axios.post(`${API_BASE}/api/whatsapp/inbox/offers-config`, {
+          whatsappOffersText: waOffersText
+        });
+      }
+      if (db && targetStoreId && targetStoreId !== 'ALL') {
+        await setDoc(
+          doc(db, 'stores', targetStoreId, 'data', 'store_config'),
+          {
+            promotions: { whatsappOffersText: waOffersText.trim() },
+            lastUpdated: new Date().toISOString()
+          },
+          { merge: true }
+        );
+      }
+      setOffersSaveNotice('Saved! Customers replying "4" will now see this offers message.');
+    } catch (e) {
+      setOffersSaveNotice('Could not save offers text: ' + (e.response?.data?.error || e.message));
+    } finally {
+      setSavingOffers(false);
+    }
+  };
 
   
 
@@ -211,9 +273,41 @@ const AutomationEngineTab = (props) => {
                 <WhatsappGroupPickerCard
                   API_BASE={API_BASE}
                   activeStore={activeStore}
-                  storeName="Cobb Nigdhu"
+                  storeName={storeMeta.shortName}
                   darkMode={darkMode}
                 />
+
+                {/* Editable WhatsApp Reply "4" (Offers) Message */}
+                <div className="bg-white dark:bg-[#0d0e12] p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-sm space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h4 className="font-bold text-slate-800 dark:text-white text-base flex items-center">
+                        <Tag className="w-5 h-5 mr-2 text-emerald-500" /> WhatsApp Menu Option 4 — In-Store Offers Text ({storeMeta.shortName})
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        Sent when a customer replies <code className="font-mono font-bold">4</code>. Leave blank to auto-list your active Store Control Hub promotions.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSaveWaOffers}
+                      disabled={savingOffers}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      {savingOffers ? 'Saving...' : 'Save Offers Text'}
+                    </button>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={waOffersText}
+                    onChange={(e) => setWaOffersText(e.target.value)}
+                    placeholder="e.g. ✨ Flat 50% OFF on Fresh Arrivals | Buy 1 Get 2 Free on selected shirts!"
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                  />
+                  {offersSaveNotice && (
+                    <p className="text-xs font-semibold text-emerald-500">{offersSaveNotice}</p>
+                  )}
+                </div>
 
                 <div className="bg-slate-950/80 backdrop-blur text-slate-300 font-mono text-sm p-6 rounded-2xl border border-slate-800 shadow-inner h-80 overflow-y-auto custom-scrollbar flex flex-col gap-1">
                   <div className="text-slate-500 border-b border-slate-900 pb-3 mb-3 flex justify-between items-center sticky top-0 bg-slate-950/90 py-1 z-10">
@@ -308,19 +402,19 @@ const AutomationEngineTab = (props) => {
                           🤖
                         </div>
                         <div>
-                          <h5 className="font-bold text-sm text-slate-200">2-Way Self-Service</h5>
-                          <p className="text-[10px] text-slate-400">Automated reply triggers</p>
+                          <h5 className="font-bold text-sm text-slate-200">Strict Menu Bot (menu / 1–6)</h5>
+                          <p className="text-[10px] text-slate-400">Only exact &apos;menu&apos; or 1–6 • Hours: 10 AM – 8 PM</p>
                         </div>
                       </div>
                       <div className="space-y-1.5 text-xs text-slate-300 pt-1">
                         <div className="p-2 rounded-lg bg-slate-900 border border-slate-800/80">
-                          <strong className="text-amber-400">Reply 1:</strong> Loyalty Points & VIP Balance
+                          <strong className="text-amber-400">1 / 2 / 3:</strong> Loyalty Points, Alterations, Catalog
                         </div>
                         <div className="p-2 rounded-lg bg-slate-900 border border-slate-800/80">
-                          <strong className="text-blue-400">Reply 2:</strong> Live Alteration Status ✂️
+                          <strong className="text-emerald-400">4 / 5 / 6:</strong> CRM Offers, 10 AM–8 PM Timings, Counter Help
                         </div>
                         <div className="p-2 rounded-lg bg-slate-900 border border-slate-800/80">
-                          <strong className="text-emerald-400">Reply 3:</strong> Trending Catalog & Top Movers 🛍️
+                          <strong className="text-sky-400">All Other Chats:</strong> Saved silently to WhatsApp Inbox
                         </div>
                       </div>
                     </div>
@@ -347,24 +441,24 @@ const AutomationEngineTab = (props) => {
                       </div>
                     </div>
 
-                    {/* Bot Flow 3: 30-Min NPS Feedback */}
+                    {/* Bot Flow 3: Poll-Only Ratings */}
                     <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-3">
                       <div className="flex items-center gap-2">
                         <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold text-sm border border-amber-500/30">
                           ⭐
                         </div>
                         <div>
-                          <h5 className="font-bold text-sm text-slate-200">30-Min NPS Engine</h5>
-                          <p className="text-[10px] text-slate-400">Post-Checkout Feedback</p>
+                          <h5 className="font-bold text-sm text-slate-200">Poll-Only Rating Funnel</h5>
+                          <p className="text-[10px] text-slate-400">Checkout Interactive Poll</p>
                         </div>
                       </div>
                       <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs space-y-2">
                         <p className="text-slate-300 leading-relaxed">
-                          Auto-schedules a 5-star survey <strong>30 minutes</strong> after bill checkout.
+                          Every poll tap (1–5★) is logged automatically to Ratings & Cloud Firestore.
                         </p>
                         <div className="text-[11px] space-y-1 text-slate-400 pt-1">
-                          <div>⭐ <strong>5 Stars:</strong> Direct Google Review Link</div>
-                          <div>⚠️ <strong>1-3 Stars:</strong> Instant Manager Alert</div>
+                          <div>⭐ <strong>4–5 Stars:</strong> Logged quietly (no auto-reply)</div>
+                          <div>⚠️ <strong>1–3 Stars:</strong> Apology + Grievance Poll + Owner Alert</div>
                         </div>
                       </div>
                     </div>

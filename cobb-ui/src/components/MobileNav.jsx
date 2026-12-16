@@ -16,7 +16,8 @@ import {
   Smartphone,
   Sliders,
   Tag,
-  ArrowLeftRight
+  ArrowLeftRight,
+  MessageSquare
 } from 'lucide-react';
 
 export default function MobileNav({
@@ -32,6 +33,13 @@ export default function MobileNav({
   const [showQuickDock, setShowQuickDock] = useState(true);
 
   const quickActions = [
+    {
+      id: 'whatsapp_inbox',
+      label: 'WA Inbox',
+      icon: MessageSquare,
+      color: 'teal',
+      onClick: () => setActiveTab('whatsapp_inbox')
+    },
     {
       id: 'pending_tags',
       label: 'Pending Tags',

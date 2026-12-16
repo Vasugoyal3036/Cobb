@@ -18,6 +18,7 @@ import DynamicBreakevenLedger from './DynamicBreakevenLedger';
 import AutomationEngineTab from './AutomationEngineTab';
 import CustomerInsightsTab from './CustomerInsightsTab';
 import ProfileTab from './ProfileTab';
+import WhatsappInboxTab from './WhatsappInboxTab';
 
 vi.mock('axios');
 
@@ -170,5 +171,13 @@ describe('All Dashboard Tabs Smoke Suite [Every Page Renders Cleanly]', () => {
   it('renders ProfileTab without crashing', () => {
     const { container } = render(<ProfileTab {...baseProps} />);
     expect(container.firstChild).not.toBeNull();
+  });
+
+  it('renders WhatsappInboxTab for owner and restricts cashier', () => {
+    const { container } = render(<WhatsappInboxTab {...baseProps} userRole="owner" />);
+    expect(container.firstChild).not.toBeNull();
+
+    const { getByText } = render(<WhatsappInboxTab {...baseProps} userRole="cashier" />);
+    expect(getByText(/Owner & Manager Access Only/i)).toBeTruthy();
   });
 });

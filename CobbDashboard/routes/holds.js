@@ -50,18 +50,7 @@ setInterval(() => {
                 return;
             }
 
-            // Send courtesy WhatsApp ping at < 45 min and > 5 min remaining
-            const minLeft = Math.floor(msLeft / 60000);
-            if (!hold.reminderSent && minLeft <= 45 && minLeft > 5 && hold.customerPhone) {
-                hold.reminderSent = true;
-                changed = true;
-                if (sendWhatsApp) {
-                    const sName = process.env.STORE_NAME || 'Cobb Nigdhu';
-                    const msg = `Hello ${hold.customerName}! 👋\n\nYour reserved *${hold.articleName}* (Size ${hold.size}) at Cobb Store is being held until *${expiresAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}* today.\n\nLet us know if you need more time — we'd be happy to assist! 😊\n\n– *${sName}*`;
-                    sendWhatsApp(hold.customerPhone, msg);
-                    console.log(`[HoldDesk] Sent courtesy ping to ${hold.customerPhone}`);
-                }
-            }
+            // Automated Hold Expiry WhatsApp reminders disabled per store policy
         });
 
         if (changed) writeHolds(holds);

@@ -182,8 +182,6 @@ export default function SpeedBillingModal({
 
   // Success / Receipt State
   const [settledBill, setSettledBill] = useState(null);
-  const [sendWhatsAppReceipt, setSendWhatsAppReceipt] = useState(true);
-  const [whatsAppStatus, setWhatsAppStatus] = useState('idle'); // 'idle' | 'sending' | 'sent' | 'failed'
 
   // Save parked bills locally
   useEffect(() => {
@@ -844,45 +842,7 @@ export default function SpeedBillingModal({
     setTimeout(() => barcodeInputRef.current?.focus(), 80);
   };
 
-  // Dispatch Digital Bill to WhatsApp
-  const dispatchWhatsAppInvoice = async (billRecord) => {
-    const cleanPhone = (billRecord.customerPhone || '').replace(/\D/g, '');
-    if (!cleanPhone || cleanPhone.length < 10) return;
-
-    setWhatsAppStatus('sending');
-    const itemsText = billRecord.items.map((it, i) => 
-      `${i + 1}. *${it.name}* (Size: ${it.size}) × ${it.qty} = ₹${(it.mrp * it.qty - (it.effectiveDiscFlat || 0)).toLocaleString('en-IN')}`
-    ).join('\n');
-
-    const message = `🧾 *COBB APPARELS — DIGITAL INVOICE*
-📍 *Store:* Cobb Italy (${activeStore}) | *Cashier:* ${billRecord.items[0]?.staff || 'Counter'}
-━━━━━━━━━━━━━━━━━━━━━━
-*Bill No:* ${billRecord.billNo}
-*Date:* ${new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-*Customer:* ${billRecord.customerName} (${cleanPhone})
-
-📦 *PURCHASED ARTICLES:*
-${itemsText}
-
-━━━━━━━━━━━━━━━━━━━━━━
-💰 *Gross MRP Total:* ₹${billRecord.grossTotal.toLocaleString('en-IN')}
-🏷️ *Promos & Discounts:* -₹${billRecord.discount.toLocaleString('en-IN')}${activePromo !== 'none' ? ` [${activePromo.toUpperCase()}]` : ''}
-${billRecord.loyaltyDiscount > 0 ? `💎 *Loyalty Points Redeemed:* -₹${billRecord.loyaltyDiscount}\n` : ''}✅ *Net Amount Paid:* *₹${billRecord.finalPayable.toLocaleString('en-IN')}* (${billRecord.paymentMode})
-
-🏆 *COBB LOYALTY REWARDS:*
-• Tier: *${customerLoyalty?.tier || 'Silver'} Member*
-• Points Earned: *+${Math.floor(billRecord.finalPayable / 100)} Points*
-• Available Balance: *${Math.max(0, (customerLoyalty?.points || 0) - (billRecord.loyaltyDiscount || 0) + Math.floor(billRecord.finalPayable / 100))} Points* (1 pt = ₹1)
-━━━━━━━━━━━━━━━━━━━━━━
-_Thank you for choosing Cobb! For sizing alterations or exchanges, please quote Bill No ${billRecord.billNo} within 7 days._`;
-
-    try {
-      await axios.post(`${API_BASE}/api/whatsapp/send`, { phone: cleanPhone, message });
-      setWhatsAppStatus('sent');
-    } catch {
-      setWhatsAppStatus('failed');
-    }
-  };
+    // Speed Billing manual WhatsApp receipt disabled per store policy
 
   // Settle Bill (Cash, UPI, or Split)
   const handleFinalSettle = (mode = 'Cash', tenderAmount = calculations.finalPayable, splitDetails = null) => {
@@ -917,10 +877,7 @@ _Thank you for choosing Cobb! For sizing alterations or exchanges, please quote 
       paymentMode: mode
     });
 
-    // Auto-dispatch WhatsApp digital receipt if mobile number is present and toggle is enabled
-    if (sendWhatsAppReceipt && customerPhone && customerPhone.replace(/\D/g, '').length === 10) {
-      dispatchWhatsAppInvoice(billRecord);
-    }
+    // Auto-dispatch WhatsApp digital receipt removed per store policy
 
     // Invalidate backend sales cache so the new bill appears in LiveBillsTab
     axios.post(`${API_BASE}/api/cache/invalidate-sales`).catch(() => {});
@@ -1012,7 +969,6 @@ _Thank you for choosing Cobb! For sizing alterations or exchanges, please quote 
     setCustomerName('Walk-in Guest');
     setCustomerLoyalty(null);
     setSettledBill(null);
-    setWhatsAppStatus('idle');
     setActiveModal(null);
     setTimeout(() => barcodeInputRef.current?.focus(), 100);
   };
@@ -1564,23 +1520,6 @@ _Thank you for choosing Cobb! For sizing alterations or exchanges, please quote 
                   </span>
                 </div>
               </div>
-            </div>
-
-            {/* WhatsApp Digital Receipt Option */}
-            <div className="mt-3 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between text-xs">
-              <label className="flex items-center gap-2 cursor-pointer text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={sendWhatsAppReceipt}
-                  onChange={(e) => setSendWhatsAppReceipt(e.target.checked)}
-                  className="rounded border-slate-700 text-emerald-500 focus:ring-emerald-500"
-                />
-                <span className="flex items-center gap-1 font-semibold">
-                  <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
-                  WhatsApp Digital Bill
-                </span>
-              </label>
-              <span className="text-[10px] text-slate-500 font-mono">1-Click Dispatch</span>
             </div>
           </div>
 
@@ -2538,35 +2477,6 @@ _Thank you for choosing Cobb! For sizing alterations or exchanges, please quote 
                 </div>
               )}
             </div>
-
-            {/* WhatsApp Dispatch Status Banner */}
-            {settledBill.customerPhone && (
-              <div className={`p-3 rounded-2xl mb-4 text-xs font-mono flex items-center justify-between border ${
-                whatsAppStatus === 'sent'
-                  ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
-                  : whatsAppStatus === 'sending'
-                  ? 'bg-amber-950/40 border-amber-500/40 text-amber-300 animate-pulse'
-                  : 'bg-slate-950 border-slate-800 text-slate-400'
-              }`}>
-                <div className="flex items-center gap-2">
-                  <Smartphone className="w-4 h-4 text-emerald-400" />
-                  <span>
-                    {whatsAppStatus === 'sent' && 'Digital Receipt Sent via WhatsApp ✅'}
-                    {whatsAppStatus === 'sending' && 'Sending WhatsApp Invoice...'}
-                    {whatsAppStatus === 'failed' && 'WhatsApp Delivery Pending'}
-                    {whatsAppStatus === 'idle' && `Customer: +91 ${settledBill.customerPhone}`}
-                  </span>
-                </div>
-                {whatsAppStatus !== 'sending' && (
-                  <button
-                    onClick={() => dispatchWhatsAppInvoice(settledBill)}
-                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold"
-                  >
-                    {whatsAppStatus === 'sent' ? 'Re-send' : 'Send WhatsApp'}
-                  </button>
-                )}
-              </div>
-            )}
 
             <div className="grid grid-cols-2 gap-3">
               <button

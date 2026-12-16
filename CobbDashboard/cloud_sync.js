@@ -348,6 +348,7 @@ const operationalEndpoints = [
     "/api/parcels/transit",
     "/api/ratings",
     "/api/whatsapp/inbound-alerts",
+    { url: "/api/whatsapp/inbox/threads", docName: "whatsapp_inbox_snapshot" },
     { url: "/api/config/current", docName: "store_config" },
     { url: "/api/expenses/today", docName: "expenses_today" },
     { url: "/api/financials/dynamic-breakeven", docName: "dynamic_breakeven", aliasDocs: ["financials_dynamic-breakeven"] },
@@ -1017,20 +1018,7 @@ async function checkAndDispatchCancelledBillAlerts() {
                 }).catch(e => console.warn('[SYNC AGENT] Cancelled bill FCM push notice:', e.message));
             }
 
-            // Dispatch WhatsApp cancelled bill alert to 4 store owners — Amount and Customer on Priority
-            const waCancelledText = 
-                `🚫 *CANCELLED BILL: ₹${amount.toLocaleString('en-IN')}*\n` +
-                `👤 *Customer:* *${cust}*\n` +
-                `──────────────────────\n` +
-                `💰 *Cancelled Amount:* *₹${amount.toLocaleString('en-IN')}*\n` +
-                `👤 *Customer:* *${cust}*\n` +
-                `🔢 *Bill No:* #${billNo}\n` +
-                `👔 *Salesperson:* ${staff}\n` +
-                `🕒 *Time:* ${formatTimeAMPM(new Date())}\n` +
-                `──────────────────────\n` +
-                `⚠️ _Alert: Bill #${billNo} worth ₹${amount.toLocaleString('en-IN')} was cancelled at POS counter._`;
-
-            sendWhatsAppToOwners(waCancelledText, `Cancelled #${billNo}`).catch(() => {});
+            // Cancelled bill WhatsApp alert disabled per store policy (Firestore + FCM push remain active)
         }
     } catch (err) {
         // Silently skip if endpoint momentarily busy
@@ -1237,12 +1225,7 @@ async function dispatchSystemStatusAlert(status, reason = '') {
             }
         }
 
-        // 4. Dispatch WhatsApp system status message to all 4 store owners
-        const waStatusText = isOnline
-            ? `🟢 *STORE POS IS ONLINE* — *${STORE_NAME}*\n──────────────────────\n🖥️ POS Counter Computer powered ON at ${timeStr} (${dateStr}).\n⚡ Billing counter & sync agent are active and ready.`
-            : `🔴 *STORE POS SHUT DOWN* — *${STORE_NAME}*\n──────────────────────\n🕒 POS Counter Computer shut down at ${timeStr} (${dateStr})${reason ? ` [${reason}]` : ''}.\nStore system is now closed.`;
-
-        sendWhatsAppToOwners(waStatusText, `System ${status.toUpperCase()}`).catch(() => {});
+        // System online/shutdown WhatsApp alerts disabled per store policy
 
         // 5. If system is shutting down, trigger EOD Closing Digest automatically
         if (status === 'offline') {
@@ -1693,15 +1676,8 @@ async function handleGracefulShutdown(signal) {
                         }
                     }
 
-                    // Dispatch WhatsApp Shutdown Alert to all 4 store owners
-                    const waShutdownText = 
-                        `🔴 *STORE POS SHUT DOWN* — *${STORE_NAME}*\n` +
-                        `──────────────────────\n` +
-                        `🕒 POS Counter Computer shut down on ${dateStr} at ${timeStr} (${signal}).\n` +
-                        `Store system is now closed.`;
-                    // If shutdown is during closing hours (from 7:00 PM / 19:00 onwards) and EOD not yet sent today, dispatch it
+                    // Shutdown WhatsApp alert disabled per store policy
                     const hour = now.getHours();
-                    const minute = now.getMinutes();
                     const isClosingHours = (hour >= 19);
                     const sentFilePath = path.join(__dirname, 'sent_eod_date.txt');
                     let lastSentDate = '';
@@ -1709,9 +1685,7 @@ async function handleGracefulShutdown(signal) {
                         try { lastSentDate = fs.readFileSync(sentFilePath, 'utf8').trim(); } catch (e) {}
                     }
 
-                    const tasks = [
-                        sendWhatsAppToOwners(waShutdownText, 'Shutdown').catch(() => {})
-                    ];
+                    const tasks = [];
                     if (isClosingHours && lastSentDate !== dateStr) {
                         console.log(`[SYNC AGENT] Shutdown during store closing hours detected (${timeStr}). Auto-dispatching EOD Closing Digest...`);
                         tasks.push(
@@ -1787,13 +1761,6 @@ async function checkAndDispatchPcBootAlert() {
                     }, { merge: true });
                     await db.collection('stores').doc(STORE_ID).collection('checkout_notifications').doc(alertId).set(payload).catch(() => {});
                     console.log(`[SYNC AGENT] ✅ Retroactive shutdown alert dispatched to phone: ${title}`);
-
-                    const waRetroText = 
-                        `🔴 *STORE POS PREVIOUS SHUTDOWN REPORT* — *${STORE_NAME}*\n` +
-                        `──────────────────────\n` +
-                        `🕒 POS Counter Computer shut down on ${sentinel.dateStr} at ${sentinel.timeStr}.\n` +
-                        `_Delivered upon reboot._`;
-                    sendWhatsAppToOwners(waRetroText, 'Retro Shutdown').catch(() => {});
                 }
             } else {
                 console.log('[SYNC AGENT] Shutdown sentinel is too old (>48h). Skipping retroactive alert.');
@@ -1843,6 +1810,65 @@ async function checkAndDispatchPcBootAlert() {
     await updateHeartbeat();
 }
 
+// Real-time listener for Phone Link WhatsApp Inbox replies (stores/{STORE_ID}/whatsapp_outbox)
+function listenForWhatsAppOutbox() {
+    if (!db) return;
+    const inFlightOutbox = new Set();
+    console.log(`[SYNC AGENT] 👂 Listening for Phone Link WhatsApp replies (stores/${STORE_ID}/whatsapp_outbox)...`);
+
+    db.collection('stores').doc(STORE_ID).collection('whatsapp_outbox')
+        .where('status', '==', 'pending')
+        .onSnapshot((snapshot) => {
+            snapshot.docChanges().forEach(async (change) => {
+                if (change.type !== 'added' && change.type !== 'modified') return;
+                const docSnap = change.doc;
+                const data = docSnap.data();
+                if (!data || data.status !== 'pending' || inFlightOutbox.has(docSnap.id)) return;
+
+                const digits = String(data.phone || '').replace(/[^0-9]/g, '');
+                const cleanPhone = digits.length >= 10 ? digits.slice(-10) : '';
+                const textMsg = String(data.message || '').trim();
+                if (!cleanPhone || !textMsg) {
+                    await docSnap.ref.update({ status: 'failed', error: 'Invalid phone or empty message' }).catch(() => {});
+                    return;
+                }
+
+                inFlightOutbox.add(docSnap.id);
+                try {
+                    const gwRes = await axios.post(WHATSAPP_GATEWAY_URL, {
+                        number: `91${cleanPhone}`,
+                        message: textMsg,
+                        customerName: data.customerName || '',
+                        isManualReply: true,
+                        skipCheckoutPoll: true,
+                        source: 'phone_link_reply'
+                    }, { timeout: 15000 });
+
+                    if (gwRes.data?.success) {
+                        await docSnap.ref.update({
+                            status: 'sent',
+                            sentAt: new Date().toISOString()
+                        }).catch(() => {});
+                        console.log(`[SYNC AGENT] 📲 Dispatched Phone Link reply to ${cleanPhone}`);
+                    } else {
+                        await docSnap.ref.update({
+                            status: 'failed',
+                            error: gwRes.data?.error || 'Gateway returned failure'
+                        }).catch(() => {});
+                    }
+                } catch (err) {
+                    const errMsg = err?.response?.data?.error || err.message || 'Dispatch failed';
+                    await docSnap.ref.update({ status: 'failed', error: errMsg }).catch(() => {});
+                    console.warn(`[SYNC AGENT] Phone Link WhatsApp reply failed for ${cleanPhone}:`, errMsg);
+                } finally {
+                    inFlightOutbox.delete(docSnap.id);
+                }
+            });
+        }, (err) => {
+            console.warn('[SYNC AGENT] WhatsApp outbox listener notice:', err.message);
+        });
+}
+
 function startSyncAgent() {
     console.log("[SYNC AGENT] Process started. Waiting to begin initial sync...");
     // Start immediately, then loop
@@ -1874,6 +1900,7 @@ function startSyncAgent() {
         listenForStaffConfigChanges();
         listenForStoreConfigChanges();
         listenForForceSyncTriggers();
+        listenForWhatsAppOutbox();
         const isClosedNight = (closeHour = 23, openHour = 8) => {
             const h = new Date().getHours();
             return h >= closeHour || h < openHour;

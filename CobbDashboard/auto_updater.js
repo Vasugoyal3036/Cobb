@@ -145,10 +145,16 @@ async function checkAndApplyUpdates(options = {}) {
 
     if (uiChanged) {
       const wasRunning = isElectronRunning();
-      console.log('[AUTO-UPDATER] Rebuilding & repacking Electron desktop app...');
+      const electronExeCandidates = [
+        path.join(process.env.LOCALAPPDATA || '', 'Programs', 'cobb-ui', 'ORS.exe'),
+        path.join(UI_DIR, 'release', 'win-unpacked', 'Goyal - House Of Fashion.exe'),
+      ];
+      const hasElectronInstalled = electronExeCandidates.some((p) => p && fs.existsSync(p));
+      console.log('[AUTO-UPDATER] Rebuilding frontend UI bundle (cobb-ui/dist)...');
       runShellCmd('npm run build', UI_DIR, 180000);
-      runShellCmd('npm run repack', UI_DIR, 180000);
-      if (wasRunning) {
+      if (hasElectronInstalled && wasRunning) {
+        console.log('[AUTO-UPDATER] Repacking & relaunching Electron desktop app...');
+        runShellCmd('npm run repack', UI_DIR, 180000);
         relaunchElectronIfInstalled();
       }
     }

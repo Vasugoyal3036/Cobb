@@ -296,20 +296,6 @@ export default function AlterationsTab({
     setTimeout(() => setCopiedToken(null), 2000);
   };
 
-  // WhatsApp Alert dispatch for customer pickup
-  const handleSendWhatsAppNotification = (slip) => {
-    const cleanPhone = (slip.phone || '').replace(/[^0-9]/g, '');
-    const message = `Greetings from *Cobb Garments, Nigdhu*! ✂️\n\n` +
-      `Dear *${slip.customerName}*,\n` +
-      `Your alteration job for *${slip.category}* (Token *#${slip.tokenNumber || slip.id}*) is now *READY FOR PICKUP*! 🎉\n\n` +
-      `📍 *Store:* Cobb Italy, Nigdhu\n` +
-      `Please bring your token slip or show this message at the counter.\n\n` +
-      `Thank you for choosing Cobb! 😊`;
-
-    const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
-    window.open(waUrl, '_blank');
-  };
-
   return (
     <div className={`p-4 md:p-6 lg:p-8 animate-in fade-in duration-300 max-w-7xl mx-auto space-y-6 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
       
@@ -800,18 +786,6 @@ export default function AlterationsTab({
                             <Printer className="w-3.5 h-3.5" />
                             <span>Slip</span>
                           </button>
-
-                          {/* WhatsApp Ready Notification */}
-                          {slip.phone && (
-                            <button
-                              onClick={() => handleSendWhatsAppNotification(slip)}
-                              className="px-2 py-1 rounded-lg text-[11px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 transition flex items-center gap-1 cursor-pointer"
-                              title="Notify customer via WhatsApp"
-                            >
-                              <Send className="w-3.5 h-3.5" />
-                              <span>Notify</span>
-                            </button>
-                          )}
 
                           {/* Delete */}
                           <button
