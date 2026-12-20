@@ -1,6 +1,4 @@
 /* cache busted */
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap');
-
 :root {
   --bg-dark: #050505;
   --bg-card: rgba(20, 20, 22, 0.6);
@@ -18,7 +16,11 @@
   margin: 0;
   padding: 0;
   box-sizing: border-box;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Trebuchet MS', -apple-system, sans-serif;
+}
+
+.font-mono, [data-mono] {
+  font-family: 'Trebuchet MS', -apple-system, sans-serif;
 }
 
 body {

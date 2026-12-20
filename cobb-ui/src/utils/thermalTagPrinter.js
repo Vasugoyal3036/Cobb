@@ -356,7 +356,7 @@ export function renderThermalTagHtml(tag, options = {}) {
           body {
             margin: 0;
             padding: 4px 6px;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, monospace, sans-serif;
+            font-family: 'Trebuchet MS', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
             color: #000;
             background: #fff;
             width: ${printableMm}mm;
@@ -611,7 +611,7 @@ export function renderDamageSlipHtml(damage, options = {}) {
           body {
             margin: 0;
             padding: 4px 6px;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, monospace, sans-serif;
+            font-family: 'Trebuchet MS', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
             color: #000;
             background: #fff;
             width: ${printableMm}mm;
@@ -832,7 +832,7 @@ export function renderCustomerHoldBagSlipHtml(bag, options = {}) {
           body {
             margin: 0;
             padding: 4px 6px;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, monospace, sans-serif;
+            font-family: 'Trebuchet MS', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
             color: #000;
             background: #fff;
             width: ${printableMm}mm;

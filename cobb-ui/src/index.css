@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Trebuchet MS', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: 'Trebuchet MS', 'Consolas', ui-monospace, monospace;
+}
+
 @keyframes toastProgress {
   from { width: 100%; }
   to { width: 0%; }
@@ -164,15 +169,14 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 }
 
 /* Typography & Readability */
-body {
-  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+body, button, input, select, textarea, .font-mono, [data-mono] {
+  font-family: 'Trebuchet MS', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  letter-spacing: -0.011em;
 }
 
-.font-mono, [data-mono] {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+code, pre {
+  font-family: 'Consolas', 'Courier New', monospace;
 }
 
 /* Touch-optimized horizontal scrolling tracks */

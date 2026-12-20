@@ -108,7 +108,7 @@ export default function AlterationSlipModal({
           <style>
             @page { margin: 0; size: auto; }
             body { 
-              font-family: 'Courier New', Courier, monospace; 
+              font-family: 'Trebuchet MS', 'Consolas', monospace; 
               width: 300px; /* Thermal printer width */
               margin: 0 auto;
               padding: 10px;
