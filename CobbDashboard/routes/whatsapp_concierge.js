@@ -247,17 +247,37 @@ router.get('/reviews/status', async (req, res) => {
         const sessionsFile = path.join(__dirname, '..', '..', 'whatsapp_gateway', 'review_sessions.json');
         if (fs.existsSync(sessionsFile)) {
             const sessions = JSON.parse(fs.readFileSync(sessionsFile, 'utf8'));
-            const list = Object.values(sessions);
+            const now = Date.now();
+            const TTL_48H = 48 * 60 * 60 * 1000;
+            const list = Object.values(sessions).map(s => {
+                const ts = s.updatedAt || s.createdAt || 0;
+                const isExpired = s.step !== 'completed' && (now - ts) >= TTL_48H;
+                return {
+                    phone: String(s.phone || '').trim(),
+                    customerName: String(s.customerName || 'Valued Customer').trim(),
+                    billNo: String(s.billNo || '').trim(),
+                    step: s.step || 'waiting_rating',
+                    rating: s.rating ?? null,
+                    createdAt: s.createdAt || ts || null,
+                    updatedAt: s.updatedAt || ts || null,
+                    remindedAt: s.remindedAt || null,
+                    expired: isExpired
+                };
+            }).sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+            const active = list.filter(s => !s.expired || s.step === 'completed');
             const fallbackReviewUrl = process.env.GOOGLE_REVIEW_LINK || (process.env.STORE_ID === 'DEMO_STORE_001' ? 'https://search.google.com/local/writereview?placeid=ChIJHfCBR58ZDjkRpBbB9EV-Zew' : '');
             return res.json({
                 success: true,
                 botActive: false,
                 googleReviewUrl: fallbackReviewUrl,
-                totalSessions: list.length,
-                waitingRatingCount: list.filter(s => s.step === 'waiting_rating').length,
-                waitingGrievanceCount: list.filter(s => s.step === 'waiting_grievance_detail').length,
+                totalSessions: active.length,
+                allSessionsCount: list.length,
+                waitingRatingCount: active.filter(s => s.step === 'waiting_rating').length,
+                waitingGrievanceCount: active.filter(s => s.step === 'waiting_grievance_detail').length,
                 completedCount: list.filter(s => s.step === 'completed').length,
-                recentSessions: list.slice(-25).reverse()
+                expiredCount: list.filter(s => s.expired).length,
+                recentSessions: active.slice(0, 25),
+                allSessions: list.slice(0, 400)
             });
         }
     } catch (e) { }

@@ -17,7 +17,8 @@ import {
   Sliders,
   Tag,
   ArrowLeftRight,
-  MessageSquare
+  MessageSquare,
+  Star
 } from 'lucide-react';
 
 export default function MobileNav({
@@ -39,6 +40,13 @@ export default function MobileNav({
       icon: MessageSquare,
       color: 'teal',
       onClick: () => setActiveTab('whatsapp_inbox')
+    },
+    {
+      id: 'ratings',
+      label: 'Ratings & Polls',
+      icon: Star,
+      color: 'amber',
+      onClick: () => setActiveTab('ratings')
     },
     {
       id: 'pending_tags',

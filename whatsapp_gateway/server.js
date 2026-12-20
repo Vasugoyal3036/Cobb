@@ -30,7 +30,8 @@ let watchdogTimer = null;
 let consecutiveWatchdogFailures = 0;
 
 // --- OWNER PHONES & DEDICATED BRANCH GROUP CONFIGURATION ---
-const DEFAULT_OWNER_PHONES = ['9138122820', '8708788707', '9034522000', '9466422821'];
+const IS_LITE_EDITION = String(process.env.APP_EDITION || '').trim().toLowerCase() === 'whatsapp_lite';
+const DEFAULT_OWNER_PHONES = IS_LITE_EDITION ? [] : ['9138122820', '8708788707', '9034522000', '9466422821'];
 
 function isDirectChatJid(target) {
     return typeof target === 'string' && /(@g\.us|@c\.us|@lid)$/i.test(target.trim());
@@ -1809,24 +1810,42 @@ app.post('/send', async (req, res) => {
 // --- REVIEW BOT MANAGEMENT & DISPATCH ENDPOINTS ---
 app.get('/api/reviews/bot-status', (req, res) => {
     const sessions = loadReviewSessions();
-    const sessionList = Object.values(sessions);
-    const activeSessions = sessionList.filter(s => {
-        const age = Date.now() - (s.updatedAt || s.createdAt || 0);
-        return age < 48 * 60 * 60 * 1000;
-    });
+    const now = Date.now();
+    const TTL_48H = 48 * 60 * 60 * 1000;
+    const sessionList = Object.values(sessions).map(s => {
+        const ts = s.updatedAt || s.createdAt || 0;
+        const isExpired = s.step !== 'completed' && (now - ts) >= TTL_48H;
+        return {
+            phone: String(s.phone || '').trim(),
+            customerName: String(s.customerName || 'Valued Customer').trim(),
+            billNo: String(s.billNo || '').trim(),
+            step: s.step || 'waiting_rating',
+            rating: s.rating ?? null,
+            createdAt: s.createdAt || ts || null,
+            updatedAt: s.updatedAt || ts || null,
+            remindedAt: s.remindedAt || null,
+            expired: isExpired
+        };
+    }).sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+
+    const activeSessions = sessionList.filter(s => !s.expired || s.step === 'completed');
     const waitingRating = activeSessions.filter(s => s.step === 'waiting_rating');
     const waitingGrievance = activeSessions.filter(s => s.step === 'waiting_grievance_detail');
-    const completed = activeSessions.filter(s => s.step === 'completed');
+    const completed = sessionList.filter(s => s.step === 'completed');
+    const expired = sessionList.filter(s => s.expired);
 
     res.json({
         success: true,
         botActive: isClientReady,
         googleReviewUrl: GOOGLE_REVIEW_LINK,
         totalSessions: activeSessions.length,
+        allSessionsCount: sessionList.length,
         waitingRatingCount: waitingRating.length,
         waitingGrievanceCount: waitingGrievance.length,
         completedCount: completed.length,
-        recentSessions: activeSessions.slice(-25).reverse()
+        expiredCount: expired.length,
+        recentSessions: activeSessions.slice(0, 25),
+        allSessions: sessionList.slice(0, 400)
     });
 });
 
