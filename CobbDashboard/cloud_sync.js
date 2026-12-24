@@ -449,16 +449,28 @@ async function syncEndpointList(items, tierName = 'Sync') {
                 let payload = Array.isArray(rawData) ? { items: rawData } : { ...rawData };
                 if (docName === 'store_config' && payload.config && typeof payload.config === 'object') {
                     payload = { ...payload.config, ...payload };
-                    if (cachedCloudStoreProfile?.ownerGroupId && !payload.storeProfile?.ownerGroupId) {
+                    const hasLocalGroup = typeof payload.storeProfile?.ownerGroupId === 'string' && payload.storeProfile.ownerGroupId.trim().endsWith('@g.us');
+                    const fallbackGroupId = (
+                        (typeof cachedCloudStoreProfile?.ownerGroupId === 'string' && cachedCloudStoreProfile.ownerGroupId.trim()) ||
+                        (process.env.OWNER_WHATSAPP_GROUP_ID || '').trim()
+                    );
+                    const fallbackGroupName = (
+                        (typeof cachedCloudStoreProfile?.ownerGroupName === 'string' && cachedCloudStoreProfile.ownerGroupName.trim()) ||
+                        (process.env.OWNER_WHATSAPP_GROUP_NAME || '').trim()
+                    );
+                    const explicitlyCleared = Object.prototype.hasOwnProperty.call(payload.storeProfile || {}, 'ownerGroupId') &&
+                        payload.storeProfile.ownerGroupId === '' &&
+                        (!cachedCloudStoreProfile || !cachedCloudStoreProfile.ownerGroupId);
+                    if (!hasLocalGroup && !explicitlyCleared && fallbackGroupId.endsWith('@g.us')) {
                         payload.storeProfile = {
                             ...(payload.storeProfile || {}),
-                            ownerGroupId: cachedCloudStoreProfile.ownerGroupId,
-                            ...(cachedCloudStoreProfile.ownerGroupName ? { ownerGroupName: cachedCloudStoreProfile.ownerGroupName } : {})
+                            ownerGroupId: fallbackGroupId,
+                            ...(fallbackGroupName ? { ownerGroupName: fallbackGroupName } : {})
                         };
                         payload.config.storeProfile = {
                             ...(payload.config.storeProfile || {}),
-                            ownerGroupId: cachedCloudStoreProfile.ownerGroupId,
-                            ...(cachedCloudStoreProfile.ownerGroupName ? { ownerGroupName: cachedCloudStoreProfile.ownerGroupName } : {})
+                            ownerGroupId: fallbackGroupId,
+                            ...(fallbackGroupName ? { ownerGroupName: fallbackGroupName } : {})
                         };
                     }
                 }
@@ -502,7 +514,7 @@ async function syncEndpointList(items, tierName = 'Sync') {
                     return;
                 }
 
-                const replaceCleanDocs = new Set(['sales_overview', 'sales_live', 'reports_eod-summary', 'eod_summary', 'store_config']);
+                const replaceCleanDocs = new Set(['sales_overview', 'sales_live', 'reports_eod-summary', 'eod_summary']);
                 await writeStoreDataDoc(docName, payload, !replaceCleanDocs.has(docName));
                 lastPayloadHash.set(docName, hash);
 
@@ -1406,17 +1418,31 @@ function listenForStoreConfigChanges() {
             }
 
             if (cloudData.storeProfile && typeof cloudData.storeProfile === 'object') {
-                cachedCloudStoreProfile = { ...cloudData.storeProfile };
                 const cp = cloudData.storeProfile;
                 const lp = localConfig.storeProfile || {};
+                const hasCloudGroupIdKey = Object.prototype.hasOwnProperty.call(cp, 'ownerGroupId');
+                const hasCloudGroupNameKey = Object.prototype.hasOwnProperty.call(cp, 'ownerGroupName');
+                const mergedGroupId = hasCloudGroupIdKey ? (cp.ownerGroupId || '') : (lp.ownerGroupId || '');
+                const mergedGroupName = hasCloudGroupNameKey ? (cp.ownerGroupName || '') : (lp.ownerGroupName || '');
+                cachedCloudStoreProfile = {
+                    ...(cachedCloudStoreProfile || {}),
+                    ...cp,
+                    ...(hasCloudGroupIdKey ? {} : (cachedCloudStoreProfile?.ownerGroupId ? { ownerGroupId: cachedCloudStoreProfile.ownerGroupId } : {})),
+                    ...(hasCloudGroupNameKey ? {} : (cachedCloudStoreProfile?.ownerGroupName ? { ownerGroupName: cachedCloudStoreProfile.ownerGroupName } : {}))
+                };
                 if (
                     cp.storeName !== lp.storeName ||
                     cp.branch !== lp.branch ||
-                    (cp.ownerGroupId || '') !== (lp.ownerGroupId || '') ||
-                    (cp.ownerGroupName || '') !== (lp.ownerGroupName || '') ||
+                    (hasCloudGroupIdKey && (cp.ownerGroupId || '') !== (lp.ownerGroupId || '')) ||
+                    (hasCloudGroupNameKey && (cp.ownerGroupName || '') !== (lp.ownerGroupName || '')) ||
                     JSON.stringify(cp.ownerPhones) !== JSON.stringify(lp.ownerPhones)
                 ) {
-                    localConfig.storeProfile = { ...lp, ...cp };
+                    localConfig.storeProfile = {
+                        ...lp,
+                        ...cp,
+                        ownerGroupId: mergedGroupId,
+                        ownerGroupName: mergedGroupName
+                    };
                     hasChanges = true;
                 }
             }
@@ -1876,7 +1902,12 @@ function startSyncAgent() {
         // 1. Check if the PC physically booted up recently before dispatching alert
         checkAndDispatchPcBootAlert();
 
-        // 2. Fast staggered baseline sync (Operational at +1s, Standard at +4s, Deep Analytics at +10s)
+        // 2. Attach real-time config listeners BEFORE baseline sync so cloud ownerGroupId is never overwritten
+        listenForStaffConfigChanges();
+        listenForStoreConfigChanges();
+        listenForWhatsAppOutbox();
+
+        // 3. Fast staggered baseline sync (Operational at +1s, Standard at +4s, Deep Analytics at +10s)
         setTimeout(() => {
             syncEndpointList(operationalEndpoints, 'Operational Tier').catch(err => {
                 console.warn('[SYNC AGENT] Initial operational sync notice:', err.message);
@@ -1893,14 +1924,11 @@ function startSyncAgent() {
             });
         }, 10000);
 
-        // 3. Start balanced tiered intervals & remote test listeners
+        // 4. Start balanced tiered intervals & remote test listeners
         checkAndDispatchCheckoutAlerts();
         checkAndDispatchCancelledBillAlerts();
         listenForTestAlertsAndDispatchFcm();
-        listenForStaffConfigChanges();
-        listenForStoreConfigChanges();
         listenForForceSyncTriggers();
-        listenForWhatsAppOutbox();
         const isClosedNight = (closeHour = 23, openHour = 8) => {
             const h = new Date().getHours();
             return h >= closeHour || h < openHour;

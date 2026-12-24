@@ -61,10 +61,10 @@ function readStoreOwnerConfig() {
                     if (clean.length === 10) phones.add(clean);
                 });
             }
-            if (typeof sp.ownerGroupId === 'string') {
+            if (typeof sp.ownerGroupId === 'string' && sp.ownerGroupId.trim()) {
                 ownerGroupId = sp.ownerGroupId.trim();
             }
-            if (typeof sp.ownerGroupName === 'string') {
+            if (typeof sp.ownerGroupName === 'string' && sp.ownerGroupName.trim()) {
                 ownerGroupName = sp.ownerGroupName.trim();
             }
             if (typeof sp.storeName === 'string' && sp.storeName.trim()) {

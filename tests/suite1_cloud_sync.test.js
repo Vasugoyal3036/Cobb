@@ -227,6 +227,12 @@ describe('Suite 1: Cloud Sync & Data Integrity Testing', () => {
             assert.match(serverSrc, /\/api\/gateway\/restart/);
             assert.match(gwSrc, /if\s*\(targetGroup\)\s*\{[\s\S]*?dispatchMessage\(targetGroup/);
             assert.match(cfgMgrSrc, /\.\.\.\(existing\.storeProfile\s*\|\|\s*\{\}\)/);
+            // store_config must merge instead of full-replacing so cloud-set ownerGroupId/ownerGroupName are not wiped
+            const replaceMatch = syncSrc.match(/const replaceCleanDocs = new Set\(\[([\s\S]*?)\]\);/);
+            assert.ok(replaceMatch && !replaceMatch[1].includes("'store_config'"), 'store_config must not be in replaceCleanDocs');
+            assert.match(syncSrc, /process\.env\.OWNER_WHATSAPP_GROUP_ID/);
+            assert.match(syncSrc, /hasCloudGroupIdKey/);
+            assert.match(gwSrc, /typeof sp\.ownerGroupId === 'string' && sp\.ownerGroupId\.trim\(\)/);
         });
     });
 });
