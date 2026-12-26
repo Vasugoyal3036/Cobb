@@ -372,28 +372,37 @@ export default function ReportDefectModal({
     try {
       let createdDamage = null;
 
-      // 1. Try local Express API
+      // 1. Try local Express API (skip on hosted Firebase Phone Link where /api/* rewrites to index.html)
+      const isHostedPhoneLink = typeof window !== 'undefined' && (
+        window.location.hostname.endsWith('.web.app') ||
+        window.location.hostname.endsWith('.firebaseapp.com')
+      );
+
       try {
+        if (isHostedPhoneLink) {
+          throw new Error('Hosted Phone Link: using direct Firestore save');
+        }
         const res = await axios.post(`${API_BASE}/api/damages/report`, payload, {
           headers: { 'x-user-role': userRole || 'staff' }
         });
-        if (res.data?.success) {
-          createdDamage = res.data.damage;
-          // Background sync to Firestore for Phone Link
-          if (db) {
-            try {
-              const docRef = doc(db, 'stores', targetStoreId, 'data', 'damage_records');
-              getDoc(docRef).then(snap => {
-                const curList = snap.exists() ? (snap.data().damages || []) : [];
-                const updated = [createdDamage, ...curList.filter(d => d.id !== createdDamage.id)];
-                setDoc(docRef, {
-                  damages: updated.slice(-500),
-                  quarantinedCount: updated.filter(d => d.status === 'quarantine').length,
-                  lastUpdated: new Date().toISOString()
-                }, { merge: true }).catch(() => {});
-              }).catch(() => {});
-            } catch (e) {}
-          }
+        if (!res.data || typeof res.data !== 'object' || res.data.success !== true || !res.data.damage) {
+          throw new Error('Invalid API response for damage report');
+        }
+        createdDamage = res.data.damage;
+        // Background sync to Firestore for Phone Link
+        if (db) {
+          try {
+            const docRef = doc(db, 'stores', targetStoreId, 'data', 'damage_records');
+            getDoc(docRef).then(snap => {
+              const curList = snap.exists() ? (snap.data().damages || []) : [];
+              const updated = [createdDamage, ...curList.filter(d => d.id !== createdDamage.id)];
+              setDoc(docRef, {
+                damages: updated.slice(-500),
+                quarantinedCount: updated.filter(d => d.status === 'quarantine').length,
+                lastUpdated: new Date().toISOString()
+              }, { merge: true }).catch(() => {});
+            }).catch(() => {});
+          } catch (e) {}
         }
       } catch (apiErr) {
         if (apiErr.response?.status === 409) {
@@ -402,7 +411,7 @@ export default function ReportDefectModal({
           return;
         }
 
-        // 2. Fallback to Cloud Firestore for Phone Link offline
+        // 2. Fallback to Cloud Firestore for Phone Link offline / hosted web
         if (db) {
           const docRef = doc(db, 'stores', targetStoreId, 'data', 'damage_records');
           const snap = await getDoc(docRef);
@@ -435,11 +444,11 @@ export default function ReportDefectModal({
         }
       }
 
-      const finalRecord = createdDamage || {
-        ...payload,
-        status: 'quarantine',
-        reportedAt: new Date().toISOString()
-      };
+      if (!createdDamage) {
+        throw new Error('Could not save defect report to server or cloud.');
+      }
+
+      const finalRecord = createdDamage;
 
       setSuccessMsg(`Garment #${payload.articleNo} (${payload.size}) QUARANTINED!`);
       setQuarantinedItem(finalRecord);

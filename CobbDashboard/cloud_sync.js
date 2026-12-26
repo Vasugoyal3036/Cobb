@@ -378,7 +378,7 @@ const standardEndpoints = [
     "/api/customers/vip",
     { url: "/api/loyalty/leaderboard", docName: "loyalty_leaderboard" },
     { url: "/api/customers/vip-history", docName: "customers_vip_history" },
-    { url: "/api/damages", docName: "damage_records" },
+    { url: "/api/damages?sync=true", docName: "damage_records" },
     { url: "/api/pending-tags", docName: "pending-tags", aliasDocs: ["pending_tags"] },
     "/api/pending-tags/combos",
     "/api/reconciliation/denomination-history",
