@@ -500,21 +500,32 @@ async function syncEndpointList(items, tierName = 'Sync') {
                     syncTelemetry.lastSyncError = null;
                 }
 
-                if (docName === 'inventory' && Array.isArray(payload.items) && payload.items.length > 3500) {
-                    const part1 = payload.items.slice(0, 3500);
-                    const part2 = payload.items.slice(3500);
-                    await writeStoreDataDoc("inventory", {
-                        items: part1,
-                        totalStoreStockCount: payload.items.length,
-                        lastUpdated: FieldValue.serverTimestamp()
-                    }, true);
-                    await writeStoreDataDoc("inventory_master", {
-                        items: part2,
-                        totalStoreStockCount: payload.items.length,
-                        lastUpdated: FieldValue.serverTimestamp()
-                    }, true);
-                    lastPayloadHash.set(docName, hash);
-                    return;
+                if (docName === 'inventory' && Array.isArray(payload.items)) {
+                    const compactItems = payload.items.map((item) => {
+                        if (!item || typeof item !== 'object') return item;
+                        const cleaned = { ...item };
+                        for (const k of ['Fit', 'Wash', 'Fabric', 'Pattern']) {
+                            if (!cleaned[k]) delete cleaned[k];
+                        }
+                        return cleaned;
+                    });
+                    if (compactItems.length > 2500) {
+                        const part1 = compactItems.slice(0, 2500);
+                        const part2 = compactItems.slice(2500);
+                        await writeStoreDataDoc("inventory", {
+                            items: part1,
+                            totalStoreStockCount: compactItems.length,
+                            lastUpdated: FieldValue.serverTimestamp()
+                        }, true);
+                        await writeStoreDataDoc("inventory_master", {
+                            items: part2,
+                            totalStoreStockCount: compactItems.length,
+                            lastUpdated: FieldValue.serverTimestamp()
+                        }, true);
+                        lastPayloadHash.set(docName, hash);
+                        return;
+                    }
+                    payload.items = compactItems;
                 }
 
                 const replaceCleanDocs = new Set(['sales_overview', 'sales_live', 'reports_eod-summary', 'eod_summary']);

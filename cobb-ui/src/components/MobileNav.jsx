@@ -70,6 +70,13 @@ export default function MobileNav({
       onClick: () => setActiveTab('owner_hub')
     },
     {
+      id: 'stock_explorer',
+      label: 'Stock Query',
+      icon: Sparkles,
+      color: 'teal',
+      onClick: () => setActiveTab('stock_explorer')
+    },
+    {
       id: 'stock_checker',
       label: 'Stock Check',
       icon: Smartphone,

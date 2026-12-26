@@ -99,6 +99,9 @@ app.use('/api/damages', damagesRouter);
 const rackAuditRouter = require('./routes/rack_audit');
 app.use('/api/inventory/rack-audit', rackAuditRouter);
 
+const stockExplorerRouter = require('./routes/stock_explorer');
+app.use('/api/inventory', stockExplorerRouter);
+
 const GlobalNodeCache = require('node-cache');
 const globalApiCache = new GlobalNodeCache({ stdTTL: 180 }); // Default fallback
 app.locals.globalApiCache = globalApiCache;
@@ -1880,7 +1883,11 @@ app.get('/api/inventory', async (req, res) => {
                 ISNULL(s.para2_name, 'Standard') as Size,
                 ISNULL(s.para2_order, 99) as sizeOrder,
                 ISNULL(s.mrp, 0) as MRP,
-                p.quantity_in_stock as CurrentStock
+                p.quantity_in_stock as CurrentStock,
+                NULLIF(NULLIF(RTRIM(ISNULL(s.ATTR2_KEY_NAME, '')), ''), 'NA') as Fit,
+                NULLIF(NULLIF(RTRIM(ISNULL(s.ATTR4_KEY_NAME, '')), ''), 'NA') as Wash,
+                NULLIF(NULLIF(RTRIM(ISNULL(s.ATTR5_KEY_NAME, '')), ''), 'NA') as Fabric,
+                NULLIF(NULLIF(RTRIM(ISNULL(s.ATTR6_KEY_NAME, '')), ''), 'NA') as Pattern
             FROM PMT01106 p WITH (NOLOCK)
             INNER JOIN SKU_NAMES s WITH (NOLOCK) ON p.product_code = s.product_Code
             WHERE p.quantity_in_stock > 0

@@ -7,6 +7,7 @@ const DashboardTab = lazyWithRetry(() => import('./components/tabs/DashboardTab'
 
 // Lazy-loaded secondary tabs & heavy modals for instant startup & lightweight bundle
 const InventoryTab = lazyWithRetry(() => import('./components/tabs/InventoryTab'));
+const StockExplorerTab = lazyWithRetry(() => import('./components/tabs/StockExplorerTab'));
 const CustomerInsightsTab = lazyWithRetry(() => import('./components/tabs/CustomerInsightsTab'));
 const LiveBillsTab = lazyWithRetry(() => import('./components/tabs/LiveBillsTab'));
 const AutomationEngineTab = lazyWithRetry(() => import('./components/tabs/AutomationEngineTab'));
@@ -2830,6 +2831,16 @@ export default function App() {
             {/* 4. DEAD STOCK WITH AI OUTFIT MATCHER */}
             {['deadstock', 'inventory'].includes(activeTab) && (
               <InventoryTab {...appState} />
+            )}
+
+            {/* 4B. STOCK EXPLORER (NATURAL-LANGUAGE QUERY RUNNER) */}
+            {activeTab === 'stock_explorer' && (
+              <StockExplorerTab
+                API_BASE={API_BASE}
+                activeStore={activeStore}
+                inventory={inventory}
+                darkMode={darkMode}
+              />
             )}
 
             {/* WAREHOUSE REORDER */}

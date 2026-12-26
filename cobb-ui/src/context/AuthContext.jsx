@@ -49,7 +49,7 @@ export const ROLE_PERMISSIONS = {
   manager: [
     'copilot','dashboard','owner_hub','analytics','monthly','live',
     'staff_leaderboard','pocket_khata','denomination','pending_tags','hold_desk','returns',
-    'alterations','topmovers','sizematrix','transit','ibt','deadstock','reorder',
+    'alterations','topmovers','sizematrix','transit','ibt','stock_explorer','deadstock','reorder',
     'smart_bundles','loyalty','ratings','whatsapp_inbox','vip','dormant','wardrobe','retention'
   ],
   cashier: ['live','denomination','pending_tags','returns','alterations','hold_desk','deadstock'],
