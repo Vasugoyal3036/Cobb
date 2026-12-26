@@ -1,6 +1,7 @@
 const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const UI_DIR = path.join(ROOT_DIR, 'cobb-ui');
@@ -42,6 +43,43 @@ function isElectronRunning() {
     return out.toLowerCase().includes('ors.exe');
   } catch {
     return false;
+  }
+}
+
+function isSourceElectronRunning() {
+  if (process.platform !== 'win32') return false;
+  try {
+    const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq electron.exe', '/FO', 'CSV', '/NH'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000,
+    });
+    return out.toLowerCase().includes('electron.exe');
+  } catch {
+    return false;
+  }
+}
+
+function relaunchSourceElectron() {
+  if (process.platform !== 'win32') return;
+  const electronExe = path.join(UI_DIR, 'node_modules', 'electron', 'dist', 'electron.exe');
+  if (!fs.existsSync(electronExe)) return;
+  try {
+    try {
+      execFileSync('taskkill', ['/F', '/IM', 'electron.exe'], { windowsHide: true, timeout: 5000 });
+    } catch (_) {}
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.ELECTRON_RUN_AS_NODE;
+    const child = spawn(electronExe, ['.'], {
+      cwd: UI_DIR,
+      detached: true,
+      stdio: 'ignore',
+      env: cleanEnv,
+    });
+    child.unref();
+    console.log('[AUTO-UPDATER] Relaunched source Electron desktop window with fresh build.');
+  } catch (err) {
+    console.warn('[AUTO-UPDATER] Could not relaunch source Electron:', err.message);
   }
 }
 
@@ -144,7 +182,8 @@ async function checkAndApplyUpdates(options = {}) {
     }
 
     if (uiChanged) {
-      const wasRunning = isElectronRunning();
+      const wasInstalledRunning = isElectronRunning();
+      const wasSourceRunning = isSourceElectronRunning();
       const electronExeCandidates = [
         path.join(process.env.LOCALAPPDATA || '', 'Programs', 'cobb-ui', 'ORS.exe'),
         path.join(UI_DIR, 'release', 'win-unpacked', 'Goyal - House Of Fashion.exe'),
@@ -152,10 +191,22 @@ async function checkAndApplyUpdates(options = {}) {
       const hasElectronInstalled = electronExeCandidates.some((p) => p && fs.existsSync(p));
       console.log('[AUTO-UPDATER] Rebuilding frontend UI bundle (cobb-ui/dist)...');
       runShellCmd('npm run build', UI_DIR, 180000);
-      if (hasElectronInstalled && wasRunning) {
+      if (hasElectronInstalled && wasInstalledRunning) {
         console.log('[AUTO-UPDATER] Repacking & relaunching Electron desktop app...');
         runShellCmd('npm run repack', UI_DIR, 180000);
         relaunchElectronIfInstalled();
+      } else if (wasSourceRunning) {
+        relaunchSourceElectron();
+      }
+
+      if (String(process.env.AUTO_DEPLOY_HOSTING || '').toLowerCase() === 'true') {
+        try {
+          console.log('[AUTO-UPDATER] Auto-deploying Phone Link (cobb-store, cobb-nigdhu, cobb-hq)...');
+          runShellCmd('npm run deploy:hosting', UI_DIR, 180000);
+          console.log('[AUTO-UPDATER] Phone Link Firebase Hosting deploy complete.');
+        } catch (deployErr) {
+          console.warn('[AUTO-UPDATER] Phone Link auto-deploy warning:', deployErr.message);
+        }
       }
     }
 
