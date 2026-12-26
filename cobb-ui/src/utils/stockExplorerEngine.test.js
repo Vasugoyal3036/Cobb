@@ -3,7 +3,10 @@ import {
   parseStockQuery,
   runStockQuery,
   getCascadingDropdownFacets,
-  buildQueryFromDropdownFilters
+  buildQueryFromDropdownFilters,
+  buildSizeMatrixColumns,
+  buildFlatBarcodeRows,
+  serializeDelimitedTable
 } from './stockExplorerEngine';
 
 const SAMPLE_INVENTORY = [
@@ -116,5 +119,18 @@ describe('stockExplorerEngine', () => {
     const parsed = parseStockQuery('30 X 30 COTTON');
     expect(parsed.sizes).toEqual([]);
     expect(parsed.fabricsPatterns).toContain('COTTON');
+  });
+
+  it('builds size-matrix columns, flat barcode rows, and CSV output accurately', () => {
+    const res = runStockQuery(SAMPLE_INVENTORY, 'jeans');
+    const cols = buildSizeMatrixColumns(res.articles);
+    expect(cols.map(c => `${c.size}:${c.total}`)).toEqual(['30:2', '32:3', '34:1']);
+
+    const flat = buildFlatBarcodeRows(res.articles, 'STORE_NIGDHU_002', { STORE_NIGDHU_002: 'Cobb Nigdhu' });
+    expect(flat.length).toBe(3);
+    expect(flat[0].storeName).toBe('Cobb Nigdhu');
+
+    const csv = serializeDelimitedTable(['Article', 'MRP'], [['FJME15518', 4599]]);
+    expect(csv).toBe('Article,MRP\nFJME15518,4599');
   });
 });

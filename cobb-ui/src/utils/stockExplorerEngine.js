@@ -641,3 +641,66 @@ export function buildQueryFromDropdownFilters(selectedFilters = {}) {
   if (selectedFilters.mrpStock) parts.push(selectedFilters.mrpStock);
   return parts.join(' ').trim();
 }
+
+/**
+ * Derive ordered size columns across matched articles for the Size-Matrix Table view.
+ */
+export function buildSizeMatrixColumns(articles = []) {
+  const colMap = new Map();
+  for (const art of articles) {
+    for (const sz of (art.sizes || [])) {
+      if (!colMap.has(sz.size)) {
+        colMap.set(sz.size, { size: sz.size, sizeOrder: sz.sizeOrder ?? 99, total: 0 });
+      }
+      colMap.get(sz.size).total += sz.stock || 0;
+    }
+  }
+  return Array.from(colMap.values()).sort(
+    (a, b) => a.sizeOrder - b.sizeOrder || a.size.localeCompare(b.size, undefined, { numeric: true })
+  );
+}
+
+/**
+ * Flatten matched articles into individual SKU / Barcode table rows.
+ */
+export function buildFlatBarcodeRows(articles = [], defaultStoreId = '', storeLabels = {}) {
+  const rows = [];
+  for (const art of articles) {
+    for (const bc of (art.barcodes || [])) {
+      const sid = bc.storeId || defaultStoreId;
+      rows.push({
+        sku: bc.sku || '-',
+        articleNo: art.articleNo || '-',
+        itemName: art.itemName || 'Apparel',
+        fit: art.fit || '',
+        color: bc.color || '',
+        size: bc.size || 'Std',
+        sizeOrder: art.sizes?.find((s) => s.size === bc.size)?.sizeOrder ?? 99,
+        fabric: art.fabric || '',
+        pattern: art.pattern || '',
+        mrp: Number(bc.mrp || art.mrp || 0),
+        storeId: sid,
+        storeName: bc.storeName || storeLabels[sid] || sid || 'Store',
+        stock: Number(bc.stock || 0)
+      });
+    }
+  }
+  return rows;
+}
+
+function escapeCsvCell(val) {
+  const s = String(val ?? '');
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function serializeDelimitedTable(headers = [], rows = [], delimiter = ',') {
+  const formatCell = delimiter === '\t'
+    ? (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ')
+    : escapeCsvCell;
+  const headerLine = headers.map(formatCell).join(delimiter);
+  const bodyLines = rows.map((row) => row.map(formatCell).join(delimiter));
+  return [headerLine, ...bodyLines].join('\n');
+}

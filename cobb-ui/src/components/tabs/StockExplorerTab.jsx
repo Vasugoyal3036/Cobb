@@ -14,13 +14,22 @@ import {
   Filter,
   Layers,
   AlertCircle,
-  RotateCcw
+  RotateCcw,
+  Table2,
+  LayoutGrid,
+  Download,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown
 } from 'lucide-react';
 import {
   runStockQuery,
   normalizeExplorerItem,
   getCascadingDropdownFacets,
-  buildQueryFromDropdownFilters
+  buildQueryFromDropdownFilters,
+  buildSizeMatrixColumns,
+  buildFlatBarcodeRows,
+  serializeDelimitedTable
 } from '../../utils/stockExplorerEngine';
 import SearchableFilterDropdown from '../SearchableFilterDropdown';
 import { resolveStoreDocId } from '../../utils/storeTarget';
@@ -42,7 +51,8 @@ const QUICK_EXAMPLES = [
   'single piece blazers'
 ];
 
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 50;
+const textCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const EMPTY_DROPDOWN_FILTERS = {
   category: '',
   fit: '',
@@ -105,6 +115,10 @@ export default function StockExplorerTab({
   const [selectedSizeFilter, setSelectedSizeFilter] = useState('');
   const [expandedArticles, setExpandedArticles] = useState(() => new Set());
   const [copiedSku, setCopiedSku] = useState('');
+  const [copiedTable, setCopiedTable] = useState(false);
+  const [viewMode, setViewMode] = useState('matrix'); // 'matrix' | 'barcodes' | 'cards'
+  const [matrixSort, setMatrixSort] = useState({ key: 'totalStock', dir: 'desc' });
+  const [barcodeSort, setBarcodeSort] = useState({ key: 'articleNo', dir: 'asc' });
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   const [storeInventories, setStoreInventories] = useState(() => ({
@@ -259,6 +273,150 @@ export default function StockExplorerTab({
   const totalCombinedPieces = storeScope === 'both' && otherResult
     ? activeResult.totalPieces + otherResult.totalPieces
     : activeResult.totalPieces;
+
+  const matrixSizeCols = useMemo(() => buildSizeMatrixColumns(displayArticles), [displayArticles]);
+
+  const sortedMatrixArticles = useMemo(() => {
+    const list = [...displayArticles];
+    const factor = matrixSort.dir === 'asc' ? 1 : -1;
+    const key = matrixSort.key;
+    list.sort((a, b) => {
+      if (key.startsWith('size:')) {
+        const targetSz = key.slice(5);
+        const av = a.sizes.find((s) => s.size === targetSz)?.stock || 0;
+        const bv = b.sizes.find((s) => s.size === targetSz)?.stock || 0;
+        return factor * (av - bv);
+      }
+      if (key === 'mrp' || key === 'totalStock') {
+        return factor * ((Number(a[key]) || 0) - (Number(b[key]) || 0));
+      }
+      if (key === 'nigdhu') {
+        const av = a.storeBreakdown?.STORE_NIGDHU_002?.totalStock || 0;
+        const bv = b.storeBreakdown?.STORE_NIGDHU_002?.totalStock || 0;
+        return factor * (av - bv);
+      }
+      if (key === 'pundri') {
+        const av = a.storeBreakdown?.DEMO_STORE_001?.totalStock || 0;
+        const bv = b.storeBreakdown?.DEMO_STORE_001?.totalStock || 0;
+        return factor * (av - bv);
+      }
+      if (key === 'colors') {
+        return factor * textCollator.compare((a.colors || []).join(', '), (b.colors || []).join(', '));
+      }
+      if (key === 'fabric') {
+        const af = [a.fabric, a.pattern].filter(Boolean).join(' ');
+        const bf = [b.fabric, b.pattern].filter(Boolean).join(' ');
+        return factor * textCollator.compare(af, bf);
+      }
+      return factor * textCollator.compare(String(a[key] || ''), String(b[key] || ''));
+    });
+    return list;
+  }, [displayArticles, matrixSort]);
+
+  const flatBarcodeRows = useMemo(
+    () => buildFlatBarcodeRows(displayArticles, activeStoreId, STORE_LABELS),
+    [displayArticles, activeStoreId]
+  );
+
+  const sortedBarcodeRows = useMemo(() => {
+    const list = [...flatBarcodeRows];
+    const factor = barcodeSort.dir === 'asc' ? 1 : -1;
+    const key = barcodeSort.key;
+    list.sort((a, b) => {
+      if (key === 'mrp' || key === 'stock') {
+        return factor * (a[key] - b[key]);
+      }
+      if (key === 'size') {
+        return factor * ((a.sizeOrder - b.sizeOrder) || textCollator.compare(a.size, b.size));
+      }
+      return factor * textCollator.compare(String(a[key] || ''), String(b[key] || ''));
+    });
+    return list;
+  }, [flatBarcodeRows, barcodeSort]);
+
+  const toggleMatrixSort = (key) => {
+    setMatrixSort((prev) => ({
+      key,
+      dir: prev.key === key && prev.dir === 'asc' ? 'desc' : (prev.key === key ? 'asc' : (key === 'totalStock' || key === 'mrp' || key === 'nigdhu' || key === 'pundri' || key.startsWith('size:') ? 'desc' : 'asc'))
+    }));
+  };
+
+  const toggleBarcodeSort = (key) => {
+    setBarcodeSort((prev) => ({
+      key,
+      dir: prev.key === key && prev.dir === 'asc' ? 'desc' : (prev.key === key ? 'asc' : (key === 'stock' || key === 'mrp' ? 'desc' : 'asc'))
+    }));
+  };
+
+  const getExportTableData = () => {
+    if (viewMode === 'barcodes') {
+      const headers = ['Barcode / SKU', 'Article No', 'Item', 'Fit', 'Color', 'Size', 'Fabric / Pattern', 'MRP', ...(storeScope === 'both' ? ['Store'] : []), 'Qty'];
+      const rows = sortedBarcodeRows.map((r) => [
+        r.sku,
+        r.articleNo,
+        r.itemName,
+        r.fit || '-',
+        r.color,
+        r.size,
+        [r.fabric, r.pattern].filter(Boolean).join(' / ') || '-',
+        r.mrp,
+        ...(storeScope === 'both' ? [r.storeName] : []),
+        r.stock
+      ]);
+      return { headers, rows };
+    }
+    const sizeHeaders = matrixSizeCols.map((c) => c.size);
+    const headers = [
+      'Article No',
+      'Item / Category',
+      'Fit',
+      'Color',
+      'Fabric / Pattern',
+      'MRP',
+      ...sizeHeaders,
+      ...(storeScope === 'both' ? ['Nigdhu', 'Pundri'] : []),
+      'Total'
+    ];
+    const rows = sortedMatrixArticles.map((art) => {
+      const sizeMap = new Map(art.sizes.map((s) => [s.size, s.stock]));
+      return [
+        art.articleNo,
+        art.itemName,
+        art.fit || '-',
+        (art.colors || []).join(', '),
+        [art.fabric, art.pattern].filter(Boolean).join(' / ') || '-',
+        art.mrp,
+        ...sizeHeaders.map((sz) => sizeMap.get(sz) || 0),
+        ...(storeScope === 'both'
+          ? [art.storeBreakdown?.STORE_NIGDHU_002?.totalStock || 0, art.storeBreakdown?.DEMO_STORE_001?.totalStock || 0]
+          : []),
+        art.totalStock
+      ];
+    });
+    return { headers, rows };
+  };
+
+  const handleExportCsv = () => {
+    const { headers, rows } = getExportTableData();
+    const csv = serializeDelimitedTable(headers, rows, ',');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cobb-stock-${viewMode}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCopyTable = async () => {
+    const { headers, rows } = getExportTableData();
+    const tsv = serializeDelimitedTable(headers, rows, '\t');
+    try {
+      await navigator.clipboard.writeText(tsv);
+      setCopiedTable(true);
+      setTimeout(() => setCopiedTable(false), 1800);
+    } catch (_) {}
+  };
 
   const hasFitData = useMemo(() => activeItems.some((it) => Boolean(it.fit)), [activeItems]);
 
@@ -710,7 +868,7 @@ export default function StockExplorerTab({
         )}
       </div>
 
-      {/* Matched Articles Grid */}
+      {/* Results View Bar & Content */}
       {displayArticles.length === 0 ? (
         <div className={`p-10 rounded-3xl border border-dashed text-center ${cardSurface}`}>
           <Package className="w-10 h-10 text-slate-500 mx-auto mb-2" />
@@ -720,155 +878,653 @@ export default function StockExplorerTab({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {displayArticles.slice(0, visibleCount).map((art) => {
-            const artKey = `${art.articleNo}:${art.itemName}`;
-            const isExpanded = expandedArticles.has(artKey);
+        <div className="space-y-3">
+          {/* View Mode Switcher + Export Controls */}
+          <div className={`p-3 rounded-2xl border flex flex-wrap items-center justify-between gap-2.5 ${cardSurface}`}>
+            <div role="group" aria-label="Results display format" className={`inline-flex p-1 rounded-xl border ${darkMode ? 'bg-slate-900/90 border-white/10' : 'bg-slate-100 border-slate-200'}`}>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'matrix'}
+                onClick={() => { setViewMode('matrix'); setVisibleCount(PAGE_SIZE); }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                  viewMode === 'matrix'
+                    ? 'bg-teal-600 text-white shadow-sm'
+                    : (darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900')
+                }`}
+              >
+                <Table2 className="w-3.5 h-3.5" />
+                <span>Size-Matrix Table</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'barcodes'}
+                onClick={() => { setViewMode('barcodes'); setVisibleCount(PAGE_SIZE); }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                  viewMode === 'barcodes'
+                    ? 'bg-teal-600 text-white shadow-sm'
+                    : (darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900')
+                }`}
+              >
+                <Barcode className="w-3.5 h-3.5" />
+                <span>Barcode Rows ({flatBarcodeRows.length})</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'cards'}
+                onClick={() => { setViewMode('cards'); setVisibleCount(PAGE_SIZE); }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                  viewMode === 'cards'
+                    ? 'bg-teal-600 text-white shadow-sm'
+                    : (darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900')
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Cards</span>
+              </button>
+            </div>
 
-            return (
-              <div key={artKey} className={`p-4 rounded-2xl border flex flex-col gap-3 ${cardSurface}`}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono font-black text-sm text-teal-400">{art.articleNo}</span>
-                      {art.fit && (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
-                          {art.fit}
-                        </span>
-                      )}
-                      {art.fabric && (
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${darkMode ? 'bg-white/[0.04] border-white/10 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-700'}`}>
-                          {art.fabric}
-                        </span>
-                      )}
-                      {art.pattern && (
-                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${darkMode ? 'bg-white/[0.04] border-white/10 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-700'}`}>
-                          {art.pattern}
-                        </span>
-                      )}
-                    </div>
-                    <div className={`text-xs font-bold mt-1 truncate ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
-                      {art.itemName} {art.colors?.length ? `• ${art.colors.join(', ')}` : ''}
-                    </div>
-                  </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyTable}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  darkMode
+                    ? 'bg-slate-900 border-white/10 text-slate-200 hover:bg-slate-800'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {copiedTable ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-teal-400" />}
+                <span>{copiedTable ? 'Copied!' : 'Copy Table'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV</span>
+              </button>
+            </div>
+          </div>
 
-                  <div className="text-right shrink-0">
-                    <div className="text-base font-black font-mono text-emerald-400">{art.totalStock} pcs</div>
-                    {art.mrp > 0 && (
-                      <div className={`text-[11px] font-mono font-bold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                        MRP ₹{art.mrp.toLocaleString('en-IN')}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Store Split Badges (when Both Stores is active) */}
-                {storeScope === 'both' && (
-                  <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
-                    <span className={`px-2 py-0.5 rounded-md border ${darkMode ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
-                      {STORE_LABELS[activeStoreId]}: {art.storeBreakdown?.[activeStoreId]?.totalStock || 0} pcs
-                    </span>
-                    <span className={`px-2 py-0.5 rounded-md border ${darkMode ? 'bg-sky-500/10 border-sky-500/25 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-800'}`}>
-                      {STORE_LABELS[otherStoreId]}: {art.storeBreakdown?.[otherStoreId]?.totalStock || 0} pcs
-                    </span>
-                  </div>
-                )}
-
-                {/* Size-by-size pills */}
-                <div className="flex flex-wrap gap-1.5">
-                  {art.sizes.map((sz) => (
-                    <span
-                      key={sz.size}
-                      className={`px-2 py-0.5 rounded-lg border text-[11px] font-mono font-bold ${
-                        darkMode ? 'bg-slate-900 border-white/10 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
-                      }`}
-                    >
-                      {sz.size}: <strong className="text-emerald-400">{sz.stock}</strong>
-                    </span>
-                  ))}
-                </div>
-
-                {/* Expandable Exact Barcode List */}
-                <div className="pt-1 border-t border-white/10">
-                  <button
-                    type="button"
-                    aria-expanded={isExpanded}
-                    onClick={() => toggleExpandArticle(artKey)}
-                    className={`w-full flex items-center justify-between text-xs font-bold py-1 cursor-pointer ${
-                      darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-700 hover:text-slate-950'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <Barcode className="w-3.5 h-3.5 text-teal-400" />
-                      <span>{isExpanded ? 'Hide' : 'Show'} Exact Barcodes ({art.barcodes.length})</span>
-                    </span>
-                    {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                  </button>
-
-                  {isExpanded && (
-                    <div className="mt-2 overflow-x-auto rounded-xl border border-white/10">
-                      <table className="w-full text-left text-[11px]">
-                        <thead>
-                          <tr className={darkMode ? 'bg-slate-900/90 text-slate-400' : 'bg-slate-100 text-slate-600'}>
-                            <th className="py-1.5 px-2.5 font-bold">Barcode / SKU</th>
-                            <th className="py-1.5 px-2 font-bold">Size</th>
-                            <th className="py-1.5 px-2 font-bold">Color</th>
-                            {storeScope === 'both' && <th className="py-1.5 px-2 font-bold">Store</th>}
-                            <th className="py-1.5 px-2 font-bold text-right">Qty</th>
-                            <th className="py-1.5 px-2 font-bold text-right">Copy</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/5">
-                          {art.barcodes.map((bc, bIdx) => (
-                            <tr key={`${bc.sku}-${bc.storeId || ''}-${bIdx}`}>
-                              <td className="py-1.5 px-2.5 font-mono font-bold text-teal-400">{bc.sku || '-'}</td>
-                              <td className="py-1.5 px-2 font-mono">{bc.size}</td>
-                              <td className="py-1.5 px-2">{bc.color}</td>
-                              {storeScope === 'both' && (
-                                <td className="py-1.5 px-2">{bc.storeName || STORE_LABELS[activeStoreId]}</td>
+          {/* 1. SIZE-MATRIX TABLE VIEW (Default) */}
+          {viewMode === 'matrix' && (
+            <div className={`rounded-3xl border overflow-hidden ${cardSurface}`}>
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="stock-matrix-caption"
+                className="overflow-x-auto max-h-[68vh] overflow-y-auto"
+              >
+                <table className="w-full text-left border-separate border-spacing-0 text-xs min-w-[780px]">
+                  <caption id="stock-matrix-caption" className="sr-only">
+                    Stock Explorer Size-Matrix Table
+                  </caption>
+                  <thead className={`sticky top-0 z-20 ${darkMode ? 'bg-[#0a101d] text-slate-300' : 'bg-slate-100 text-slate-700'}`}>
+                    <tr>
+                      {[
+                        { key: 'articleNo', label: 'Article No', sticky: true },
+                        { key: 'itemName', label: 'Item' },
+                        { key: 'fit', label: 'Fit' },
+                        { key: 'colors', label: 'Color' },
+                        { key: 'fabric', label: 'Fabric / Pattern' },
+                        { key: 'mrp', label: 'MRP', numeric: true }
+                      ].map((col) => {
+                        const isSorted = matrixSort.key === col.key;
+                        return (
+                          <th
+                            key={col.key}
+                            scope="col"
+                            {...(isSorted ? { 'aria-sort': matrixSort.dir === 'asc' ? 'ascending' : 'descending' } : {})}
+                            className={`border-b ${darkMode ? 'border-white/10' : 'border-slate-200'} ${
+                              col.sticky
+                                ? `sticky left-0 z-30 ${darkMode ? 'bg-[#0a101d]' : 'bg-slate-100'}`
+                                : ''
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              aria-description="Sortable"
+                              onClick={() => toggleMatrixSort(col.key)}
+                              className={`w-full px-3 py-2.5 font-black uppercase tracking-wider text-[10.5px] flex items-center gap-1 cursor-pointer hover:text-teal-400 ${
+                                col.numeric ? 'justify-end' : 'justify-start'
+                              }`}
+                            >
+                              <span>{col.label}</span>
+                              {isSorted ? (
+                                matrixSort.dir === 'asc' ? <ArrowUp className="w-3 h-3 text-teal-400 shrink-0" aria-hidden="true" /> : <ArrowDown className="w-3 h-3 text-teal-400 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <ArrowUpDown className="w-3 h-3 opacity-35 shrink-0" aria-hidden="true" />
                               )}
-                              <td className="py-1.5 px-2 font-mono font-bold text-right text-emerald-400">{bc.stock}</td>
-                              <td className="py-1.5 px-2 text-right">
+                            </button>
+                          </th>
+                        );
+                      })}
+
+                      {matrixSizeCols.map((sc) => {
+                        const sKey = `size:${sc.size}`;
+                        const isSorted = matrixSort.key === sKey;
+                        return (
+                          <th
+                            key={sKey}
+                            scope="col"
+                            {...(isSorted ? { 'aria-sort': matrixSort.dir === 'asc' ? 'ascending' : 'descending' } : {})}
+                            className={`border-b text-center ${darkMode ? 'border-white/10' : 'border-slate-200'}`}
+                          >
+                            <button
+                              type="button"
+                              aria-description="Sortable"
+                              onClick={() => toggleMatrixSort(sKey)}
+                              className="w-full px-2 py-2.5 font-mono font-black text-[11px] flex items-center justify-center gap-0.5 cursor-pointer hover:text-teal-400"
+                            >
+                              <span>{sc.size}</span>
+                              {isSorted && (matrixSort.dir === 'asc' ? <ArrowUp className="w-2.5 h-2.5 text-teal-400" aria-hidden="true" /> : <ArrowDown className="w-2.5 h-2.5 text-teal-400" aria-hidden="true" />)}
+                            </button>
+                          </th>
+                        );
+                      })}
+
+                      {storeScope === 'both' && (
+                        <>
+                          {[
+                            { key: 'nigdhu', label: 'Nigdhu' },
+                            { key: 'pundri', label: 'Pundri' }
+                          ].map((stCol) => {
+                            const isSorted = matrixSort.key === stCol.key;
+                            return (
+                              <th
+                                key={stCol.key}
+                                scope="col"
+                                {...(isSorted ? { 'aria-sort': matrixSort.dir === 'asc' ? 'ascending' : 'descending' } : {})}
+                                className={`border-b ${darkMode ? 'border-white/10' : 'border-slate-200'}`}
+                              >
                                 <button
                                   type="button"
-                                  onClick={() => handleCopyBarcode(bc.sku)}
-                                  className="p-1 rounded hover:bg-white/10 cursor-pointer"
-                                  title="Copy barcode"
-                                  aria-label={`Copy barcode ${bc.sku}`}
+                                  aria-description="Sortable"
+                                  onClick={() => toggleMatrixSort(stCol.key)}
+                                  className="w-full px-2.5 py-2.5 font-black uppercase text-[10.5px] flex items-center justify-end gap-1 cursor-pointer hover:text-teal-400"
                                 >
-                                  {copiedSku === bc.sku ? (
-                                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                  ) : (
-                                    <Copy className="w-3.5 h-3.5 text-slate-400" />
-                                  )}
+                                  <span>{stCol.label}</span>
+                                  {isSorted ? (matrixSort.dir === 'asc' ? <ArrowUp className="w-3 h-3 text-teal-400" aria-hidden="true" /> : <ArrowDown className="w-3 h-3 text-teal-400" aria-hidden="true" />) : <ArrowUpDown className="w-3 h-3 opacity-35" aria-hidden="true" />}
                                 </button>
+                              </th>
+                            );
+                          })}
+                        </>
+                      )}
+
+                      <th
+                        scope="col"
+                        {...(matrixSort.key === 'totalStock' ? { 'aria-sort': matrixSort.dir === 'asc' ? 'ascending' : 'descending' } : {})}
+                        className={`border-b ${darkMode ? 'border-white/10' : 'border-slate-200'}`}
+                      >
+                        <button
+                          type="button"
+                          aria-description="Sortable"
+                          onClick={() => toggleMatrixSort('totalStock')}
+                          className="w-full px-3 py-2.5 font-black uppercase text-[10.5px] flex items-center justify-end gap-1 cursor-pointer hover:text-teal-400"
+                        >
+                          <span>Total</span>
+                          {matrixSort.key === 'totalStock' ? (
+                            matrixSort.dir === 'asc' ? <ArrowUp className="w-3 h-3 text-teal-400" aria-hidden="true" /> : <ArrowDown className="w-3 h-3 text-teal-400" aria-hidden="true" />
+                          ) : (
+                            <ArrowUpDown className="w-3 h-3 opacity-35" aria-hidden="true" />
+                          )}
+                        </button>
+                      </th>
+                      <th scope="col" className={`px-3 py-2.5 font-black uppercase text-[10.5px] text-center border-b ${darkMode ? 'border-white/10' : 'border-slate-200'}`}>
+                        Barcodes
+                      </th>
+                    </tr>
+                  </thead>
+
+                  <tbody className={darkMode ? 'divide-y divide-white/5' : 'divide-y divide-slate-100'}>
+                    {sortedMatrixArticles.slice(0, visibleCount).map((art) => {
+                      const artKey = `${art.articleNo}:${art.itemName}`;
+                      const isExpanded = expandedArticles.has(artKey);
+                      const szMap = new Map(art.sizes.map((s) => [s.size, s.stock]));
+                      const totalCols = 6 + matrixSizeCols.length + (storeScope === 'both' ? 2 : 0) + 2;
+
+                      return (
+                        <React.Fragment key={artKey}>
+                          <tr className={darkMode ? 'hover:bg-white/[0.04]' : 'hover:bg-slate-50'}>
+                            <th
+                              scope="row"
+                              className={`sticky left-0 z-10 px-3 py-2.5 font-mono font-black text-teal-400 whitespace-nowrap border-b ${
+                                darkMode ? 'bg-[#0f1523] border-white/5' : 'bg-white border-slate-100'
+                              }`}
+                            >
+                              {art.articleNo}
+                            </th>
+                            <td className={`px-3 py-2.5 font-semibold whitespace-nowrap border-b ${darkMode ? 'border-white/5 text-slate-200' : 'border-slate-100 text-slate-800'}`}>
+                              {art.itemName}
+                            </td>
+                            <td className={`px-3 py-2.5 whitespace-nowrap border-b ${darkMode ? 'border-white/5' : 'border-slate-100'}`}>
+                              {art.fit ? (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                                  {art.fit}
+                                </span>
+                              ) : (
+                                <span className="text-slate-500">-</span>
+                              )}
+                            </td>
+                            <td className={`px-3 py-2.5 whitespace-nowrap border-b ${darkMode ? 'border-white/5 text-slate-300' : 'border-slate-100 text-slate-700'}`}>
+                              {(art.colors || []).join(', ') || '-'}
+                            </td>
+                            <td className={`px-3 py-2.5 whitespace-nowrap border-b ${darkMode ? 'border-white/5 text-slate-400' : 'border-slate-100 text-slate-600'}`}>
+                              {[art.fabric, art.pattern].filter(Boolean).join(' • ') || '-'}
+                            </td>
+                            <td className={`px-3 py-2.5 font-mono font-bold text-right whitespace-nowrap border-b ${darkMode ? 'border-white/5 text-slate-200' : 'border-slate-100 text-slate-800'}`}>
+                              {art.mrp > 0 ? `₹${art.mrp.toLocaleString('en-IN')}` : '-'}
+                            </td>
+
+                            {matrixSizeCols.map((sc) => {
+                              const qty = szMap.get(sc.size) || 0;
+                              return (
+                                <td
+                                  key={sc.size}
+                                  className={`px-2 py-2.5 font-mono text-center border-b ${darkMode ? 'border-white/5' : 'border-slate-100'} ${
+                                    qty > 0 ? 'font-black text-emerald-400' : 'text-slate-600'
+                                  }`}
+                                >
+                                  {qty > 0 ? qty : '·'}
+                                </td>
+                              );
+                            })}
+
+                            {storeScope === 'both' && (
+                              <>
+                                <td className={`px-2.5 py-2.5 font-mono font-bold text-right border-b ${darkMode ? 'border-white/5 text-emerald-300' : 'border-slate-100 text-emerald-700'}`}>
+                                  {art.storeBreakdown?.STORE_NIGDHU_002?.totalStock || 0}
+                                </td>
+                                <td className={`px-2.5 py-2.5 font-mono font-bold text-right border-b ${darkMode ? 'border-white/5 text-sky-300' : 'border-slate-100 text-sky-700'}`}>
+                                  {art.storeBreakdown?.DEMO_STORE_001?.totalStock || 0}
+                                </td>
+                              </>
+                            )}
+
+                            <td className={`px-3 py-2.5 font-mono font-black text-right text-emerald-400 whitespace-nowrap border-b ${darkMode ? 'border-white/5' : 'border-slate-100'}`}>
+                              {art.totalStock}
+                            </td>
+                            <td className={`px-3 py-2.5 text-center whitespace-nowrap border-b ${darkMode ? 'border-white/5' : 'border-slate-100'}`}>
+                              <button
+                                type="button"
+                                aria-expanded={isExpanded}
+                                onClick={() => toggleExpandArticle(artKey)}
+                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                                  isExpanded
+                                    ? 'bg-teal-600 border-teal-400 text-white'
+                                    : (darkMode ? 'bg-slate-900 border-white/15 text-teal-300 hover:bg-slate-800' : 'bg-slate-100 border-slate-300 text-slate-800 hover:bg-slate-200')
+                                }`}
+                              >
+                                <Barcode className="w-3 h-3" />
+                                <span>{art.barcodes.length}</span>
+                                {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                              </button>
+                            </td>
+                          </tr>
+
+                          {isExpanded && (
+                            <tr className={darkMode ? 'bg-[#070b14]' : 'bg-slate-50'}>
+                              <td colSpan={totalCols} className="p-3 border-b border-white/10">
+                                <div className="overflow-x-auto rounded-xl border border-white/10">
+                                  <table className="w-full text-left text-[11px]">
+                                    <thead>
+                                      <tr className={darkMode ? 'bg-slate-900/90 text-slate-400' : 'bg-slate-100 text-slate-600'}>
+                                        <th className="py-1.5 px-2.5 font-bold">Barcode / SKU</th>
+                                        <th className="py-1.5 px-2 font-bold">Size</th>
+                                        <th className="py-1.5 px-2 font-bold">Color</th>
+                                        {storeScope === 'both' && <th className="py-1.5 px-2 font-bold">Store</th>}
+                                        <th className="py-1.5 px-2 font-bold text-right">Qty</th>
+                                        <th className="py-1.5 px-2 font-bold text-right">Copy</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-white/5">
+                                      {art.barcodes.map((bc, bIdx) => (
+                                        <tr key={`${bc.sku}-${bc.storeId || ''}-${bIdx}`}>
+                                          <td className="py-1.5 px-2.5 font-mono font-bold text-teal-400">{bc.sku || '-'}</td>
+                                          <td className="py-1.5 px-2 font-mono">{bc.size}</td>
+                                          <td className="py-1.5 px-2">{bc.color}</td>
+                                          {storeScope === 'both' && (
+                                            <td className="py-1.5 px-2">{bc.storeName || STORE_LABELS[activeStoreId]}</td>
+                                          )}
+                                          <td className="py-1.5 px-2 font-mono font-bold text-right text-emerald-400">{bc.stock}</td>
+                                          <td className="py-1.5 px-2 text-right">
+                                            <button
+                                              type="button"
+                                              onClick={() => handleCopyBarcode(bc.sku)}
+                                              className="p-1 rounded hover:bg-white/10 cursor-pointer"
+                                              title="Copy barcode"
+                                              aria-label={`Copy barcode ${bc.sku}`}
+                                            >
+                                              {copiedSku === bc.sku ? (
+                                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                              ) : (
+                                                <Copy className="w-3.5 h-3.5 text-slate-400" />
+                                              )}
+                                            </button>
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
                               </td>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
 
-      {displayArticles.length > visibleCount && (
-        <div className="flex justify-center pt-2">
-          <button
-            type="button"
-            onClick={() => setVisibleCount((v) => v + PAGE_SIZE)}
-            className={`px-5 py-2.5 rounded-2xl border text-xs font-black cursor-pointer transition-colors ${
-              darkMode
-                ? 'bg-slate-900 border-white/15 text-slate-200 hover:bg-slate-800'
-                : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
-            }`}
-          >
-            Load More Articles ({displayArticles.length - visibleCount} remaining)
-          </button>
+                  <tfoot className={`sticky bottom-0 z-20 ${darkMode ? 'bg-[#0a101d] text-white' : 'bg-slate-100 text-slate-900'}`}>
+                    <tr>
+                      <th scope="row" colSpan={6} className={`px-3 py-2.5 font-black uppercase text-[11px] border-t ${darkMode ? 'border-white/15' : 'border-slate-300'}`}>
+                        Totals ({sortedMatrixArticles.length} articles)
+                      </th>
+                      {matrixSizeCols.map((sc) => (
+                        <td key={sc.size} className={`px-2 py-2.5 font-mono font-black text-center text-emerald-400 border-t ${darkMode ? 'border-white/15' : 'border-slate-300'}`}>
+                          {sc.total}
+                        </td>
+                      ))}
+                      {storeScope === 'both' && (
+                        <>
+                          <td className={`px-2.5 py-2.5 font-mono font-black text-right text-emerald-300 border-t ${darkMode ? 'border-white/15' : 'border-slate-300'}`}>
+                            {sortedMatrixArticles.reduce((s, a) => s + (a.storeBreakdown?.STORE_NIGDHU_002?.totalStock || 0), 0)}
+                          </td>
+                          <td className={`px-2.5 py-2.5 font-mono font-black text-right text-sky-300 border-t ${darkMode ? 'border-white/15' : 'border-slate-300'}`}>
+                            {sortedMatrixArticles.reduce((s, a) => s + (a.storeBreakdown?.DEMO_STORE_001?.totalStock || 0), 0)}
+                          </td>
+                        </>
+                      )}
+                      <td className={`px-3 py-2.5 font-mono font-black text-right text-emerald-400 border-t ${darkMode ? 'border-white/15' : 'border-slate-300'}`}>
+                        {sortedMatrixArticles.reduce((s, a) => s + a.totalStock, 0)}
+                      </td>
+                      <td className={`px-3 py-2.5 border-t ${darkMode ? 'border-white/15' : 'border-slate-300'}`} />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* 2. FLAT BARCODE / SKU ROWS TABLE VIEW */}
+          {viewMode === 'barcodes' && (
+            <div className={`rounded-3xl border overflow-hidden ${cardSurface}`}>
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="stock-barcode-caption"
+                className="overflow-x-auto max-h-[68vh] overflow-y-auto"
+              >
+                <table className="w-full text-left border-separate border-spacing-0 text-xs min-w-[760px]">
+                  <caption id="stock-barcode-caption" className="sr-only">
+                    Stock Explorer Individual Barcode Rows Table
+                  </caption>
+                  <thead className={`sticky top-0 z-20 ${darkMode ? 'bg-[#0a101d] text-slate-300' : 'bg-slate-100 text-slate-700'}`}>
+                    <tr>
+                      {[
+                        { key: 'sku', label: 'Barcode / SKU', sticky: true },
+                        { key: 'articleNo', label: 'Article No' },
+                        { key: 'itemName', label: 'Item' },
+                        { key: 'fit', label: 'Fit' },
+                        { key: 'color', label: 'Color' },
+                        { key: 'size', label: 'Size' },
+                        { key: 'fabric', label: 'Fabric / Pattern' },
+                        { key: 'mrp', label: 'MRP', numeric: true },
+                        ...(storeScope === 'both' ? [{ key: 'storeName', label: 'Store' }] : []),
+                        { key: 'stock', label: 'Qty', numeric: true }
+                      ].map((col) => {
+                        const isSorted = barcodeSort.key === col.key;
+                        return (
+                          <th
+                            key={col.key}
+                            scope="col"
+                            {...(isSorted ? { 'aria-sort': barcodeSort.dir === 'asc' ? 'ascending' : 'descending' } : {})}
+                            className={`border-b ${darkMode ? 'border-white/10' : 'border-slate-200'} ${
+                              col.sticky ? `sticky left-0 z-30 ${darkMode ? 'bg-[#0a101d]' : 'bg-slate-100'}` : ''
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              aria-description="Sortable"
+                              onClick={() => toggleBarcodeSort(col.key)}
+                              className={`w-full px-3 py-2.5 font-black uppercase tracking-wider text-[10.5px] flex items-center gap-1 cursor-pointer hover:text-teal-400 ${
+                                col.numeric ? 'justify-end' : 'justify-start'
+                              }`}
+                            >
+                              <span>{col.label}</span>
+                              {isSorted ? (
+                                barcodeSort.dir === 'asc' ? <ArrowUp className="w-3 h-3 text-teal-400 shrink-0" aria-hidden="true" /> : <ArrowDown className="w-3 h-3 text-teal-400 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <ArrowUpDown className="w-3 h-3 opacity-35 shrink-0" aria-hidden="true" />
+                              )}
+                            </button>
+                          </th>
+                        );
+                      })}
+                      <th scope="col" className={`px-3 py-2.5 font-black uppercase text-[10.5px] text-right border-b ${darkMode ? 'border-white/10' : 'border-slate-200'}`}>
+                        Copy
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className={darkMode ? 'divide-y divide-white/5' : 'divide-y divide-slate-100'}>
+                    {sortedBarcodeRows.slice(0, visibleCount).map((row, idx) => (
+                      <tr key={`${row.sku}-${row.storeId}-${idx}`} className={darkMode ? 'hover:bg-white/[0.04]' : 'hover:bg-slate-50'}>
+                        <th
+                          scope="row"
+                          className={`sticky left-0 z-10 px-3 py-2 font-mono font-black text-teal-400 whitespace-nowrap border-b ${
+                            darkMode ? 'bg-[#0f1523] border-white/5' : 'bg-white border-slate-100'
+                          }`}
+                        >
+                          {row.sku}
+                        </th>
+                        <td className={`px-3 py-2 font-mono font-bold whitespace-nowrap border-b ${darkMode ? 'border-white/5 text-slate-200' : 'border-slate-100 text-slate-800'}`}>
+                          {row.articleNo}
+                        </td>
+                        <td className={`px-3 py-2 font-semibold whitespace-nowrap border-b ${darkMode ? 'border-white/5 text-slate-200' : 'border-slate-100 text-slate-800'}`}>
+                          {row.itemName}
+                        </td>
+                        <td className={`px-3 py-2 whitespace-nowrap border-b ${darkMode ? 'border-white/5' : 'border-slate-100'}`}>
+                          {row.fit ? (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                              {row.fit}
+                            </span>
+                          ) : '-'}
+                        </td>
+                        <td className={`px-3 py-2 whitespace-nowrap border-b ${darkMode ? 'border-white/5 text-slate-300' : 'border-slate-100 text-slate-700'}`}>
+                          {row.color}
+                        </td>
+                        <td className={`px-3 py-2 font-mono font-bold whitespace-nowrap border-b ${darkMode ? 'border-white/5 text-slate-200' : 'border-slate-100 text-slate-800'}`}>
+                          {row.size}
+                        </td>
+                        <td className={`px-3 py-2 whitespace-nowrap border-b ${darkMode ? 'border-white/5 text-slate-400' : 'border-slate-100 text-slate-600'}`}>
+                          {[row.fabric, row.pattern].filter(Boolean).join(' • ') || '-'}
+                        </td>
+                        <td className={`px-3 py-2 font-mono font-bold text-right whitespace-nowrap border-b ${darkMode ? 'border-white/5 text-slate-200' : 'border-slate-100 text-slate-800'}`}>
+                          {row.mrp > 0 ? `₹${row.mrp.toLocaleString('en-IN')}` : '-'}
+                        </td>
+                        {storeScope === 'both' && (
+                          <td className={`px-3 py-2 whitespace-nowrap font-bold border-b ${darkMode ? 'border-white/5 text-sky-300' : 'border-slate-100 text-sky-700'}`}>
+                            {row.storeName}
+                          </td>
+                        )}
+                        <td className={`px-3 py-2 font-mono font-black text-right text-emerald-400 whitespace-nowrap border-b ${darkMode ? 'border-white/5' : 'border-slate-100'}`}>
+                          {row.stock}
+                        </td>
+                        <td className={`px-3 py-2 text-right border-b ${darkMode ? 'border-white/5' : 'border-slate-100'}`}>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyBarcode(row.sku)}
+                            className="p-1 rounded hover:bg-white/10 cursor-pointer"
+                            title="Copy barcode"
+                            aria-label={`Copy barcode ${row.sku}`}
+                          >
+                            {copiedSku === row.sku ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5 text-slate-400" />
+                            )}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* 3. CARDS VIEW */}
+          {viewMode === 'cards' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {displayArticles.slice(0, visibleCount).map((art) => {
+                const artKey = `${art.articleNo}:${art.itemName}`;
+                const isExpanded = expandedArticles.has(artKey);
+
+                return (
+                  <div key={artKey} className={`p-4 rounded-2xl border flex flex-col gap-3 ${cardSurface}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono font-black text-sm text-teal-400">{art.articleNo}</span>
+                          {art.fit && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                              {art.fit}
+                            </span>
+                          )}
+                          {art.fabric && (
+                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${darkMode ? 'bg-white/[0.04] border-white/10 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-700'}`}>
+                              {art.fabric}
+                            </span>
+                          )}
+                          {art.pattern && (
+                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${darkMode ? 'bg-white/[0.04] border-white/10 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-700'}`}>
+                              {art.pattern}
+                            </span>
+                          )}
+                        </div>
+                        <div className={`text-xs font-bold mt-1 truncate ${darkMode ? 'text-slate-200' : 'text-slate-800'}`}>
+                          {art.itemName} {art.colors?.length ? `• ${art.colors.join(', ')}` : ''}
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <div className="text-base font-black font-mono text-emerald-400">{art.totalStock} pcs</div>
+                        {art.mrp > 0 && (
+                          <div className={`text-[11px] font-mono font-bold ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                            MRP ₹{art.mrp.toLocaleString('en-IN')}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {storeScope === 'both' && (
+                      <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                        <span className={`px-2 py-0.5 rounded-md border ${darkMode ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+                          {STORE_LABELS[activeStoreId]}: {art.storeBreakdown?.[activeStoreId]?.totalStock || 0} pcs
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-md border ${darkMode ? 'bg-sky-500/10 border-sky-500/25 text-sky-300' : 'bg-sky-50 border-sky-200 text-sky-800'}`}>
+                          {STORE_LABELS[otherStoreId]}: {art.storeBreakdown?.[otherStoreId]?.totalStock || 0} pcs
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {art.sizes.map((sz) => (
+                        <span
+                          key={sz.size}
+                          className={`px-2 py-0.5 rounded-lg border text-[11px] font-mono font-bold ${
+                            darkMode ? 'bg-slate-900 border-white/10 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
+                          }`}
+                        >
+                          {sz.size}: <strong className="text-emerald-400">{sz.stock}</strong>
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="pt-1 border-t border-white/10">
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() => toggleExpandArticle(artKey)}
+                        className={`w-full flex items-center justify-between text-xs font-bold py-1 cursor-pointer ${
+                          darkMode ? 'text-slate-300 hover:text-white' : 'text-slate-700 hover:text-slate-950'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <Barcode className="w-3.5 h-3.5 text-teal-400" />
+                          <span>{isExpanded ? 'Hide' : 'Show'} Exact Barcodes ({art.barcodes.length})</span>
+                        </span>
+                        {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                      </button>
+
+                      {isExpanded && (
+                        <div className="mt-2 overflow-x-auto rounded-xl border border-white/10">
+                          <table className="w-full text-left text-[11px]">
+                            <thead>
+                              <tr className={darkMode ? 'bg-slate-900/90 text-slate-400' : 'bg-slate-100 text-slate-600'}>
+                                <th className="py-1.5 px-2.5 font-bold">Barcode / SKU</th>
+                                <th className="py-1.5 px-2 font-bold">Size</th>
+                                <th className="py-1.5 px-2 font-bold">Color</th>
+                                {storeScope === 'both' && <th className="py-1.5 px-2 font-bold">Store</th>}
+                                <th className="py-1.5 px-2 font-bold text-right">Qty</th>
+                                <th className="py-1.5 px-2 font-bold text-right">Copy</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/5">
+                              {art.barcodes.map((bc, bIdx) => (
+                                <tr key={`${bc.sku}-${bc.storeId || ''}-${bIdx}`}>
+                                  <td className="py-1.5 px-2.5 font-mono font-bold text-teal-400">{bc.sku || '-'}</td>
+                                  <td className="py-1.5 px-2 font-mono">{bc.size}</td>
+                                  <td className="py-1.5 px-2">{bc.color}</td>
+                                  {storeScope === 'both' && (
+                                    <td className="py-1.5 px-2">{bc.storeName || STORE_LABELS[activeStoreId]}</td>
+                                  )}
+                                  <td className="py-1.5 px-2 font-mono font-bold text-right text-emerald-400">{bc.stock}</td>
+                                  <td className="py-1.5 px-2 text-right">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyBarcode(bc.sku)}
+                                      className="p-1 rounded hover:bg-white/10 cursor-pointer"
+                                      title="Copy barcode"
+                                      aria-label={`Copy barcode ${bc.sku}`}
+                                    >
+                                      {copiedSku === bc.sku ? (
+                                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                      ) : (
+                                        <Copy className="w-3.5 h-3.5 text-slate-400" />
+                                      )}
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {(viewMode === 'barcodes' ? sortedBarcodeRows.length : displayArticles.length) > visibleCount && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((v) => v + PAGE_SIZE)}
+                className={`px-5 py-2.5 rounded-2xl border text-xs font-black cursor-pointer transition-colors ${
+                  darkMode
+                    ? 'bg-slate-900 border-white/15 text-slate-200 hover:bg-slate-800'
+                    : 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50'
+                }`}
+              >
+                Load More ({(viewMode === 'barcodes' ? sortedBarcodeRows.length : displayArticles.length) - visibleCount} remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
