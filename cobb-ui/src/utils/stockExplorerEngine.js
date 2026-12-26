@@ -45,17 +45,18 @@ const CATEGORY_SYNONYMS = [
 ];
 
 const COLOR_SYNONYMS = [
-  { canonical: ['LIGHT BLUE', 'L.BLUE', 'L BLUE', 'SKY BLUE', 'SKY'], patterns: ['light blue', 'sky blue', 'ice blue'] },
-  { canonical: ['D.BLUE', 'DARK BLUE', 'NAVY', 'NAVY BLUE'], patterns: ['dark blue', 'd.blue', 'navy blue', 'navy'] },
+  { canonical: ['LIGHT BLUE', 'L.BLUE', 'L BLUE', 'SKY BLUE', 'SKY'], patterns: ['light blue', 'l.blue', 'l blue', 'sky blue', 'ice blue'] },
+  { canonical: ['D.BLUE', 'DARK BLUE', 'NAVY', 'NAVY BLUE'], patterns: ['dark blue', 'd.blue', 'd blue', 'navy blue', 'navy'] },
   { canonical: ['BLUE'], patterns: ['blue'] },
-  { canonical: ['BLACK', 'BLK'], patterns: ['black'] },
-  { canonical: ['WHITE', 'WHT', 'OFF WHITE'], patterns: ['white', 'off white'] },
-  { canonical: ['GREY', 'GRAY', 'CHARCOAL', 'ASH'], patterns: ['grey', 'gray', 'charcoal'] },
+  { canonical: ['BLACK', 'BLK'], patterns: ['black', 'blk'] },
+  { canonical: ['OFF WHITE', 'OFF-WHITE'], patterns: ['off white', 'off-white'] },
+  { canonical: ['WHITE', 'WHT'], patterns: ['white', 'wht'] },
+  { canonical: ['GREY', 'GRAY', 'CHARCOAL', 'ASH'], patterns: ['grey', 'gray', 'charcoal', 'ash'] },
   { canonical: ['OLIVE'], patterns: ['olive'] },
-  { canonical: ['GREEN', 'GRN', 'MEHNDI'], patterns: ['green'] },
+  { canonical: ['GREEN', 'GRN', 'MEHNDI'], patterns: ['green', 'mehndi', 'grn'] },
   { canonical: ['MAROON', 'WINE', 'BURGUNDY'], patterns: ['maroon', 'wine', 'burgundy'] },
   { canonical: ['RED'], patterns: ['red'] },
-  { canonical: ['BEIGE', 'CREAM', 'FAWN', 'KHAKI', 'CHIKOO'], patterns: ['beige', 'cream', 'fawn', 'khaki'] },
+  { canonical: ['BEIGE', 'CREAM', 'FAWN', 'KHAKI', 'CHIKOO'], patterns: ['beige', 'cream', 'fawn', 'khaki', 'chikoo'] },
   { canonical: ['BROWN', 'COFFEE', 'TAN'], patterns: ['brown', 'coffee', 'tan'] },
   { canonical: ['PINK', 'PEACH'], patterns: ['pink', 'peach'] },
   { canonical: ['YELLOW', 'MUSTARD'], patterns: ['yellow', 'mustard'] }
@@ -261,7 +262,7 @@ export function parseStockQuery(rawQuery) {
     remaining = remaining.replace(m[0], ' ');
   }
 
-  const numSizes = [...remaining.matchAll(/\b(28|30|32|34|36|38|40|42|44|46|48)\b/g)];
+  const numSizes = [...remaining.matchAll(/(?<![xX×]\s*)\b(28|30|32|34|36|38|40|42|44|46|48)\b(?!\s*[xX×])/g)];
   for (const m of numSizes) {
     const sz = m[1];
     if (!filters.sizes.includes(sz)) filters.sizes.push(sz);
@@ -332,14 +333,20 @@ export function formatShortSize(rawSize) {
 /**
  * Filter and aggregate normalized inventory rows using parsed query filters.
  */
-export function runStockQuery(rawItems = [], rawQuery = '') {
+export function runStockQuery(rawItems = [], rawQuery = '', structuredFilters = null) {
   const filters = parseStockQuery(rawQuery);
   const items = rawItems
     .map((it) => (it && typeof it.searchBlob === 'string' ? it : normalizeExplorerItem(it)))
     .filter(Boolean);
 
+  const hasDropdownOverrides = structuredFilters && Object.values(structuredFilters).some(Boolean);
+
   const matchedSkus = items.filter((it) => {
     if (it.stock <= 0) return false;
+
+    if (hasDropdownOverrides) {
+      return itemMatchesDropdownFilters(it, structuredFilters, null);
+    }
 
     if (filters.articleOrBarcode) {
       const target = filters.articleOrBarcode;
@@ -510,4 +517,127 @@ export function runStockQuery(rawItems = [], rawQuery = '') {
     fitBreakdown,
     articles
   };
+}
+
+export const MRP_STOCK_PRESETS = [
+  { value: 'under 1500', label: 'Under ₹1,500' },
+  { value: 'under 2000', label: 'Under ₹2,000' },
+  { value: 'under 3000', label: 'Under ₹3,000' },
+  { value: 'above 3000', label: '₹3,000 & Above' },
+  { value: 'low stock', label: 'Low Stock (≤3 pcs/article)' },
+  { value: 'single piece', label: 'Single Piece Only (1 pc)' },
+  { value: 'broken sizes', label: 'Broken Sizes (≤2 sizes)' }
+];
+
+function itemMatchesDropdownFilters(item, filters, excludeKey = null) {
+  if (!item || item.stock <= 0) return false;
+
+  if (excludeKey !== 'category' && filters.category) {
+    const cat = (item.itemName || item.subSectionName || '').trim().toUpperCase();
+    if (cat !== filters.category.toUpperCase()) return false;
+  }
+  if (excludeKey !== 'fit' && filters.fit) {
+    if ((item.fit || '').toUpperCase() !== filters.fit.toUpperCase()) return false;
+  }
+  if (excludeKey !== 'size' && filters.size) {
+    if (!sizeMatches(item.size, filters.size)) return false;
+  }
+  if (excludeKey !== 'color' && filters.color) {
+    if ((item.color || '').toUpperCase() !== filters.color.toUpperCase()) return false;
+  }
+  if (excludeKey !== 'fabricPattern' && filters.fabricPattern) {
+    const fp = filters.fabricPattern.toUpperCase();
+    const matchesFp =
+      (item.fabric || '').toUpperCase() === fp ||
+      (item.pattern || '').toUpperCase() === fp ||
+      (item.wash || '').toUpperCase() === fp;
+    if (!matchesFp) return false;
+  }
+  if (excludeKey !== 'mrpStock' && filters.mrpStock) {
+    const m = filters.mrpStock.toLowerCase();
+    if (m === 'under 1500' && item.mrp > 1500) return false;
+    if (m === 'under 2000' && item.mrp > 2000) return false;
+    if (m === 'under 3000' && item.mrp > 3000) return false;
+    if (m === 'above 3000' && item.mrp < 3000) return false;
+  }
+  return true;
+}
+
+/**
+ * Compute smart cascading dropdown options with live piece counts for all 6 Stock Explorer dropdowns.
+ */
+export function getCascadingDropdownFacets(rawItems = [], selectedFilters = {}) {
+  const items = rawItems
+    .map((it) => (it && typeof it.searchBlob === 'string' ? it : normalizeExplorerItem(it)))
+    .filter((it) => it && it.stock > 0);
+
+  const countMap = (excludeKey, extractor) => {
+    const map = new Map();
+    for (const it of items) {
+      if (!itemMatchesDropdownFilters(it, selectedFilters, excludeKey)) continue;
+      const vals = extractor(it);
+      for (const v of vals) {
+        if (!v) continue;
+        const prev = map.get(v.value) || { value: v.value, label: v.label || v.value, count: 0, order: v.order ?? 999 };
+        prev.count += it.stock;
+        map.set(v.value, prev);
+      }
+    }
+    return Array.from(map.values());
+  };
+
+  const categories = countMap('category', (it) => {
+    const c = (it.itemName || it.subSectionName || '').trim();
+    return c ? [{ value: c, label: c }] : [];
+  }).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+
+  const fits = countMap('fit', (it) => (it.fit ? [{ value: it.fit, label: it.fit }] : []))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+
+  const sizes = countMap('size', (it) => {
+    const sz = formatShortSize(it.size);
+    return sz ? [{ value: sz, label: sz, order: it.sizeOrder }] : [];
+  }).sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+
+  const colors = countMap('color', (it) => (it.color ? [{ value: it.color, label: it.color }] : []))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+
+  const fabricPatterns = countMap('fabricPattern', (it) => {
+    const seen = new Set();
+    const out = [];
+    for (const attr of [it.fabric, it.pattern, it.wash]) {
+      if (attr && !seen.has(attr.toUpperCase())) {
+        seen.add(attr.toUpperCase());
+        out.push({ value: attr, label: attr });
+      }
+    }
+    return out;
+  }).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+
+  const matchingForMrp = items.filter((it) => itemMatchesDropdownFilters(it, selectedFilters, 'mrpStock'));
+  const mrpStock = MRP_STOCK_PRESETS.map((preset) => {
+    let count = 0;
+    if (preset.value === 'under 1500') count = matchingForMrp.filter((i) => i.mrp <= 1500).reduce((s, i) => s + i.stock, 0);
+    else if (preset.value === 'under 2000') count = matchingForMrp.filter((i) => i.mrp <= 2000).reduce((s, i) => s + i.stock, 0);
+    else if (preset.value === 'under 3000') count = matchingForMrp.filter((i) => i.mrp <= 3000).reduce((s, i) => s + i.stock, 0);
+    else if (preset.value === 'above 3000') count = matchingForMrp.filter((i) => i.mrp >= 3000).reduce((s, i) => s + i.stock, 0);
+    else count = matchingForMrp.reduce((s, i) => s + i.stock, 0);
+    return { ...preset, count };
+  }).filter((p) => p.count > 0);
+
+  return { categories, fits, sizes, colors, fabricPatterns, mrpStock };
+}
+
+/**
+ * Build a natural-language query string from selected dropdown filters so the query bar stays in sync.
+ */
+export function buildQueryFromDropdownFilters(selectedFilters = {}) {
+  const parts = [];
+  if (selectedFilters.fit) parts.push(selectedFilters.fit);
+  if (selectedFilters.category) parts.push(selectedFilters.category);
+  if (selectedFilters.color) parts.push(selectedFilters.color);
+  if (selectedFilters.fabricPattern) parts.push(selectedFilters.fabricPattern);
+  if (selectedFilters.size) parts.push(`size ${selectedFilters.size}`);
+  if (selectedFilters.mrpStock) parts.push(selectedFilters.mrpStock);
+  return parts.join(' ').trim();
 }

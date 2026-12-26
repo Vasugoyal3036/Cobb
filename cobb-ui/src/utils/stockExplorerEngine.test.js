@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { parseStockQuery, runStockQuery } from './stockExplorerEngine';
+import {
+  parseStockQuery,
+  runStockQuery,
+  getCascadingDropdownFacets,
+  buildQueryFromDropdownFilters
+} from './stockExplorerEngine';
 
 const SAMPLE_INVENTORY = [
   {
@@ -91,5 +96,25 @@ describe('stockExplorerEngine', () => {
     expect(res.totalPieces).toBe(1);
     expect(res.articles[0].articleNo).toBe('FJAAA40002');
     expect(res.sizeBreakdown).toEqual([{ size: '34', sizeOrder: 5, stock: 1 }]);
+  });
+
+  it('computes cascading dropdown facets with live piece counts', () => {
+    const facets = getCascadingDropdownFacets(SAMPLE_INVENTORY, { category: 'DENIM' });
+    expect(facets.fits.map(f => `${f.value}:${f.count}`)).toEqual(['STRAIGHT FIT:5', 'SLIM FIT:1']);
+    expect(facets.sizes.map(s => s.value)).toEqual(['30', '32', '34']);
+    expect(facets.colors.map(c => c.value)).toEqual(['BLUE', 'LIGHT BLUE']);
+  });
+
+  it('builds synced query string from dropdown filters and ignores yarn counts like 30 X 30', () => {
+    const q = buildQueryFromDropdownFilters({
+      category: 'DENIM',
+      fit: 'STRAIGHT FIT',
+      size: '32',
+      color: 'BLUE'
+    });
+    expect(q).toBe('STRAIGHT FIT DENIM BLUE size 32');
+    const parsed = parseStockQuery('30 X 30 COTTON');
+    expect(parsed.sizes).toEqual([]);
+    expect(parsed.fabricsPatterns).toContain('COTTON');
   });
 });

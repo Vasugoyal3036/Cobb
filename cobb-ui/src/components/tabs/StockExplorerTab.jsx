@@ -13,9 +13,16 @@ import {
   RefreshCw,
   Filter,
   Layers,
-  AlertCircle
+  AlertCircle,
+  RotateCcw
 } from 'lucide-react';
-import { runStockQuery, normalizeExplorerItem } from '../../utils/stockExplorerEngine';
+import {
+  runStockQuery,
+  normalizeExplorerItem,
+  getCascadingDropdownFacets,
+  buildQueryFromDropdownFilters
+} from '../../utils/stockExplorerEngine';
+import SearchableFilterDropdown from '../SearchableFilterDropdown';
 import { resolveStoreDocId } from '../../utils/storeTarget';
 import { db, authPromise } from '../../utils/firebase';
 import { doc, getDoc } from 'firebase/firestore';
@@ -36,6 +43,14 @@ const QUICK_EXAMPLES = [
 ];
 
 const PAGE_SIZE = 24;
+const EMPTY_DROPDOWN_FILTERS = {
+  category: '',
+  fit: '',
+  size: '',
+  color: '',
+  fabricPattern: '',
+  mrpStock: ''
+};
 
 function extractDocItems(snap) {
   if (!snap || !snap.exists()) return [];
@@ -85,6 +100,7 @@ export default function StockExplorerTab({
 
   const [queryInput, setQueryInput] = useState('how much straight fit jeans do we have');
   const [submittedQuery, setSubmittedQuery] = useState('how much straight fit jeans do we have');
+  const [dropdownFilters, setDropdownFilters] = useState(EMPTY_DROPDOWN_FILTERS);
   const [storeScope, setStoreScope] = useState(activeStore === 'ALL' ? 'both' : 'active'); // 'active' | 'both'
   const [selectedSizeFilter, setSelectedSizeFilter] = useState('');
   const [expandedArticles, setExpandedArticles] = useState(() => new Set());
@@ -143,17 +159,32 @@ export default function StockExplorerTab({
   const activeItems = storeInventories[activeStoreId] || [];
   const otherItems = storeInventories[otherStoreId] || [];
 
+  const facetSourceItems = useMemo(
+    () => (storeScope === 'both' ? [...activeItems, ...otherItems] : activeItems),
+    [storeScope, activeItems, otherItems]
+  );
+
+  const dropdownFacets = useMemo(
+    () => getCascadingDropdownFacets(facetSourceItems, dropdownFilters),
+    [facetSourceItems, dropdownFilters]
+  );
+
+  const hasActiveDropdowns = useMemo(
+    () => Object.values(dropdownFilters).some(Boolean),
+    [dropdownFilters]
+  );
+
   const activeResult = useMemo(() => {
     if (aiStatus.active && Array.isArray(aiStatus.rows)) {
       return runStockQuery(aiStatus.rows, '');
     }
-    return runStockQuery(activeItems, submittedQuery);
-  }, [activeItems, submittedQuery, aiStatus]);
+    return runStockQuery(activeItems, submittedQuery, dropdownFilters);
+  }, [activeItems, submittedQuery, dropdownFilters, aiStatus]);
 
   const otherResult = useMemo(() => {
     if (storeScope !== 'both') return null;
-    return runStockQuery(otherItems, submittedQuery);
-  }, [otherItems, submittedQuery, storeScope]);
+    return runStockQuery(otherItems, submittedQuery, dropdownFilters);
+  }, [otherItems, submittedQuery, dropdownFilters, storeScope]);
 
   // Combined articles list when comparing both stores side-by-side
   const displayArticles = useMemo(() => {
@@ -231,9 +262,30 @@ export default function StockExplorerTab({
 
   const hasFitData = useMemo(() => activeItems.some((it) => Boolean(it.fit)), [activeItems]);
 
+  const handleDropdownChange = (key, value) => {
+    const next = { ...dropdownFilters, [key]: value };
+    setDropdownFilters(next);
+    const builtQuery = buildQueryFromDropdownFilters(next);
+    setQueryInput(builtQuery);
+    setSubmittedQuery(builtQuery);
+    setAiStatus({ active: false, loading: false, hint: '', error: '', rows: null });
+    setSelectedSizeFilter('');
+    setVisibleCount(PAGE_SIZE);
+  };
+
+  const handleClearDropdowns = () => {
+    setDropdownFilters(EMPTY_DROPDOWN_FILTERS);
+    setQueryInput('');
+    setSubmittedQuery('');
+    setAiStatus({ active: false, loading: false, hint: '', error: '', rows: null });
+    setSelectedSizeFilter('');
+    setVisibleCount(PAGE_SIZE);
+  };
+
   const handleSubmitQuery = (e) => {
     if (e) e.preventDefault();
     const q = queryInput.trim();
+    setDropdownFilters(EMPTY_DROPDOWN_FILTERS);
     setAiStatus({ active: false, loading: false, hint: '', error: '', rows: null });
     setSelectedSizeFilter('');
     setVisibleCount(PAGE_SIZE);
@@ -433,6 +485,77 @@ export default function StockExplorerTab({
           </div>
         </form>
 
+        {/* 6 Searchable Cascading Dropdown Filters */}
+        <div className="mt-3 pt-3 border-t border-white/10">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <span className={`text-[10.5px] font-black uppercase tracking-wider flex items-center gap-1.5 ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              <Filter className="w-3 h-3 text-teal-400" />
+              <span>Filter by Dropdown (auto-updates query bar)</span>
+            </span>
+            {hasActiveDropdowns && (
+              <button
+                type="button"
+                onClick={handleClearDropdowns}
+                className="text-[11px] font-bold text-rose-400 hover:text-rose-300 flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Clear Filters</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            <SearchableFilterDropdown
+              label="Category"
+              value={dropdownFilters.category}
+              options={dropdownFacets.categories}
+              onChange={(val) => handleDropdownChange('category', val)}
+              placeholder="All Categories"
+              darkMode={darkMode}
+            />
+            <SearchableFilterDropdown
+              label="Fit / Cut"
+              value={dropdownFilters.fit}
+              options={dropdownFacets.fits}
+              onChange={(val) => handleDropdownChange('fit', val)}
+              placeholder="All Fits"
+              darkMode={darkMode}
+            />
+            <SearchableFilterDropdown
+              label="Size"
+              value={dropdownFilters.size}
+              options={dropdownFacets.sizes}
+              onChange={(val) => handleDropdownChange('size', val)}
+              placeholder="All Sizes"
+              darkMode={darkMode}
+            />
+            <SearchableFilterDropdown
+              label="Color"
+              value={dropdownFilters.color}
+              options={dropdownFacets.colors}
+              onChange={(val) => handleDropdownChange('color', val)}
+              placeholder="All Colors"
+              darkMode={darkMode}
+            />
+            <SearchableFilterDropdown
+              label="Fabric / Pattern"
+              value={dropdownFilters.fabricPattern}
+              options={dropdownFacets.fabricPatterns}
+              onChange={(val) => handleDropdownChange('fabricPattern', val)}
+              placeholder="All Fabrics"
+              darkMode={darkMode}
+            />
+            <SearchableFilterDropdown
+              label="MRP / Stock"
+              value={dropdownFilters.mrpStock}
+              options={dropdownFacets.mrpStock}
+              onChange={(val) => handleDropdownChange('mrpStock', val)}
+              placeholder="Any MRP / Stock"
+              darkMode={darkMode}
+            />
+          </div>
+        </div>
+
         {/* Example Query Chips */}
         <div className="flex flex-wrap gap-1.5 mt-3">
           {QUICK_EXAMPLES.map((ex) => (
@@ -440,6 +563,7 @@ export default function StockExplorerTab({
               key={ex}
               type="button"
               onClick={() => {
+                setDropdownFilters(EMPTY_DROPDOWN_FILTERS);
                 setQueryInput(ex);
                 setSubmittedQuery(ex);
                 setAiStatus({ active: false, loading: false, hint: '', error: '', rows: null });
