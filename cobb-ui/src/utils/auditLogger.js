@@ -116,18 +116,7 @@ export async function logAuthEvent({
         createdAt: serverTimestamp()
       });
 
-      // Also create an instant notification alert if owner or manager logs in
-      if (status === 'success' && (role === 'owner' || role === 'manager')) {
-        const notifRef = collection(db, 'stores', storeId, 'checkout_notifications');
-        const roleIcon = role === 'owner' ? '👑' : '👔';
-        await addDoc(notifRef, {
-          title: `${roleIcon} ${userName} Signed In`,
-          body: `Accessed Cobb CRM from ${device.deviceType} (${device.browser})`,
-          type: 'auth_access',
-          role,
-          createdAt: serverTimestamp()
-        }).catch(() => {});
-      }
+      // In-app auth_access notification disabled per store policy (login_logs audit trail remains active)
     } catch (err) {
       console.warn('[AuditLogger] Firestore cloud log error:', err.message);
     }

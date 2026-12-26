@@ -132,8 +132,11 @@ async function writeStoreDataDoc(docName, data, merge = true) {
     }
 }
 
+// Non-WhatsApp app/push notifications toggle (disabled per store policy; WhatsApp alerts remain active)
+const APP_NOTIFICATIONS_ENABLED = String(process.env.APP_NOTIFICATIONS_ENABLED || 'false').toLowerCase() === 'true';
+
 async function writeCheckoutNotification(docId, data) {
-    if (!db) return;
+    if (!db || !APP_NOTIFICATIONS_ENABLED) return;
     for (const sid of TARGET_STORE_IDS) {
         try {
             await db.collection("stores").doc(sid).collection("checkout_notifications").doc(docId).set(data);
@@ -738,15 +741,17 @@ async function checkAndDispatchCheckoutAlerts() {
                 createdAt: Date.now()
             };
 
-            // 1. Write to Firestore checkout_notifications (triggers real-time onSnapshot in cobb-ui)
+            // 1. Write to Firestore checkout_notifications (skipped when APP_NOTIFICATIONS_ENABLED is false)
             await writeCheckoutNotification(String(bill.BillId || billNo), notificationPayload);
             // 1b. Immediately resolve billed pending tags & push operational dashboard metrics to Firestore
             axios.post(`${LOCAL_API}/api/pending-tags/sync-pos`, {}, { timeout: 8000 }).catch(() => {});
             syncEndpointList(operationalEndpoints, 'Checkout Instant Sync').catch(() => {});
-            console.log(`[SYNC AGENT] 📢 New Checkout Alert written to Firestore [${alertType}]: ${title}`);
+            if (APP_NOTIFICATIONS_ENABLED) {
+                console.log(`[SYNC AGENT] 📢 New Checkout Alert written to Firestore [${alertType}]: ${title}`);
+            }
 
             // 2. Dispatch FCM Web Push to registered devices
-            if (messaging && fcmTokens.length > 0) {
+            if (APP_NOTIFICATIONS_ENABLED && messaging && fcmTokens.length > 0) {
                 const rawTokens = fcmTokens.map(t => t.token);
                 try {
                     const pushRes = await messaging.sendEachForMulticast({
@@ -1001,9 +1006,11 @@ async function checkAndDispatchCancelledBillAlerts() {
             };
 
             await writeCheckoutNotification(alertId, payload);
-            console.log(`[SYNC AGENT] 📢 Cancelled Bill Alert written to Firestore: ${title}`);
+            if (APP_NOTIFICATIONS_ENABLED) {
+                console.log(`[SYNC AGENT] 📢 Cancelled Bill Alert written to Firestore: ${title}`);
+            }
 
-            if (messaging && fcmTokens.length > 0) {
+            if (APP_NOTIFICATIONS_ENABLED && messaging && fcmTokens.length > 0) {
                 const rawTokens = fcmTokens.map(t => t.token);
                 await messaging.sendEachForMulticast({
                     tokens: rawTokens,
@@ -1199,11 +1206,13 @@ async function dispatchSystemStatusAlert(status, reason = '') {
         }, { merge: true });
 
         // 2. Add to checkout_notifications so connected phones immediately receive chime & toast
-        await db.collection("stores").doc(STORE_ID).collection("checkout_notifications").doc(alertId).set(payload);
-        console.log(`[SYNC AGENT] 📢 System ${status.toUpperCase()} alert written to Firestore: ${title}`);
+        if (APP_NOTIFICATIONS_ENABLED) {
+            await db.collection("stores").doc(STORE_ID).collection("checkout_notifications").doc(alertId).set(payload);
+            console.log(`[SYNC AGENT] 📢 System ${status.toUpperCase()} alert written to Firestore: ${title}`);
+        }
 
         // 3. Dispatch native FCM push notification to registered mobile devices
-        if (messaging) {
+        if (APP_NOTIFICATIONS_ENABLED && messaging) {
             const tokenSnap = await db.collection("stores").doc(STORE_ID).collection("fcm_tokens").get().catch(() => null);
             if (tokenSnap && !tokenSnap.empty) {
                 const rawTokens = tokenSnap.docs.map(d => d.data().token).filter(Boolean);
@@ -1565,7 +1574,7 @@ async function updateHeartbeat() {
         if (!syncTelemetry.degradedSinceMs) syncTelemetry.degradedSinceMs = nowMs;
         const degradedForMs = nowMs - syncTelemetry.degradedSinceMs;
         // Proactive Phone Link alert if SQL/Backend stays degraded >= 5 minutes (throttled every 30 min)
-        if (degradedForMs >= 5 * 60 * 1000 && nowMs - syncTelemetry.lastDegradedAlertAtMs >= 30 * 60 * 1000) {
+        if (APP_NOTIFICATIONS_ENABLED && degradedForMs >= 5 * 60 * 1000 && nowMs - syncTelemetry.lastDegradedAlertAtMs >= 30 * 60 * 1000) {
             syncTelemetry.lastDegradedAlertAtMs = nowMs;
             try {
                 const alertId = `sys_degraded_${nowMs}`;
@@ -1663,11 +1672,13 @@ async function handleGracefulShutdown(signal) {
                         machineName: os.hostname(), platform: os.platform(),
                         lastStatusChange: FieldValue.serverTimestamp()
                     }, { merge: true });
-                    await db.collection('stores').doc(STORE_ID).collection('checkout_notifications').doc(alertId).set(payload);
-                    console.log('[SYNC AGENT] ✅ Shutdown alert written to Firestore.');
+                    if (APP_NOTIFICATIONS_ENABLED) {
+                        await db.collection('stores').doc(STORE_ID).collection('checkout_notifications').doc(alertId).set(payload);
+                        console.log('[SYNC AGENT] ✅ Shutdown alert written to Firestore.');
+                    }
 
                     // Dispatch FCM Push to phones before exiting
-                    if (messaging) {
+                    if (APP_NOTIFICATIONS_ENABLED && messaging) {
                         try {
                             const tokenSnap = await db.collection("stores").doc(STORE_ID).collection("fcm_tokens").get();
                             const rawTokens = tokenSnap.empty ? [] : tokenSnap.docs.map(d => d.data()?.token).filter(Boolean);
@@ -1785,8 +1796,10 @@ async function checkAndDispatchPcBootAlert() {
                         lastShutdownTimeFormatted: `${sentinel.dateStr}, ${sentinel.timeStr}`,
                         lastShutdownTime: FieldValue.serverTimestamp()
                     }, { merge: true });
-                    await db.collection('stores').doc(STORE_ID).collection('checkout_notifications').doc(alertId).set(payload).catch(() => {});
-                    console.log(`[SYNC AGENT] ✅ Retroactive shutdown alert dispatched to phone: ${title}`);
+                    if (APP_NOTIFICATIONS_ENABLED) {
+                        await db.collection('stores').doc(STORE_ID).collection('checkout_notifications').doc(alertId).set(payload).catch(() => {});
+                        console.log(`[SYNC AGENT] ✅ Retroactive shutdown alert dispatched to phone: ${title}`);
+                    }
                 }
             } else {
                 console.log('[SYNC AGENT] Shutdown sentinel is too old (>48h). Skipping retroactive alert.');
