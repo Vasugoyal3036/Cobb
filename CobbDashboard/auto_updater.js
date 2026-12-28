@@ -176,12 +176,14 @@ async function checkAndApplyUpdates(options = {}) {
       runShellCmd('npm install --omit=dev', BACKEND_DIR, 180000);
     }
 
-    if (uiDepsChanged) {
+    const hasUiSource = fs.existsSync(path.join(UI_DIR, 'package.json')) && fs.existsSync(path.join(UI_DIR, 'src'));
+
+    if (uiDepsChanged && hasUiSource) {
       console.log('[AUTO-UPDATER] Installing cobb-ui dependencies...');
       runShellCmd('npm install', UI_DIR, 180000);
     }
 
-    if (uiChanged) {
+    if (uiChanged && hasUiSource) {
       const wasInstalledRunning = isElectronRunning();
       const wasSourceRunning = isSourceElectronRunning();
       const electronExeCandidates = [
@@ -208,6 +210,8 @@ async function checkAndApplyUpdates(options = {}) {
           console.warn('[AUTO-UPDATER] Phone Link auto-deploy warning:', deployErr.message);
         }
       }
+    } else if (uiChanged) {
+      console.log('[AUTO-UPDATER] Pre-built cobb-ui/dist updated via Git (no source rebuild needed).');
     }
 
     const useCallbacks = typeof options?.onGatewayChanged === 'function' ||

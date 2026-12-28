@@ -34,6 +34,7 @@ const GunScannerModal = lazyWithRetry(() => import('./components/GunScannerModal
 const CustomerFeedbackPage = lazyWithRetry(() => import('./components/CustomerFeedbackPage'));
 const StaffStockCheckerPage = lazyWithRetry(() => import('./components/StaffStockCheckerPage'));
 const OwnerHubTab = lazyWithRetry(() => import('./components/tabs/OwnerHubTab'));
+const InventorySearchAgentTab = lazyWithRetry(() => import('./components/tabs/InventorySearchAgentTab'));
 
 import { fetchWithOfflineFallback, subscribeToData } from './utils/offlineDb';
 
@@ -56,6 +57,7 @@ import {
 import { subscribeToSystemWatchdog } from './utils/systemWatchdog';
 import { useAuth, ROLE_PERMISSIONS, AVAILABLE_STORES } from './context/AuthContext';
 import { hasConfig } from './utils/firebase';
+import { isLiteEdition, isTabAllowedInEdition } from './utils/edition';
 import axios from 'axios';
 import {
   Bell,
@@ -490,6 +492,7 @@ const TabFallback = () => (
 );
 
 export default function App() {
+  const liteMode = isLiteEdition();
   const { user, role, activeStore, switchStore, switchRole, AVAILABLE_STORES: dynamicStores } = useAuth();
   const currentRole = role || user?.role || 'owner';
   const storeList = dynamicStores || AVAILABLE_STORES || [];
@@ -692,15 +695,19 @@ export default function App() {
     return () => window.removeEventListener('cobb_load_speed_billing', handleGlobalLoadSpeedBilling);
   }, []);
 
-  // RBAC Tab Protection Guard — uses ROLE_PERMISSIONS to redirect if current tab is not allowed
+  // RBAC Tab Protection Guard — uses ROLE_PERMISSIONS and edition mode to redirect if current tab is not allowed
   useEffect(() => {
+    if (liteMode && !isTabAllowedInEdition(activeTab)) {
+      setActiveTab('dashboard');
+      return;
+    }
     const allowed = ROLE_PERMISSIONS[currentRole];
     if (allowed !== null && allowed !== undefined && !allowed.includes(activeTab)) {
       // Redirect to the first allowed tab for this role, defaulting to 'live'
       const fallback = allowed.includes('live') ? 'live' : allowed[0] || 'live';
       setActiveTab(fallback);
     }
-  }, [currentRole, activeTab]);
+  }, [currentRole, activeTab, liteMode]);
 
   const [activeConsole, setActiveConsole] = useState('listener');
   const [searchQuery, setSearchQuery] = useState('');
@@ -1112,6 +1119,8 @@ export default function App() {
       }
     }).catch(err => console.error('[RENDERER] Live bills fetch failed:', err));
 
+    if (liteMode) return;
+
     axios.get(`${API_BASE}/api/analytics/hourly`).then(res => {
       if (!res?.data?.error) {
         setHourlySales(res.data);
@@ -1149,6 +1158,7 @@ export default function App() {
 
   // Lazy load data on-demand strictly when its tab becomes active
   useEffect(() => {
+    if (liteMode) return;
     if (['inventory', 'deadstock'].includes(activeTab) && (!deadStock || deadStock.length === 0)) {
       subscribeToData('dead-stock', `${API_BASE}/api/inventory/dead-stock`, setDeadStock);
     }
@@ -2399,7 +2409,7 @@ export default function App() {
     );
   }
 
-  if (!user) {
+  if (!liteMode && !user) {
     return <LoginScreen onSetup={() => setShowSetup(true)} />;
   }
 
@@ -2824,12 +2834,12 @@ export default function App() {
           <ErrorBoundary key={activeTab} inline sectionName={activeTab} onResetToHome={() => setActiveTab('dashboard')}>
           <Suspense fallback={<TabFallback />}>
             {/* 1. COMMAND CENTER */}
-            {['dashboard', 'pnl', 'gst', 'analytics', 'monthly', 'topmovers', 'sizematrix', 'broadcast', 'wardrobe'].includes(activeTab) && (
+            {(liteMode ? activeTab === 'dashboard' : ['dashboard', 'pnl', 'gst', 'analytics', 'monthly', 'topmovers', 'sizematrix', 'broadcast', 'wardrobe'].includes(activeTab)) && (
               <DashboardTab {...appState} />
             )}
 
             {/* 4. DEAD STOCK WITH AI OUTFIT MATCHER */}
-            {['deadstock', 'inventory'].includes(activeTab) && (
+            {!liteMode && ['deadstock', 'inventory'].includes(activeTab) && (
               <InventoryTab {...appState} />
             )}
 
@@ -2844,24 +2854,24 @@ export default function App() {
             )}
 
             {/* WAREHOUSE REORDER */}
-            {activeTab === 'reorder' && (
+            {!liteMode && activeTab === 'reorder' && (
               <ReorderTab {...appState} />
             )}
 
 
 
             {/* NO-APP CUSTOMER LOYALTY */}
-            {activeTab === 'loyalty' && (
+            {!liteMode && activeTab === 'loyalty' && (
               <LoyaltyTab {...appState} />
             )}
 
             {/* CUSTOMER RATINGS & NPS TAB */}
-            {activeTab === 'ratings' && (
+            {!liteMode && activeTab === 'ratings' && (
               <RatingsTab {...appState} openCustomerCard={openCustomerCard} />
             )}
 
             {/* WHATSAPP INBOX & TWO-WAY REPLY TAB (OWNER & MANAGER ONLY) */}
-            {activeTab === 'whatsapp_inbox' && (
+            {!liteMode && activeTab === 'whatsapp_inbox' && (
               <WhatsappInboxTab
                 API_BASE={API_BASE}
                 activeStore={activeStore}
@@ -2872,7 +2882,7 @@ export default function App() {
             )}
 
             {/* PROFILE TAB */}
-            {activeTab === 'profile' && (
+            {!liteMode && activeTab === 'profile' && (
               <ProfileTab 
                 darkMode={darkMode}
                 setDarkMode={setDarkMode}
@@ -2897,22 +2907,22 @@ export default function App() {
             )}
 
             {/* PRODUCT EXCHANGES & REPLACEMENTS */}
-            {['returns', 'exchanges'].includes(activeTab) && (
+            {!liteMode && ['returns', 'exchanges'].includes(activeTab) && (
               <ExchangeTab {...appState} />
             )}
 
             {/* 9. VIP & DORMANT */}
-            {['customerinsights', 'vip', 'dormant'].includes(activeTab) && (
+            {!liteMode && ['customerinsights', 'vip', 'dormant'].includes(activeTab) && (
               <CustomerInsightsTab {...appState} />
             )}
 
             {/* 10. POCKET KHATA (COUNTER PETTY CASH & EXPENSE JOURNAL) */}
-            {activeTab === 'pocket_khata' && (
+            {!liteMode && activeTab === 'pocket_khata' && (
               <PocketKhataTab {...appState} />
             )}
 
             {/* ZERO-MOUSE SPEED BILLING POS (F1-F12) */}
-            {activeTab === 'speed_billing' && (
+            {!liteMode && activeTab === 'speed_billing' && (
               <SpeedBillingModal
                 isOpen={true}
                 onClose={() => {
@@ -2927,7 +2937,7 @@ export default function App() {
             )}
 
             {/* 11. CASH DRAWER DENOMINATION & NIGHT CLOSING */}
-            {activeTab === 'denomination' && (
+            {!liteMode && activeTab === 'denomination' && (
               <DenominationModal
                 isOpen={true}
                 onClose={() => setActiveTab('pocket_khata')}
@@ -2938,12 +2948,12 @@ export default function App() {
 
 
             {/* 12. HOLD & RESERVE DESK */}
-            {activeTab === 'hold_desk' && (
+            {!liteMode && activeTab === 'hold_desk' && (
               <HoldDeskTab darkMode={darkMode} activeStore={activeStore} />
             )}
 
             {/* 12b. PENDING TAGS DESK (B1G2 SINGLE-PIECE MANAGER) */}
-            {activeTab === 'pending_tags' && (
+            {!liteMode && activeTab === 'pending_tags' && (
               <PendingTagsTab
                 darkMode={darkMode}
                 activeStore={activeStore}
@@ -2964,7 +2974,7 @@ export default function App() {
 
 
             {/* 18. ALTERATIONS DESK */}
-            {activeTab === 'alterations' && (
+            {!liteMode && activeTab === 'alterations' && (
               <AlterationsTab
                 darkMode={darkMode}
                 activeStore={activeStore}
@@ -2975,22 +2985,22 @@ export default function App() {
             )}
 
             {/* 19. STAFF LEADERBOARD & INCENTIVES */}
-            {activeTab === 'staff_leaderboard' && (
+            {!liteMode && activeTab === 'staff_leaderboard' && (
               <StaffLeaderboardTab API_BASE={API_BASE} />
             )}
 
             {/* 20. GOODS IN TRANSIT */}
-            {activeTab === 'transit' && (
+            {!liteMode && activeTab === 'transit' && (
               <GoodsInTransitTab darkMode={darkMode} API_BASE={API_BASE} activeStore={activeStore} />
             )}
 
             {/* 20B. INTER-BRANCH TRANSFERS */}
-            {activeTab === 'ibt' && (
+            {!liteMode && activeTab === 'ibt' && (
               <InterBranchTransferTab API_BASE={API_BASE} darkMode={darkMode} activeStore={activeStore} />
             )}
 
             {/* 22. STAFF STOCK CHECKER */}
-            {activeTab === 'stock_checker' && (
+            {!liteMode && activeTab === 'stock_checker' && (
               <StaffStockCheckerPage
                 API_BASE={API_BASE}
                 activeStore={activeStore}
@@ -2999,8 +3009,17 @@ export default function App() {
               />
             )}
 
+            {/* 22B. INVENTORY SEARCH AGENT */}
+            {!liteMode && activeTab === 'inventory_agent' && (
+              <InventorySearchAgentTab
+                API_BASE={API_BASE}
+                activeStore={activeStore}
+                darkMode={darkMode}
+              />
+            )}
+
             {/* 23. STORE CONTROL HUB / MOBILE INPUTS */}
-            {activeTab === 'owner_hub' && (
+            {!liteMode && activeTab === 'owner_hub' && (
               <OwnerHubTab
                 API_BASE={API_BASE}
                 activeStore={activeStore}
@@ -3012,7 +3031,7 @@ export default function App() {
             {/* 21. DEAD-STOCK DEPRECIATION CLOCK & CLEARANCE MATRIX */}
             
 
-            {/* DIGITAL WARDROBE PASSPORT MODAL (Available globally) */}{!['vip', 'dormant'].includes(activeTab) && <CustomerProfileModal {...appState} />}
+            {/* DIGITAL WARDROBE PASSPORT MODAL (Available globally) */}{!liteMode && !['vip', 'dormant'].includes(activeTab) && <CustomerProfileModal {...appState} />}
           </Suspense>
           </ErrorBoundary>
         </div>
@@ -3507,45 +3526,68 @@ export default function App() {
               }`}>Sales</span>
           </button>
 
-          {/* STOCK */}
-          <button
-            onClick={() => { setActiveTab('inventory'); setIsMobileMenuOpen(false); }}
-            className="flex flex-col items-center justify-center flex-1 py-1.5 gap-0.5 cursor-pointer group active:scale-95 transition-transform"
-          >
-            <div className={`flex items-center justify-center w-12 h-7 rounded-full transition-all duration-200 ${activeTab === 'inventory'
-                ? darkMode ? 'bg-amber-500/20 shadow-[0_0_12px_rgba(245,158,11,0.25)]' : 'bg-amber-100 shadow-sm'
-                : 'bg-transparent'
-              }`}>
-              <Package className={`w-5 h-5 transition-colors ${activeTab === 'inventory'
-                  ? darkMode ? 'text-amber-400' : 'text-amber-600'
-                  : darkMode ? 'text-slate-400' : 'text-slate-500'
-                }`} />
-            </div>
-            <span className={`text-[10px] font-bold transition-colors ${activeTab === 'inventory'
-                ? darkMode ? 'text-amber-400' : 'text-amber-600'
-                : darkMode ? 'text-slate-500' : 'text-slate-400'
-              }`}>Stock</span>
-          </button>
-
-          {/* KHATA */}
-          <button
-            onClick={() => { setActiveTab('pocket_khata'); setIsMobileMenuOpen(false); }}
-            className="flex flex-col items-center justify-center flex-1 py-1.5 gap-0.5 cursor-pointer group active:scale-95 transition-transform"
-          >
-            <div className={`flex items-center justify-center w-12 h-7 rounded-full transition-all duration-200 ${activeTab === 'pocket_khata'
-                ? darkMode ? 'bg-emerald-500/20 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'bg-emerald-100 shadow-sm'
-                : 'bg-transparent'
-              }`}>
-              <Wallet className={`w-5 h-5 transition-colors ${activeTab === 'pocket_khata'
+          {liteMode ? (
+            <button
+              onClick={() => { setActiveTab('automation'); setIsMobileMenuOpen(false); }}
+              className="flex flex-col items-center justify-center flex-1 py-1.5 gap-0.5 cursor-pointer group active:scale-95 transition-transform"
+            >
+              <div className={`flex items-center justify-center w-12 h-7 rounded-full transition-all duration-200 ${activeTab === 'automation'
+                  ? darkMode ? 'bg-emerald-500/20 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'bg-emerald-100 shadow-sm'
+                  : 'bg-transparent'
+                }`}>
+                <Terminal className={`w-5 h-5 transition-colors ${activeTab === 'automation'
+                    ? darkMode ? 'text-emerald-400' : 'text-emerald-600'
+                    : darkMode ? 'text-slate-400' : 'text-slate-500'
+                  }`} />
+              </div>
+              <span className={`text-[10px] font-bold transition-colors ${activeTab === 'automation'
                   ? darkMode ? 'text-emerald-400' : 'text-emerald-600'
-                  : darkMode ? 'text-slate-400' : 'text-slate-500'
-                }`} />
-            </div>
-            <span className={`text-[10px] font-bold transition-colors ${activeTab === 'pocket_khata'
-                ? darkMode ? 'text-emerald-400' : 'text-emerald-600'
-                : darkMode ? 'text-slate-500' : 'text-slate-400'
-              }`}>Expenses</span>
-          </button>
+                  : darkMode ? 'text-slate-500' : 'text-slate-400'
+                }`}>WhatsApp</span>
+            </button>
+          ) : (
+            <>
+              {/* STOCK */}
+              <button
+                onClick={() => { setActiveTab('inventory'); setIsMobileMenuOpen(false); }}
+                className="flex flex-col items-center justify-center flex-1 py-1.5 gap-0.5 cursor-pointer group active:scale-95 transition-transform"
+              >
+                <div className={`flex items-center justify-center w-12 h-7 rounded-full transition-all duration-200 ${activeTab === 'inventory'
+                    ? darkMode ? 'bg-amber-500/20 shadow-[0_0_12px_rgba(245,158,11,0.25)]' : 'bg-amber-100 shadow-sm'
+                    : 'bg-transparent'
+                  }`}>
+                  <Package className={`w-5 h-5 transition-colors ${activeTab === 'inventory'
+                      ? darkMode ? 'text-amber-400' : 'text-amber-600'
+                      : darkMode ? 'text-slate-400' : 'text-slate-500'
+                    }`} />
+                </div>
+                <span className={`text-[10px] font-bold transition-colors ${activeTab === 'inventory'
+                    ? darkMode ? 'text-amber-400' : 'text-amber-600'
+                    : darkMode ? 'text-slate-500' : 'text-slate-400'
+                  }`}>Stock</span>
+              </button>
+
+              {/* KHATA */}
+              <button
+                onClick={() => { setActiveTab('pocket_khata'); setIsMobileMenuOpen(false); }}
+                className="flex flex-col items-center justify-center flex-1 py-1.5 gap-0.5 cursor-pointer group active:scale-95 transition-transform"
+              >
+                <div className={`flex items-center justify-center w-12 h-7 rounded-full transition-all duration-200 ${activeTab === 'pocket_khata'
+                    ? darkMode ? 'bg-emerald-500/20 shadow-[0_0_12px_rgba(16,185,129,0.25)]' : 'bg-emerald-100 shadow-sm'
+                    : 'bg-transparent'
+                  }`}>
+                  <Wallet className={`w-5 h-5 transition-colors ${activeTab === 'pocket_khata'
+                      ? darkMode ? 'text-emerald-400' : 'text-emerald-600'
+                      : darkMode ? 'text-slate-400' : 'text-slate-500'
+                    }`} />
+                </div>
+                <span className={`text-[10px] font-bold transition-colors ${activeTab === 'pocket_khata'
+                    ? darkMode ? 'text-emerald-400' : 'text-emerald-600'
+                    : darkMode ? 'text-slate-500' : 'text-slate-400'
+                  }`}>Expenses</span>
+              </button>
+            </>
+          )}
 
           {/* MORE / MENU */}
           <button

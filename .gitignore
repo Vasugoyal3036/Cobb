@@ -56,6 +56,8 @@ CobbDashboard/backups/
 CobbDashboard/*.bak
 CobbDashboard/.env
 CobbRetailCRM_Package/
+CobbLite_Package/
+cobb-ui/.env.lite
 *.old.jsx
 CobbDashboard/.last_boot_alert.json
 cobb-ui/release/

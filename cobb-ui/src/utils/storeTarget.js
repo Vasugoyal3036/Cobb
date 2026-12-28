@@ -1,3 +1,5 @@
+import { getRuntimeConfig, isLiteEdition } from './edition';
+
 export const PUNDRI_STORE_ID = 'DEMO_STORE_001';
 export const NIGDHU_STORE_ID = 'STORE_NIGDHU_002';
 export const HQ_STORE_ID = 'ALL';
@@ -26,17 +28,43 @@ export const STORE_METADATA = {
 };
 
 export function getStoreMeta(storeId) {
+  const rc = getRuntimeConfig();
+  const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
+  const lite = isLiteEdition();
+  const configuredId = String(rc.storeId || env.VITE_LOCKED_STORE_ID || env.VITE_DEFAULT_STORE_ID || '').trim();
+  if (lite || (configuredId && (!storeId || storeId === configuredId))) {
+    const id = storeId || configuredId || 'STORE_001';
+    const name = String(rc.storeName || env.VITE_STORE_NAME || '').trim() || (lite ? 'Partner Store' : STORE_METADATA[id]?.name || 'Store');
+    const shortName = String(rc.shortName || env.VITE_STORE_SHORT_NAME || '').trim() || name;
+    return {
+      id,
+      name,
+      shortName,
+      code: String(rc.code || env.VITE_STORE_CODE || 'STORE01').trim(),
+      city: String(rc.city || rc.location || env.VITE_STORE_LOCATION || '').trim(),
+      phoneLink: String(rc.phoneLink || env.VITE_PHONE_LINK_URL || '').trim(),
+    };
+  }
   return STORE_METADATA[storeId] || STORE_METADATA[PUNDRI_STORE_ID];
 }
 
 /**
- * Resolves the locked store target from runtime hostname or Vite environment config.
+ * Resolves the locked store target from runtime config, hostname, or Vite environment config.
+ * - `runtime-config.js` (`window.__COBB_RUNTIME_CONFIG__`) -> strictly locked when `storeId` is set
  * - `cobb-store.web.app` / `cobb-store.firebaseapp.com` -> strictly locked to Pundri (`DEMO_STORE_001`)
  * - `cobb-nigdhu.web.app` / `cobb-nigdhu.firebaseapp.com` (or any `*nigdhu*` host) -> strictly locked to Nigdhu (`STORE_NIGDHU_002`)
- * - Local POS counter / Electron -> uses `VITE_LOCKED_STORE_ID` / `VITE_DEFAULT_STORE_ID` (`STORE_NIGDHU_002`), locked by default
+ * - Local POS counter / Electron -> uses `VITE_LOCKED_STORE_ID` / `VITE_DEFAULT_STORE_ID`, locked by default
  */
 export function resolveStoreTarget(options = {}) {
+  const rc = options.runtimeConfig || getRuntimeConfig();
   const env = options.env || (typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {});
+  const lite = isLiteEdition();
+
+  const runtimeStoreId = String(rc.storeId || '').trim();
+  if (runtimeStoreId) {
+    return { storeId: runtimeStoreId, isLocked: true, source: 'runtime-config' };
+  }
+
   const rawHost =
     options.hostname !== undefined
       ? options.hostname
@@ -49,6 +77,11 @@ export function resolveStoreTarget(options = {}) {
   const envLocked = String(env.VITE_LOCKED_STORE_ID || '').trim();
   if (envLocked) {
     return { storeId: envLocked, isLocked: true, source: 'env-locked' };
+  }
+
+  if (lite) {
+    const liteStore = String(env.VITE_DEFAULT_STORE_ID || '').trim() || 'STORE_001';
+    return { storeId: liteStore, isLocked: true, source: 'lite-default' };
   }
 
   // Dedicated Cobb Headquarters domain (Both branches brief view)
@@ -91,7 +124,7 @@ export function isStoreSiteLocked(options = {}) {
  */
 export function resolveStoreDocId(activeStore, options = {}) {
   const target = resolveStoreTarget(options);
-  if (target.source === 'host-pundri' || target.source === 'host-nigdhu') {
+  if (target.source === 'host-pundri' || target.source === 'host-nigdhu' || target.source === 'runtime-config' || isLiteEdition()) {
     return target.storeId;
   }
   if (!activeStore || activeStore === 'ALL') return target.storeId;
@@ -101,7 +134,12 @@ export function resolveStoreDocId(activeStore, options = {}) {
 
 /** Returns the canonical Phone Link base URL (e.g. `https://cobb-nigdhu.web.app`) for a store. */
 export function getPhoneLinkUrl(storeId, options = {}) {
+  const rc = options.runtimeConfig || getRuntimeConfig();
+  if (rc.phoneLink) return String(rc.phoneLink).replace(/\/+$/, '');
   const resolved = storeId || getLockedStoreId(options);
+  if (isLiteEdition()) {
+    return getStoreMeta(resolved).phoneLink || (typeof window !== 'undefined' && window.location ? window.location.origin : '');
+  }
   return resolved === PUNDRI_STORE_ID ? PUNDRI_PHONE_LINK : NIGDHU_PHONE_LINK;
 }
 

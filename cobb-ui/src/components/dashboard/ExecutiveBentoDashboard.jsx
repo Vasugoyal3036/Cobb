@@ -61,7 +61,8 @@ import ExecutiveKpiStrip from './ExecutiveKpiStrip';
 import GoodsInTransitDesk from '../GoodsInTransitDesk';
 import QuickToolsWidget from './QuickToolsWidget';
 import MultiStoreFleetMatrix from './MultiStoreFleetMatrix';
-import { isStoreSiteLocked } from '../../utils/storeTarget';
+import { isStoreSiteLocked, getStoreMeta } from '../../utils/storeTarget';
+import { isLiteEdition } from '../../utils/edition';
 
 const AlterationSlipModal = lazy(() => import('../AlterationSlipModal'));
 const MissionControlModal = lazy(() => import('./MissionControlModal'));
@@ -236,6 +237,8 @@ const ExecutiveBentoDashboard = (props) => {
   const selectedCalendarDay = props.selectedCalendarDay !== undefined ? props.selectedCalendarDay : internalSelectedCalendarDay;
   const setSelectedCalendarDay = props.setSelectedCalendarDay || setInternalSelectedCalendarDay;
 
+  const liteMode = isLiteEdition();
+  const liteStoreMeta = liteMode ? getStoreMeta(activeStore) : null;
   // Live Sync ticker state & Cloud Sentry Offline Detection
   const [syncResetSignal, setSyncResetSignal] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -475,11 +478,17 @@ const ExecutiveBentoDashboard = (props) => {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-sm sm:text-base font-black tracking-tight uppercase flex items-center">
-                <span className="text-white">COB</span><span className="text-red-600">B</span>
-                <span className="ml-1.5 text-xs text-zinc-300 font-extrabold">Showroom Command Desk</span>
+                {liteMode ? (
+                  <span className="text-white">{liteStoreMeta?.name || 'Partner Store'}</span>
+                ) : (
+                  <>
+                    <span className="text-white">COB</span><span className="text-red-600">B</span>
+                    <span className="ml-1.5 text-xs text-zinc-300 font-extrabold">Showroom Command Desk</span>
+                  </>
+                )}
               </h1>
               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full cobb-red-badge">
-                {activeStore === 'DEMO_STORE_001' ? 'PUNDRI SHOWROOM #001' : 'NIGDHU SHOWROOM #002'}
+                {liteMode ? (liteStoreMeta?.code || 'STORE') : (activeStore === 'DEMO_STORE_001' ? 'PUNDRI SHOWROOM #001' : 'NIGDHU SHOWROOM #002')}
               </span>
             </div>
             <div className="flex items-center gap-2 mt-0.5 text-xs text-zinc-400 font-medium">
@@ -525,47 +534,51 @@ const ExecutiveBentoDashboard = (props) => {
             <span className="hidden sm:inline">{isSyncing ? 'Syncing...' : 'Force Sync'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => typeof setActiveTab === 'function' && setActiveTab('owner_hub')}
-            className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-200/80 dark:border-white/[0.08] transition-all cursor-pointer flex items-center gap-1.5 active:scale-95"
-            title="Open Store Controls & Mobile Inputs"
-          >
-            <Sliders className="w-3.5 h-3.5 text-slate-400" />
-            <span className="hidden sm:inline">Store Inputs</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowMissionControl(true)}
-            className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-black shadow-md shadow-emerald-600/25 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95"
-            title="Open Fullscreen TV Wall / Mission Control Mode (Ctrl+Shift+T)"
-          >
-            <Tv className="w-3.5 h-3.5" />
-            <span>TV Wall</span>
-          </button>
-
-          {/* Perspective Selector Segmented Control */}
-          <div className="flex items-center gap-1 bg-slate-100 dark:bg-black/50 p-1 rounded-xl border border-slate-200/80 dark:border-white/[0.08] text-xs font-bold overflow-x-auto no-scrollbar max-w-full">
-            {[
-              { id: 'bento', label: '📊 Command Center' },
-              { id: 'counter', label: '🏷️ Counter Desk' },
-              ...(!isStoreLocked ? [{ id: 'fleet', label: '🏢 Multi-Store Fleet' }] : [])
-            ].map((view) => (
+          {!liteMode && (
+            <>
               <button
-                key={view.id}
                 type="button"
-                onClick={() => setActivePerspective(view.id)}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer text-xs font-black flex items-center gap-1 whitespace-nowrap active:scale-95 ${
-                  activePerspective === view.id
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm border border-slate-200/80 dark:border-white/[0.1]'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
+                onClick={() => typeof setActiveTab === 'function' && setActiveTab('owner_hub')}
+                className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-slate-200 text-xs font-bold border border-slate-200/80 dark:border-white/[0.08] transition-all cursor-pointer flex items-center gap-1.5 active:scale-95"
+                title="Open Store Controls & Mobile Inputs"
               >
-                <span>{view.label}</span>
+                <Sliders className="w-3.5 h-3.5 text-slate-400" />
+                <span className="hidden sm:inline">Store Inputs</span>
               </button>
-            ))}
-          </div>
+
+              <button
+                type="button"
+                onClick={() => setShowMissionControl(true)}
+                className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-black shadow-md shadow-emerald-600/25 transition-all cursor-pointer flex items-center gap-1.5 active:scale-95"
+                title="Open Fullscreen TV Wall / Mission Control Mode (Ctrl+Shift+T)"
+              >
+                <Tv className="w-3.5 h-3.5" />
+                <span>TV Wall</span>
+              </button>
+
+              {/* Perspective Selector Segmented Control */}
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-black/50 p-1 rounded-xl border border-slate-200/80 dark:border-white/[0.08] text-xs font-bold overflow-x-auto no-scrollbar max-w-full">
+                {[
+                  { id: 'bento', label: '📊 Command Center' },
+                  { id: 'counter', label: '🏷️ Counter Desk' },
+                  ...(!isStoreLocked ? [{ id: 'fleet', label: '🏢 Multi-Store Fleet' }] : [])
+                ].map((view) => (
+                  <button
+                    key={view.id}
+                    type="button"
+                    onClick={() => setActivePerspective(view.id)}
+                    className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer text-xs font-black flex items-center gap-1 whitespace-nowrap active:scale-95 ${
+                      activePerspective === view.id
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm border border-slate-200/80 dark:border-white/[0.1]'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <span>{view.label}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -598,7 +611,7 @@ const ExecutiveBentoDashboard = (props) => {
           {/* ---------------------------------------------------------------------
               LEFT WING (7 COLUMNS): LIVE STORE PULSE STREAM & COUNTER COCKPIT
               --------------------------------------------------------------------- */}
-          <div className="lg:col-span-7 space-y-5">
+          <div className={`${liteMode ? 'lg:col-span-12' : 'lg:col-span-7'} space-y-5`}>
             {/* CARD A1: LIVE STORE PULSE STREAM */}
             <div className="glass-card-obsidian rounded-2xl overflow-hidden flex flex-col h-[480px]">
               {/* Card Header with Controls */}
@@ -811,6 +824,7 @@ const ExecutiveBentoDashboard = (props) => {
             </div>
 
             {/* CARD A2: COUNTER SPEED OPERATIONS DESK (QUICK TOOLS COCKPIT) */}
+            {!liteMode && (
             <div className="glass-card-obsidian rounded-2xl overflow-hidden p-4 sm:p-5 border border-slate-200/80 dark:border-white/[0.08]">
               <div className="flex items-center gap-2 pb-3 mb-3 border-b border-inherit">
                 <span className="p-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-black shadow-sm">
@@ -853,11 +867,44 @@ const ExecutiveBentoDashboard = (props) => {
                 setShowAlterationModal={setShowAlterationModal}
               />
             </div>
+            )}
+
+            {liteMode && (
+              <div className="glass-card-obsidian rounded-2xl p-4 border border-emerald-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 bg-emerald-500/10 text-emerald-400 rounded-xl border border-emerald-500/20 shrink-0">
+                    <Send className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-xs uppercase tracking-wider text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <span>WhatsApp Auto-Bill Receipts</span>
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                    </h3>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {Array.isArray(automationDispatches) && automationDispatches.length > 0
+                        ? `${automationDispatches.length} receipts dispatched recently`
+                        : 'POS listener & WhatsApp Gateway ready for automatic bill receipts'}
+                    </p>
+                  </div>
+                </div>
+                {typeof setActiveTab === 'function' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('automation')}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 shrink-0 active:scale-95"
+                  >
+                    <span>Open Automation Engine</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* ---------------------------------------------------------------------
               RIGHT WING (5 COLUMNS): STRATEGIC OPERATIONS, CALENDAR & SUPPLY CHAIN
               --------------------------------------------------------------------- */}
+          {!liteMode && (
           <div className="lg:col-span-5 space-y-5">
             {/* CARD B1: SALES PERFORMANCE CALENDAR */}
             <div className="glass-card-obsidian p-4 sm:p-5 rounded-2xl relative overflow-visible border border-slate-200/80 dark:border-white/[0.08]">
@@ -1165,6 +1212,7 @@ const ExecutiveBentoDashboard = (props) => {
               )}
             </div>
           </div>
+          )}
         </div>
       )}
 

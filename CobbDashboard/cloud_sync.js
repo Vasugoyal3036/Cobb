@@ -332,10 +332,21 @@ async function sendWhatsAppToOwners(message, tag = 'ALERT', targetNumbers = null
     }
 }
 
+const IS_LITE_EDITION = String(process.env.APP_EDITION || '').trim().toLowerCase() === 'whatsapp_lite';
+
 // --- SMART TIERED SYNC ENDPOINTS ---
 // Tier 1: Real-Time Operational Data (Every 2 minutes)
 // Key daily numbers that need frequent updates for store owner visibility
-const operationalEndpoints = [
+const operationalEndpoints = IS_LITE_EDITION
+    ? [
+        "/api/sales/overview",
+        { url: "/api/sales/live?days=7", docName: "sales_live" },
+        "/api/gateway/status",
+        "/api/system/health",
+        "/api/automation/status",
+        { url: "/api/config/current", docName: "store_config" }
+    ]
+    : [
     "/api/sales/overview",
     { url: "/api/sales/live?days=7", docName: "sales_live" },
     { url: "/api/sales/daily-month", docName: "sales_daily-month", aliasDocs: ["sales_daily_month"] },
@@ -362,7 +373,7 @@ const operationalEndpoints = [
 
 // Tier 2: Standard Daily Operations (Every 15 minutes)
 // Data that shifts occasionally throughout the business day
-const standardEndpoints = [
+const standardEndpoints = IS_LITE_EDITION ? [] : [
     { url: "/api/sales/history?days=30&limit=300", docName: "sales_history" },
     "/api/analytics/top-movers",
     "/api/sales/returns",
@@ -389,7 +400,7 @@ const standardEndpoints = [
 
 // Tier 3: Deep Analytics & Heavy Catalog (Every 60 minutes)
 // Heavy tables that place high load on SQL/disk (inventory, taxes, profiles)
-const deepAnalyticsEndpoints = [
+const deepAnalyticsEndpoints = IS_LITE_EDITION ? [] : [
     "/api/inventory",
     { url: "/api/inventory/dead-stock", docName: "inventory_dead-stock", aliasDocs: ["inventory_dead_stock"] },
     "/api/inventory/category-report",
@@ -1927,9 +1938,11 @@ function startSyncAgent() {
         checkAndDispatchPcBootAlert();
 
         // 2. Attach real-time config listeners BEFORE baseline sync so cloud ownerGroupId is never overwritten
-        listenForStaffConfigChanges();
-        listenForStoreConfigChanges();
-        listenForWhatsAppOutbox();
+        if (!IS_LITE_EDITION) {
+            listenForStaffConfigChanges();
+            listenForStoreConfigChanges();
+            listenForWhatsAppOutbox();
+        }
 
         // 3. Fast staggered baseline sync (Operational at +1s, Standard at +4s, Deep Analytics at +10s)
         setTimeout(() => {
@@ -1937,21 +1950,25 @@ function startSyncAgent() {
                 console.warn('[SYNC AGENT] Initial operational sync notice:', err.message);
             });
         }, 1000);
-        setTimeout(() => {
-            syncEndpointList(standardEndpoints, 'Standard Tier').catch(err => {
-                console.warn('[SYNC AGENT] Initial standard sync notice:', err.message);
-            });
-        }, 4000);
-        setTimeout(() => {
-            syncEndpointList(deepAnalyticsEndpoints, 'Deep Analytics Tier').catch(err => {
-                console.warn('[SYNC AGENT] Initial deep analytics sync notice:', err.message);
-            });
-        }, 10000);
+        if (!IS_LITE_EDITION) {
+            setTimeout(() => {
+                syncEndpointList(standardEndpoints, 'Standard Tier').catch(err => {
+                    console.warn('[SYNC AGENT] Initial standard sync notice:', err.message);
+                });
+            }, 4000);
+            setTimeout(() => {
+                syncEndpointList(deepAnalyticsEndpoints, 'Deep Analytics Tier').catch(err => {
+                    console.warn('[SYNC AGENT] Initial deep analytics sync notice:', err.message);
+                });
+            }, 10000);
+        }
 
         // 4. Start balanced tiered intervals & remote test listeners
-        checkAndDispatchCheckoutAlerts();
-        checkAndDispatchCancelledBillAlerts();
-        listenForTestAlertsAndDispatchFcm();
+        if (!IS_LITE_EDITION) {
+            checkAndDispatchCheckoutAlerts();
+            checkAndDispatchCancelledBillAlerts();
+            listenForTestAlertsAndDispatchFcm();
+        }
         listenForForceSyncTriggers();
         const isClosedNight = (closeHour = 23, openHour = 8) => {
             const h = new Date().getHours();
@@ -1961,23 +1978,25 @@ function startSyncAgent() {
             if (isClosedNight(23, 8)) return;
             syncEndpointList(operationalEndpoints, 'Operational Tier');
         }, OPERATIONAL_INTERVAL);
-        setInterval(() => {
-            if (isClosedNight(23, 8)) return;
-            syncEndpointList(standardEndpoints, 'Standard Tier');
-        }, STANDARD_INTERVAL);
-        setInterval(() => {
-            if (isClosedNight(22, 9)) {
-                console.log(`[SYNC AGENT] 🌙 Store closed. Skipping heavy catalog sync.`);
-                return;
-            }
-            syncEndpointList(deepAnalyticsEndpoints, 'Deep Analytics Tier');
-        }, DEEP_ANALYTICS_INTERVAL);
-        setInterval(() => {
-            if (!isClosedNight(23, 8)) checkAndDispatchCheckoutAlerts();
-        }, CHECKOUT_INTERVAL);
-        setInterval(() => {
-            if (!isClosedNight(23, 8)) checkAndDispatchCancelledBillAlerts();
-        }, CANCELLED_INTERVAL);
+        if (!IS_LITE_EDITION) {
+            setInterval(() => {
+                if (isClosedNight(23, 8)) return;
+                syncEndpointList(standardEndpoints, 'Standard Tier');
+            }, STANDARD_INTERVAL);
+            setInterval(() => {
+                if (isClosedNight(22, 9)) {
+                    console.log(`[SYNC AGENT] 🌙 Store closed. Skipping heavy catalog sync.`);
+                    return;
+                }
+                syncEndpointList(deepAnalyticsEndpoints, 'Deep Analytics Tier');
+            }, DEEP_ANALYTICS_INTERVAL);
+            setInterval(() => {
+                if (!isClosedNight(23, 8)) checkAndDispatchCheckoutAlerts();
+            }, CHECKOUT_INTERVAL);
+            setInterval(() => {
+                if (!isClosedNight(23, 8)) checkAndDispatchCancelledBillAlerts();
+            }, CANCELLED_INTERVAL);
+        }
         setInterval(updateHeartbeat, HEARTBEAT_INTERVAL);
 
         // 3. Nightly closing digest scheduled trigger (DISABLED per user request)

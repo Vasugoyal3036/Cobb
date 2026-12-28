@@ -12,6 +12,7 @@ const axios = require('axios');
 const { resolveStoreIdentity } = require('./store_identity');
 const { readJsonSafe, writeJsonAtomic, writeTextAtomic, createDailyBackupSnapshot } = require('./json_storage');
 require('dotenv').config();
+const IS_LITE_EDITION = String(process.env.APP_EDITION || '').trim().toLowerCase() === 'whatsapp_lite';
 
 const CRITICAL_JSON_FILES = [
     'store_config.json',
@@ -1895,6 +1896,55 @@ app.get('/api/inventory', async (req, res) => {
         res.json(result.recordset);
     } catch (err) {
         res.status(500).json({ error: err.message });
+    }
+});
+
+// Natural-language inventory query parser (Gemini-powered with safe fallback for offline/Phone Link)
+app.post('/api/inventory/ai-search', async (req, res) => {
+    try {
+        const rawQuery = String(req.body?.query || '').trim();
+        const defaultBranchId = String(req.body?.defaultBranchId || 'DEMO_STORE_001').trim();
+        if (!rawQuery) {
+            return res.status(400).json({ success: false, error: 'query is required' });
+        }
+        if (!process.env.GEMINI_API_KEY) {
+            return res.json({ success: true, engine: 'fallback', parsed: null });
+        }
+
+        const prompt = `Convert this menswear retail store inventory search query into a strict JSON filter object.
+Return ONLY raw JSON (no markdown, no explanation) matching this schema:
+{
+  "intent": "lookup" | "stockout" | "low_stock",
+  "branches": ["DEMO_STORE_001" | "STORE_NIGDHU_002"],
+  "categories": ["tshirt"|"shirt"|"denim"|"trouser"|"lower"|"short"|"cargo"|"blazer"|"jacket"|"kurta"|"footwear"|"belt"|"wallet"|"socks"|"tie"|"innerwear"|"perfume"|"cap"],
+  "colors": [lowercase color words like "black", "navy", "white", "sky blue"],
+  "sizes": [uppercase sizes like "S","M","L","XL","2XL","30","32","34","38","40","42"],
+  "minPrice": number | null,
+  "maxPrice": number | null,
+  "maxQty": number | null,
+  "barcode": string,
+  "articleToken": string,
+  "keywords": [lowercase extra descriptors like "formal","casual","slim","check","linen"],
+  "sortBy": "relevance" | "mrp_asc" | "mrp_desc" | "qty_desc"
+}
+Rules:
+- DEMO_STORE_001 = Pundri, STORE_NIGDHU_002 = Nigdhu.
+- Default "branches" to ["${defaultBranchId}"] UNLESS the query explicitly mentions Pundri, Nigdhu, or both/all branches.
+- Do not put category/color/size/branch words into "keywords".
+- Use intent "stockout" when user asks for out of stock / missing / broken sizes / zero stock / nahi hai / khatam.
+- Use intent "low_stock" when user asks for low stock / only 1 piece / last piece / running low.
+Query: ${JSON.stringify(rawQuery)}`;
+
+        const model = getAiModel();
+        const aiPromise = model.generateContent(prompt);
+        const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini timeout')), 8000));
+        const result = await Promise.race([aiPromise, timeoutPromise]);
+        const text = result?.response?.text?.() || '';
+        const cleaned = text.replace(/```json\s*/gi, '').replace(/```/g, '').trim();
+        const parsed = JSON.parse(cleaned);
+        return res.json({ success: true, engine: 'gemini', parsed });
+    } catch (err) {
+        return res.json({ success: true, engine: 'fallback', parsed: null, reason: err.message });
     }
 });
 
@@ -5211,11 +5261,13 @@ app.listen(PORT, () => {
             /* ignore */
         }
 
-        // 4. EOD Auto-Dispatch Supervisor & Recovery
-        try {
-            await checkAndAutoDispatchEod();
-        } catch (eodErr) {
-            /* ignore */
+        // 4. EOD Auto-Dispatch Supervisor & Recovery (disabled in whatsapp_lite edition)
+        if (!IS_LITE_EDITION) {
+            try {
+                await checkAndAutoDispatchEod();
+            } catch (eodErr) {
+                /* ignore */
+            }
         }
 
         // 5. Automated Daily Nightly Database Backup (Runs once after 23:00)

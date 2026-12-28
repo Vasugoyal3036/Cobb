@@ -3,6 +3,7 @@ import axios from 'axios';
 import { db } from '../../utils/firebase';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { resolveStoreDocId, getStoreMeta } from '../../utils/storeTarget';
+import { isLiteEdition } from '../../utils/edition';
 import {
   LineChart,
   MessageCircle,
@@ -96,6 +97,7 @@ const AutomationEngineTab = (props) => {
     renderLogLine
   } = props;
 
+  const liteMode = isLiteEdition();
   const targetStoreId = resolveStoreDocId(activeStore);
   const storeMeta = getStoreMeta(targetStoreId);
   const [waOffersText, setWaOffersText] = useState('');
@@ -103,6 +105,7 @@ const AutomationEngineTab = (props) => {
   const [offersSaveNotice, setOffersSaveNotice] = useState('');
 
   useEffect(() => {
+    if (liteMode) return;
     let mounted = true;
     const loadOffers = async () => {
       if (API_BASE) {
@@ -270,44 +273,48 @@ const AutomationEngineTab = (props) => {
                 </div>
 
                 {/* Branch WhatsApp Group Picker for Owner Bills & Alerts */}
-                <WhatsappGroupPickerCard
-                  API_BASE={API_BASE}
-                  activeStore={activeStore}
-                  storeName={storeMeta.shortName}
-                  darkMode={darkMode}
-                />
+                {!liteMode && (
+                  <>
+                    <WhatsappGroupPickerCard
+                      API_BASE={API_BASE}
+                      activeStore={activeStore}
+                      storeName={storeMeta.shortName}
+                      darkMode={darkMode}
+                    />
 
-                {/* Editable WhatsApp Reply "4" (Offers) Message */}
-                <div className="bg-white dark:bg-[#0d0e12] p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-sm space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <h4 className="font-bold text-slate-800 dark:text-white text-base flex items-center">
-                        <Tag className="w-5 h-5 mr-2 text-emerald-500" /> WhatsApp Menu Option 4 — In-Store Offers Text ({storeMeta.shortName})
-                      </h4>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        Sent when a customer replies <code className="font-mono font-bold">4</code>. Leave blank to auto-list your active Store Control Hub promotions.
-                      </p>
+                    {/* Editable WhatsApp Reply "4" (Offers) Message */}
+                    <div className="bg-white dark:bg-[#0d0e12] p-6 rounded-2xl border border-slate-200 dark:border-white/10 shadow-sm space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <h4 className="font-bold text-slate-800 dark:text-white text-base flex items-center">
+                            <Tag className="w-5 h-5 mr-2 text-emerald-500" /> WhatsApp Menu Option 4 — In-Store Offers Text ({storeMeta.shortName})
+                          </h4>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            Sent when a customer replies <code className="font-mono font-bold">4</code>. Leave blank to auto-list your active Store Control Hub promotions.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleSaveWaOffers}
+                          disabled={savingOffers}
+                          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50 shrink-0"
+                        >
+                          {savingOffers ? 'Saving...' : 'Save Offers Text'}
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        value={waOffersText}
+                        onChange={(e) => setWaOffersText(e.target.value)}
+                        placeholder="e.g. ✨ Flat 50% OFF on Fresh Arrivals | Buy 1 Get 2 Free on selected shirts!"
+                        className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                      />
+                      {offersSaveNotice && (
+                        <p className="text-xs font-semibold text-emerald-500">{offersSaveNotice}</p>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleSaveWaOffers}
-                      disabled={savingOffers}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer disabled:opacity-50 shrink-0"
-                    >
-                      {savingOffers ? 'Saving...' : 'Save Offers Text'}
-                    </button>
-                  </div>
-                  <textarea
-                    rows={3}
-                    value={waOffersText}
-                    onChange={(e) => setWaOffersText(e.target.value)}
-                    placeholder="e.g. ✨ Flat 50% OFF on Fresh Arrivals | Buy 1 Get 2 Free on selected shirts!"
-                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                  />
-                  {offersSaveNotice && (
-                    <p className="text-xs font-semibold text-emerald-500">{offersSaveNotice}</p>
-                  )}
-                </div>
+                  </>
+                )}
 
                 <div className="bg-slate-950/80 backdrop-blur text-slate-300 font-mono text-sm p-6 rounded-2xl border border-slate-800 shadow-inner h-80 overflow-y-auto custom-scrollbar flex flex-col gap-1">
                   <div className="text-slate-500 border-b border-slate-900 pb-3 mb-3 flex justify-between items-center sticky top-0 bg-slate-950/90 py-1 z-10">
@@ -373,6 +380,7 @@ const AutomationEngineTab = (props) => {
                 </div>
 
                 {/* 2-Way Interactive Bot & 30-Min NPS Engine Card */}
+                {!liteMode && (
                 <div className="bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900 text-white p-6 sm:p-8 rounded-3xl border border-slate-800 shadow-2xl space-y-6">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-800">
                     <div>
@@ -464,6 +472,7 @@ const AutomationEngineTab = (props) => {
                     </div>
                   </div>
                 </div>
+                )}
               </div>
 
             

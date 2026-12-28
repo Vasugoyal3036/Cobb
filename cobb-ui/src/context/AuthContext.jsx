@@ -2,7 +2,8 @@ import React, { createContext, useContext, useState, useCallback, useEffect } fr
 import { logAuthEvent } from '../utils/auditLogger';
 import { db } from '../utils/firebase';
 import { doc, getDoc, setDoc, updateDoc, collection, onSnapshot } from 'firebase/firestore';
-import { resolveStoreTarget, getLockedStoreId } from '../utils/storeTarget';
+import { resolveStoreTarget, getLockedStoreId, getStoreMeta } from '../utils/storeTarget';
+import { isLiteEdition, isTabAllowedInEdition } from '../utils/edition';
 
 export const FIRM_NAME = 'Cobb Apparels';
 
@@ -48,11 +49,11 @@ export const ROLE_PERMISSIONS = {
   owner: null, // null = all tabs allowed
   manager: [
     'copilot','dashboard','owner_hub','analytics','monthly','live',
-    'staff_leaderboard','pocket_khata','denomination','pending_tags','hold_desk','returns',
+    'staff_leaderboard','pocket_khata','denomination','pending_tags','hold_desk','inventory_agent','returns',
     'alterations','topmovers','sizematrix','transit','ibt','stock_explorer','deadstock','reorder',
     'smart_bundles','loyalty','ratings','whatsapp_inbox','vip','dormant','wardrobe','retention'
   ],
-  cashier: ['live','denomination','pending_tags','returns','alterations','hold_desk','deadstock'],
+  cashier: ['live','inventory_agent','denomination','pending_tags','returns','alterations','hold_desk','deadstock'],
 };
 
 export const ROLE_LABELS = {
@@ -62,17 +63,20 @@ export const ROLE_LABELS = {
 };
 
 // -- Auth credentials -----------------------------------------------------------
-export const AUTH_CREDENTIALS = {
-  owner: [
-    { username: 'parbhat', password: 'baboo2525', name: 'Parbhat' },
-    { username: 'pardeep', password: 'pardeep2015', name: 'Pardeep' },
-    { username: 'vasu', password: 'vasu3003', name: 'Vasu' },
-    { username: 'akshat', password: 'akshat1519', name: 'Akshat' },
-  ],
-  manager: [
-    { username: 'manager1', password: 'password123', name: 'Store Manager' }
-  ]
-};
+const IS_BUILD_LITE = typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_APP_EDITION === 'whatsapp_lite';
+export const AUTH_CREDENTIALS = IS_BUILD_LITE
+  ? { owner: [], manager: [] }
+  : {
+      owner: [
+        { username: 'parbhat', password: 'baboo2525', name: 'Parbhat' },
+        { username: 'pardeep', password: 'pardeep2015', name: 'Pardeep' },
+        { username: 'vasu', password: 'vasu3003', name: 'Vasu' },
+        { username: 'akshat', password: 'akshat1519', name: 'Akshat' },
+      ],
+      manager: [
+        { username: 'manager1', password: 'password123', name: 'Store Manager' }
+      ]
+    };
 
 const REMEMBER_KEY = 'cobb_owner_remembered';
 // ----------------------------------------------------------------------------
@@ -81,7 +85,23 @@ const AuthContext = createContext();
 export const useAuth = () => useContext(AuthContext);
 
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
+  const liteMode = isLiteEdition();
+  const storeTarget = resolveStoreTarget();
+  const isStoreLocked = liteMode ? true : storeTarget.isLocked;
+  const liteStoreMeta = liteMode ? getStoreMeta(storeTarget.storeId) : null;
+
+  const [user, setUser] = useState(() => {
+    if (liteMode) {
+      return {
+        id: 'store-owner',
+        username: 'owner',
+        role: 'owner',
+        name: liteStoreMeta?.shortName || 'Store Owner',
+        loginTime: new Date().toISOString()
+      };
+    }
+    return null;
+  });
 
   // Clear any previously saved sessions immediately
   useEffect(() => {
@@ -91,9 +111,7 @@ export const AuthProvider = ({ children }) => {
     } catch (e) {}
   }, []);
 
-  const storeTarget = resolveStoreTarget();
-  const isStoreLocked = storeTarget.isLocked;
-  const [storesList, setStoresList] = useState(DEFAULT_STORES);
+  const [storesList, setStoresList] = useState(() => (liteMode && liteStoreMeta ? [liteStoreMeta] : DEFAULT_STORES));
   const [activeStore, setActiveStore] = useState(() => {
     if (isStoreLocked) {
       return storeTarget.storeId;
@@ -105,9 +123,9 @@ export const AuthProvider = ({ children }) => {
     return s;
   });
 
-  // Dynamically listen to all registered stores in Cloud Firestore
+  // Dynamically listen to all registered stores in Cloud Firestore (Full edition only)
   useEffect(() => {
-    if (!db) return;
+    if (liteMode || !db) return;
     try {
       const unsub = onSnapshot(collection(db, 'stores'), (snapshot) => {
         if (!snapshot.empty) {
@@ -357,6 +375,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const canAccessTab = (tabId) => {
+    if (!isTabAllowedInEdition(tabId)) return false;
     const allowed = ROLE_PERMISSIONS[user?.role];
     if (allowed === null || allowed === undefined) return true;
     return allowed.includes(tabId);
@@ -405,7 +424,7 @@ export const AuthProvider = ({ children }) => {
       canAccessTab,
       rememberOwner,
       setRememberOwner,
-      firmName: FIRM_NAME,
+      firmName: liteMode ? (liteStoreMeta?.name || 'Store Dashboard') : FIRM_NAME,
       activeStoreObj: storesList.find(s => s.id === activeStore) || storesList[0],
       requestAccount,
     }}>

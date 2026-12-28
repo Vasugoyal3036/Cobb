@@ -19,6 +19,7 @@ import {
 import AppleWatchRings from './AppleWatchRings';
 import DynamicBreakevenTrendChart from './DynamicBreakevenTrendChart';
 import { calculateDynamicBreakeven } from '../../utils/dynamicBreakevenEngine';
+import { isLiteEdition } from '../../utils/edition';
 
 const ExecutiveKpiStrip = ({
   darkMode,
@@ -26,6 +27,7 @@ const ExecutiveKpiStrip = ({
   overviewStats,
   DAILY_TARGET,
   targetProgress,
+  averageOrderValue = 0,
   userRole,
   setActiveTab,
   setShowReconModal,
@@ -33,6 +35,7 @@ const ExecutiveKpiStrip = ({
   pnlData,
   dailySales = []
 }) => {
+  const liteMode = isLiteEdition();
   const [localExpConfig, setLocalExpConfig] = useState(() => {
     try {
       const raw = localStorage.getItem('cobb_store_config');
@@ -254,6 +257,101 @@ const ExecutiveKpiStrip = ({
       hasBenchmark: lastWeekSales > 0 || currentSales > 0
     };
   }, [overviewStats, dailySales]);
+
+  if (liteMode) {
+    const todayBillsCount = Number(overviewStats?.today?.BillCount || 0);
+    const computedAov = Number(averageOrderValue) || (todayBillsCount > 0 ? Math.round(todaySales / todayBillsCount) : 0);
+    const cashAmt = Number(overviewStats?.today?.CashAmount || 0);
+    const upiAmt = Number(overviewStats?.today?.UPIAmount || 0);
+    const cardAmt = Number(overviewStats?.today?.CardAmount || 0);
+    const yesterdaySales = Number(overviewStats?.yesterday?.TotalSales || 0);
+    const yesterdayBills = Number(overviewStats?.yesterday?.BillCount || 0);
+    const thisWeekSales = Number(overviewStats?.thisWeek?.TotalSales || 0);
+    const thisMonthSales = Number(overviewStats?.thisMonth?.TotalSales || 0);
+    const yestPct = yesterdaySales > 0 ? (((todaySales - yesterdaySales) / yesterdaySales) * 100).toFixed(1) : (todaySales > 0 ? '100.0' : '0.0');
+    const isUpYest = Number(yestPct) >= 0;
+
+    return (
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 lg:gap-5">
+        {/* Card 1: Today's Sales & Payment Split */}
+        <div ref={topCardRef} className="cobb-counter-card col-span-1 sm:col-span-2 p-4 sm:p-5 flex flex-col justify-between transition-all">
+          <div className="flex justify-between items-start gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Today&apos;s Sales</span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold cobb-red-badge">
+                  <Calendar className="w-2.5 h-2.5" />
+                  {wowDayBenchmark.dayName}
+                </span>
+              </div>
+              <h3 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold font-mono tracking-tight text-white mt-1">
+                {formatCurrency(todaySales)}
+              </h3>
+            </div>
+            <div className={`px-2.5 py-1 rounded-xl text-xs font-mono font-bold flex items-center gap-1 ${isUpYest ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25' : 'bg-rose-500/15 text-rose-400 border border-rose-500/25'}`}>
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>{isUpYest ? '+' : ''}{yestPct}% vs yest</span>
+            </div>
+          </div>
+
+          <div className="pt-3 mt-3 border-t border-white/10 grid grid-cols-3 gap-2 text-xs">
+            <div className="flex flex-col justify-center items-center py-2 px-2 rounded-xl bg-white/5 border border-white/5">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Cash</span>
+              <span className="text-sm font-mono font-bold text-emerald-400 mt-0.5">{formatCurrency(cashAmt)}</span>
+            </div>
+            <div className="flex flex-col justify-center items-center py-2 px-2 rounded-xl bg-white/5 border border-white/5">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">UPI</span>
+              <span className="text-sm font-mono font-bold text-sky-400 mt-0.5">{formatCurrency(upiAmt)}</span>
+            </div>
+            <div className="flex flex-col justify-center items-center py-2 px-2 rounded-xl bg-white/5 border border-white/5">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Card</span>
+              <span className="text-sm font-mono font-bold text-purple-400 mt-0.5">{formatCurrency(cardAmt)}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 2: Today's Bills & Average Order Value */}
+        <div className="cobb-counter-card col-span-1 p-4 sm:p-5 flex flex-col justify-between transition-all">
+          <div>
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Bills &amp; Avg Ticket (AOV)</span>
+            <h3 className="text-2xl sm:text-3xl font-extrabold font-mono tracking-tight text-white mt-1">
+              {todayBillsCount} <span className="text-sm font-semibold text-slate-400">Bills</span>
+            </h3>
+          </div>
+          <div className="mt-3 pt-3 border-t border-white/10 space-y-1.5 text-xs font-mono">
+            <div className="flex justify-between items-center">
+              <span className="text-slate-400">Avg Bill Value:</span>
+              <span className="font-bold text-amber-400">{formatCurrency(computedAov)}</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-slate-400">Yesterday:</span>
+              <span className="font-bold text-slate-300">{yesterdayBills} Bills ({formatCurrency(yesterdaySales)})</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 3: Week & Month Overview */}
+        <div className="cobb-counter-card col-span-1 p-4 sm:p-5 flex flex-col justify-between transition-all">
+          <div>
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Month-to-Date Sales</span>
+            <h3 className="text-2xl sm:text-3xl font-extrabold font-mono tracking-tight text-white mt-1">
+              {formatCurrency(thisMonthSales)}
+            </h3>
+          </div>
+          <div className="mt-3 pt-3 border-t border-white/10 space-y-1.5 text-xs font-mono">
+            <div className="flex justify-between items-center">
+              <span className="text-slate-400">This Week:</span>
+              <span className="font-bold text-emerald-400">{formatCurrency(thisWeekSales)}</span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-slate-400">Last {wowDayBenchmark.dayName}:</span>
+              <span className="font-bold text-slate-300">{formatCurrency(wowDayBenchmark.lastWeekSales)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>

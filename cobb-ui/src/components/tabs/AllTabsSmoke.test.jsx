@@ -19,6 +19,7 @@ import AutomationEngineTab from './AutomationEngineTab';
 import CustomerInsightsTab from './CustomerInsightsTab';
 import ProfileTab from './ProfileTab';
 import WhatsappInboxTab from './WhatsappInboxTab';
+import InventorySearchAgentTab from './InventorySearchAgentTab';
 
 vi.mock('axios');
 
@@ -179,5 +180,10 @@ describe('All Dashboard Tabs Smoke Suite [Every Page Renders Cleanly]', () => {
 
     const { getByText } = render(<WhatsappInboxTab {...baseProps} userRole="cashier" />);
     expect(getByText(/Owner & Manager Access Only/i)).toBeTruthy();
+  });
+
+  it('renders InventorySearchAgentTab without crashing', () => {
+    const { container } = render(<InventorySearchAgentTab {...baseProps} />);
+    expect(container.firstChild).not.toBeNull();
   });
 });

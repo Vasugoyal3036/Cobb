@@ -113,6 +113,7 @@ const navigationItems = [
       { id: "hold_desk", label: "Hold & Reserve Desk", icon: AlarmClock, colorClass: "text-amber-600 dark:text-amber-400 hover:bg-slate-900 hover:text-white", activeColorClass: "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-bold border-l-2 border-amber-500 shadow-sm shadow-amber-500/20" },
       { id: "pending_tags", label: "🏷️ Pending Tags", icon: Tag, colorClass: "text-rose-600 dark:text-rose-400 hover:bg-slate-900 hover:text-white font-bold", activeColorClass: "bg-rose-500/15 text-rose-600 dark:text-rose-400 font-bold border-l-2 border-rose-500 shadow-sm shadow-rose-500/20" },
       { id: "stock_checker", label: "📱 Staff Stock Checker", icon: Smartphone, colorClass: "text-lime-600 dark:text-lime-400 hover:bg-slate-900 hover:text-white font-bold", activeColorClass: "bg-lime-500/15 text-lime-600 dark:text-lime-400 font-bold border-l-2 border-lime-500 shadow-sm shadow-lime-500/20" },
+      { id: "inventory_agent", label: "🔎 Inventory Search Agent", icon: Sparkles, colorClass: "text-sky-600 dark:text-sky-400 hover:bg-slate-900 hover:text-white font-bold", activeColorClass: "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-bold border-l-2 border-sky-500 shadow-sm shadow-sky-500/20" },
       { id: "returns", label: "Product Exchanges", icon: RotateCcw, colorClass: "text-orange-600 dark:text-orange-400 hover:bg-slate-900 hover:text-white", activeColorClass: "bg-orange-500/15 text-orange-600 dark:text-orange-400 font-bold border-l-2 border-orange-500 shadow-sm shadow-orange-500/20" },
       { id: "alterations", label: "Alteration Desk", icon: Scissors, colorClass: "text-indigo-600 dark:text-indigo-400 hover:bg-slate-900 hover:text-white", activeColorClass: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-bold border-l-2 border-indigo-500 shadow-sm shadow-indigo-500/20" },
       { id: "topmovers", label: "Top Movers & Size Demand", icon: Flame, colorClass: "text-rose-600 dark:text-rose-400 hover:bg-slate-900 hover:text-white", activeColorClass: "bg-rose-500/15 text-rose-600 dark:text-rose-400 font-bold border-l-2 border-rose-500 shadow-sm shadow-rose-500/20" },
@@ -142,6 +143,7 @@ const navigationItems = [
 ];
 
 import { useAuth, AVAILABLE_STORES, ROLE_PERMISSIONS, ROLE_LABELS } from '../context/AuthContext';
+import { isLiteEdition, isTabAllowedInEdition } from '../utils/edition';
 import {
   Building2,
   Store,
@@ -194,7 +196,8 @@ const Layout = ({
   } = useAuth();
   const currentRole = contextRole || propUserRole || 'owner';
   const AVAILABLE_STORES = dynamicStores || [];
-  const canSwitchStore = !isStoreLocked && currentRole === 'owner';
+  const liteMode = isLiteEdition();
+  const canSwitchStore = !liteMode && !isStoreLocked && currentRole === 'owner';
 
   // ── PIN modal state ───────────────────────────────────────
   const [pinModal, setPinModal] = useState(null); // { targetRole: 'owner'|'manager' } | null
@@ -301,7 +304,7 @@ const Layout = ({
   const filteredNavigation = navigationItems.map(cat => ({
     ...cat,
     items: cat.items.filter(item =>
-      allowedTabs === null || allowedTabs.includes(item.id)
+      (allowedTabs === null || allowedTabs.includes(item.id)) && isTabAllowedInEdition(item.id)
     )
   })).filter(cat => cat.items.length > 0);
 
@@ -376,7 +379,7 @@ const Layout = ({
               <p className="text-[8.5px] font-semibold tracking-tight truncate mt-0.5 text-zinc-400 flex items-center gap-1">
                 <span className="text-red-500 font-bold">flying colors of fashion</span>
                 <span className="text-zinc-600">•</span>
-                <span>{AVAILABLE_STORES.find(s => s.id === activeStore)?.shortName || 'Nigdhu'}</span>
+                <span>{AVAILABLE_STORES.find(s => s.id === activeStore)?.shortName || (liteMode ? 'Store' : 'Nigdhu')}</span>
               </p>
             </div>
           </div>
@@ -400,17 +403,19 @@ const Layout = ({
         <div className="lg:hidden px-3 pt-3 pb-1 border-b border-white/[0.06] space-y-2">
           {/* Active Store & Role Switch */}
           <div className="flex items-center justify-between gap-1.5">
-            <button
-              onClick={() => handleRoleSwitch(currentRole === 'owner' ? 'manager' : 'owner')}
-              className={`flex-1 py-1.5 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all active:scale-95 ${
-                currentRole === 'owner'
-                  ? (darkMode ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-amber-50 text-amber-800 border-amber-200')
-                  : (darkMode ? 'bg-blue-500/15 text-blue-300 border-blue-500/30' : 'bg-blue-50 text-blue-800 border-blue-200')
-              }`}
-            >
-              <span>{currentRole === 'owner' ? '👑 Owner' : '👔 Manager'}</span>
-              <span className="text-[10px] opacity-60 underline">Switch</span>
-            </button>
+            {!liteMode && (
+              <button
+                onClick={() => handleRoleSwitch(currentRole === 'owner' ? 'manager' : 'owner')}
+                className={`flex-1 py-1.5 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-all active:scale-95 ${
+                  currentRole === 'owner'
+                    ? (darkMode ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-amber-50 text-amber-800 border-amber-200')
+                    : (darkMode ? 'bg-blue-500/15 text-blue-300 border-blue-500/30' : 'bg-blue-50 text-blue-800 border-blue-200')
+                }`}
+              >
+                <span>{currentRole === 'owner' ? '👑 Owner' : '👔 Manager'}</span>
+                <span className="text-[10px] opacity-60 underline">Switch</span>
+              </button>
+            )}
 
             {/* Dark / Light Toggle */}
             <button
@@ -423,27 +428,31 @@ const Layout = ({
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {/* Biometric Passkey */}
-            <button
-              onClick={() => { setShowBiometricModal(true); setIsMobileMenuOpen(false); }}
-              className={`p-2 rounded-xl border transition-all active:scale-95 ${
-                darkMode ? 'bg-white/5 border-white/10 text-emerald-400' : 'bg-slate-100 border-slate-200 text-emerald-700'
-              }`}
-              title="Phone Biometrics"
-            >
-              <Fingerprint className="w-4 h-4" />
-            </button>
+            {!liteMode && (
+              <>
+                {/* Biometric Passkey */}
+                <button
+                  onClick={() => { setShowBiometricModal(true); setIsMobileMenuOpen(false); }}
+                  className={`p-2 rounded-xl border transition-all active:scale-95 ${
+                    darkMode ? 'bg-white/5 border-white/10 text-emerald-400' : 'bg-slate-100 border-slate-200 text-emerald-700'
+                  }`}
+                  title="Phone Biometrics"
+                >
+                  <Fingerprint className="w-4 h-4" />
+                </button>
 
-            {/* Expenses */}
-            <button
-              onClick={() => { setShowExpensesModal(true); setIsMobileMenuOpen(false); }}
-              className={`p-2 rounded-xl border transition-all active:scale-95 ${
-                darkMode ? 'bg-white/5 border-white/10 text-rose-400' : 'bg-slate-100 border-slate-200 text-rose-700'
-              }`}
-              title="Quick Expense Logger"
-            >
-              <Wallet className="w-4 h-4" />
-            </button>
+                {/* Expenses */}
+                <button
+                  onClick={() => { setShowExpensesModal(true); setIsMobileMenuOpen(false); }}
+                  className={`p-2 rounded-xl border transition-all active:scale-95 ${
+                    darkMode ? 'bg-white/5 border-white/10 text-rose-400' : 'bg-slate-100 border-slate-200 text-rose-700'
+                  }`}
+                  title="Quick Expense Logger"
+                >
+                  <Wallet className="w-4 h-4" />
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -564,33 +573,37 @@ const Layout = ({
 
             {/* Right: Clean Native App Actions (Spotlight Search, Alerts, Store Switcher) */}
             <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-              {/* Handheld Gun Scanner F3 Button */}
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('cobb_open_gun_scanner'))}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl transition-all cursor-pointer active:scale-95 text-xs font-bold ${
-                  darkMode 
-                    ? 'bg-blue-500/15 text-blue-400 hover:bg-blue-500/25 border border-blue-500/30' 
-                    : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200'
-                }`}
-                title="Handheld Gun Scanner (Press F3)"
-              >
-                <Barcode className="w-4 h-4 text-blue-500" />
-                <span className="hidden sm:inline">Scanner</span>
-                <span className="px-1 py-0.2 rounded text-[10px] font-mono font-black bg-blue-500 text-white dark:bg-blue-400 dark:text-slate-950">F3</span>
-              </button>
+              {!liteMode && (
+                <>
+                  {/* Handheld Gun Scanner F3 Button */}
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('cobb_open_gun_scanner'))}
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl transition-all cursor-pointer active:scale-95 text-xs font-bold ${
+                      darkMode 
+                        ? 'bg-blue-500/15 text-blue-400 hover:bg-blue-500/25 border border-blue-500/30' 
+                        : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200'
+                    }`}
+                    title="Handheld Gun Scanner (Press F3)"
+                  >
+                    <Barcode className="w-4 h-4 text-blue-500" />
+                    <span className="hidden sm:inline">Scanner</span>
+                    <span className="px-1 py-0.2 rounded text-[10px] font-mono font-black bg-blue-500 text-white dark:bg-blue-400 dark:text-slate-950">F3</span>
+                  </button>
 
-              {/* Universal Spotlight Search Button */}
-              <button
-                type="button"
-                onClick={() => setShowCommandBar(true)}
-                className={`p-2 rounded-xl transition-all cursor-pointer active:scale-95 ${
-                  darkMode ? 'bg-white/[0.06] text-slate-300 hover:text-white' : 'bg-slate-100 text-slate-600 hover:text-slate-900'
-                }`}
-                title="Universal Search (Ctrl+K)"
-              >
-                <Search className="w-4 h-4 text-blue-400" />
-              </button>
+                  {/* Universal Spotlight Search Button */}
+                  <button
+                    type="button"
+                    onClick={() => setShowCommandBar(true)}
+                    className={`p-2 rounded-xl transition-all cursor-pointer active:scale-95 ${
+                      darkMode ? 'bg-white/[0.06] text-slate-300 hover:text-white' : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                    }`}
+                    title="Universal Search (Ctrl+K)"
+                  >
+                    <Search className="w-4 h-4 text-blue-400" />
+                  </button>
+                </>
+              )}
 
               {/* Notification Alerts Bell */}
               <button
@@ -638,7 +651,7 @@ const Layout = ({
                   </select>
                 ) : (
                   <span className="truncate max-w-[85px] select-none">
-                    {AVAILABLE_STORES.find(s => s.id === activeStore)?.shortName || (activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu')}
+                    {AVAILABLE_STORES.find(s => s.id === activeStore)?.shortName || (liteMode ? 'Store' : (activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu'))}
                   </span>
                 )}
               </div>
@@ -653,7 +666,7 @@ const Layout = ({
             : 'p-3 sm:p-6 lg:p-8 max-w-7xl mx-auto'
         }>
           {/* 1-Tap Biometric Setup Banner on Mobile & Desktop if not yet enrolled */}
-          {showBiometricBanner && (
+          {!liteMode && showBiometricBanner && (
             <div className="mb-4 p-3 sm:p-4 rounded-2xl bg-gradient-to-r from-amber-950 via-slate-900 to-blue-950 border border-amber-500/40 flex items-center justify-between gap-3 shadow-lg">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
@@ -815,7 +828,7 @@ const Layout = ({
                     className={`w-full text-xs font-bold rounded-lg py-1 px-2 border flex items-center justify-between opacity-90 select-none ${darkMode ? 'border-[#1e2638] text-slate-300 bg-[#0f1422]' : 'border-slate-200 text-slate-700 bg-slate-50'}`}
                     title={isStoreLocked ? 'Dedicated store link (branch switching disabled)' : 'Store Manager access is locked to this branch'}
                   >
-                    <span className="truncate">{AVAILABLE_STORES.find(s => s.id === activeStore)?.name || (activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu')}</span>
+                    <span className="truncate">{AVAILABLE_STORES.find(s => s.id === activeStore)?.name || (liteMode ? 'Partner Store' : (activeStore === 'DEMO_STORE_001' ? 'Cobb Pundri' : 'Cobb Nigdhu'))}</span>
                     <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase bg-slate-500/10 text-slate-400 border border-slate-500/20 shrink-0 flex items-center gap-1 ml-1">
                       <Lock className="w-2.5 h-2.5 text-slate-400" />
                       <span>Locked</span>
@@ -826,7 +839,7 @@ const Layout = ({
             </div>
 
             {/* 1.5 Store Expenses Button for Owner */}
-            {currentRole === 'owner' && (
+            {!liteMode && currentRole === 'owner' && (
               <button
                 type="button"
                 onClick={() => setShowExpensesModal(true)}
@@ -850,6 +863,7 @@ const Layout = ({
             )}
 
             {/* 2. Role Switcher Pill */}
+            {!liteMode && (
             <div
               className={`p-2 rounded-2xl border flex items-center gap-2 overflow-hidden transition-all duration-300 group relative ${isRightSidebarCollapsed ? 'justify-center cursor-pointer' : 'justify-between'
                 } ${darkMode ? 'bg-[#0b0e17]/80 border-white/[0.06]' : 'bg-slate-50 border-slate-200/80'}`}
@@ -894,8 +908,10 @@ const Layout = ({
                 </button>
               </div>
             </div>
+            )}
 
             {/* 3. Global Search */}
+            {!liteMode && (
             <div
               onClick={() => {
                 if (isRightSidebarCollapsed) setIsRightSidebarCollapsed(false);
@@ -929,6 +945,7 @@ const Layout = ({
                 </kbd>
               </div>
             </div>
+            )}
 
             {/* 4. Live Systems Telemetry */}
             <div className="space-y-2">
@@ -1050,6 +1067,7 @@ const Layout = ({
               </p>
 
               {/* EOD Cash Recon */}
+              {!liteMode && (
               <button
                 type="button"
                 onClick={() => setShowReconModal(true)}
@@ -1066,8 +1084,10 @@ const Layout = ({
                   EOD Cash Recon
                 </span>
               </button>
+              )}
 
               {/* Daily EOD Report */}
+              {!liteMode && (
               <button
                 type="button"
                 onClick={handleGenerateEodReport}
@@ -1084,6 +1104,7 @@ const Layout = ({
                   Daily EOD Report
                 </span>
               </button>
+              )}
 
               {/* POS Setup & DB */}
               <button
@@ -1107,6 +1128,7 @@ const Layout = ({
               </button>
 
               {/* Phone Biometrics / Passkey */}
+              {!liteMode && (
               <button
                 type="button"
                 onClick={() => setShowBiometricModal(true)}
@@ -1126,6 +1148,7 @@ const Layout = ({
                   Phone Biometrics
                 </span>
               </button>
+              )}
             </div>
           </div>
 

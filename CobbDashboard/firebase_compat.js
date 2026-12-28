@@ -4,13 +4,14 @@ const path = require('path');
 let cachedClient = null;
 
 function buildFirebaseConfig() {
+  const isLite = String(process.env.APP_EDITION || '').trim().toLowerCase() === 'whatsapp_lite';
   return {
-    apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || 'AIzaSyDabxrr3v81IWbRI-u27a2bUa5DOGmDu78',
-    authDomain: process.env.FIREBASE_AUTH_DOMAIN || process.env.VITE_FIREBASE_AUTH_DOMAIN || 'cobb-store.firebaseapp.com',
-    projectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'cobb-store',
-    storageBucket: process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET || 'cobb-store.firebasestorage.app',
-    messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '1010797128815',
-    appId: process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID || '1:1010797128815:web:2adc68eef43a09d004719a',
+    apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || (isLite ? '' : 'AIzaSyDabxrr3v81IWbRI-u27a2bUa5DOGmDu78'),
+    authDomain: process.env.FIREBASE_AUTH_DOMAIN || process.env.VITE_FIREBASE_AUTH_DOMAIN || (isLite ? '' : 'cobb-store.firebaseapp.com'),
+    projectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || (isLite ? '' : 'cobb-store'),
+    storageBucket: process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET || (isLite ? '' : 'cobb-store.firebasestorage.app'),
+    messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || (isLite ? '' : '1010797128815'),
+    appId: process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID || (isLite ? '' : '1:1010797128815:web:2adc68eef43a09d004719a'),
   };
 }
 
